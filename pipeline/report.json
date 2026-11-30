@@ -1,0 +1,124 @@
+{
+  "lidar": {
+    "lidarShift": {
+      "dx": 1.15,
+      "dz": 0.15,
+      "overlapBefore": 0.9086,
+      "overlapAfter": 0.9235
+    },
+    "primary": {
+      "source": "CA_AlamedaCo_3_2021",
+      "nodes": 2439,
+      "points": 107848235,
+      "datumMeasured": -0.037,
+      "datumCells": 291330,
+      "datumApplied": 0.0
+    },
+    "fill": {
+      "source": "CA_AlamedaCo_2_2021",
+      "nodes": 210,
+      "points": 11524586,
+      "holeCells": 430784,
+      "datumMeasured": -1.332,
+      "datumCells": 6,
+      "relativeToPrimary": -0.056,
+      "overlapCells": 60910,
+      "datumApplied": -0.056
+    },
+    "groundCoverage": 0.524,
+    "dsmCoverage": 0.987
+  },
+  "dtm": {
+    "min": 46.44,
+    "max": 376.39
+  },
+  "buildings": {
+    "count": 2345,
+    "skipped": 53,
+    "roofs": {
+      "hipped": 442,
+      "flat": 1764,
+      "gabled": 111,
+      "pyramid": 28
+    },
+    "heightSource": {
+      "lidar": 2328,
+      "osm": 8,
+      "default": 8,
+      "curated": 1
+    },
+    "mats": {
+      "stucco": 1995,
+      "wood": 164,
+      "generic": 83,
+      "concrete": 82,
+      "modern": 8,
+      "granite": 11,
+      "brick": 2
+    },
+    "curated": 75
+  },
+  "trees": {
+    "count": 15125,
+    "species": {
+      "oak": 6770,
+      "redwood": 973,
+      "eucalyptus": 1335,
+      "palm": 448,
+      "plane": 2303,
+      "pine": 455,
+      "broadleaf": 2841
+    },
+    "heightMedian": 12.2,
+    "heightMax": 62.5
+  },
+  "points": {
+    "lamps": 2421,
+    "osmLamps": 61,
+    "generatedLamps": 2360,
+    "benches": 259,
+    "fountains": 4,
+    "bikeRacks": 231
+  },
+  "places": {
+    "count": 60,
+    "berkeleyTime": 27
+  },
+  "shells": {
+    "chunks": 81,
+    "vertices": 319380,
+    "triangles": 203288
+  },
+  "files": {
+    "world.json": 1366030,
+    "terrain.bin.gz": 2517409,
+    "shells.bin.gz": 1945032,
+    "trees.bin.gz": 105318,
+    "ground/ground_0_0.webp": 80586,
+    "ground/ground_1_0.webp": 94442,
+    "ground/ground_2_0.webp": 70566,
+    "ground/ground_3_0.webp": 66786,
+    "ground/ground_4_0.webp": 55380,
+    "ground/ground_0_1.webp": 85438,
+    "ground/ground_1_1.webp": 106210,
+    "ground/ground_2_1.webp": 122556,
+    "ground/ground_3_1.webp": 54416,
+    "ground/ground_4_1.webp": 49592,
+    "ground/ground_0_2.webp": 82968,
+    "ground/ground_1_2.webp": 96932,
+    "ground/ground_2_2.webp": 101254,
+    "ground/ground_3_2.webp": 99252,
+    "ground/ground_4_2.webp": 63546,
+    "ground/ground_0_3.webp": 78758,
+    "ground/ground_1_3.webp": 73736,
+    "ground/ground_2_3.webp": 68496,
+    "ground/ground_3_3.webp": 74342,
+    "ground/ground_4_3.webp": 48556
+  },
+  "totalBytes": 7507601,
+  "spawn": {
+    "x": -150.0,
+    "z": 227.1,
+    "yaw": -0.584
+  }
+}

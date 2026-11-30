@@ -1,0 +1,18 @@
+[project]
+name = "berkeley-campus-pipeline"
+version = "0.1.0"
+description = "Bakes OpenStreetMap, USGS lidar and terrain tiles into the game's data packs."
+requires-python = ">=3.12"
+dependencies = [
+  "numpy",
+  "scipy",
+  "laspy[lazrs]",
+  "shapely",
+  "pyproj",
+  "pillow",
+  "requests",
+  "pytest",
+]
+
+[tool.uv]
+package = false

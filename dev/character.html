@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Character turntable</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #c9d8e6; overflow: hidden; font: 500 13px/1.3 system-ui, -apple-system, sans-serif; }
+    #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    #controls { position: fixed; left: 12px; top: 12px; width: 250px; padding: 10px 12px; border-radius: 14px;
+      background: rgba(22, 24, 29, .86); color: #f3ede2; display: flex; flex-direction: column; gap: 8px; max-height: calc(100% - 24px); overflow: auto; }
+    #controls .row { display: flex; flex-wrap: wrap; gap: 4px; }
+    #controls button { appearance: none; border: 0; border-radius: 999px; background: rgba(255,255,255,.1); color: inherit;
+      font: inherit; padding: 6px 10px; cursor: pointer; }
+    #controls button[aria-pressed=true] { background: #f0b43c; color: #1b1a17; }
+    #controls label { display: grid; grid-template-columns: 74px 1fr 40px; align-items: center; gap: 6px; font-size: 12px; }
+    #controls input[type=range] { width: 100%; }
+    #controls h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; opacity: .6; margin: 4px 0 0; font-weight: 600; }
+    #cust { position: fixed; right: 12px; top: 12px; bottom: 12px; display: flex; align-items: flex-start; }
+    #stats { position: fixed; left: 12px; bottom: 12px; color: #1b1a17; font-size: 12px; opacity: .7; }
+    body.clean #controls, body.clean #cust, body.clean #stats { display: none; }
+    @media (max-width: 700px) { #cust { top: auto; left: 12px; right: 12px; bottom: 12px; max-height: 45%; } #controls { width: 200px; max-height: 45%; } }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="controls"></div>
+  <div id="cust"></div>
+  <div id="stats"></div>
+  <script type="module" src="./character.ts"></script>
+</body>
+</html>

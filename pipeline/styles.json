@@ -1,0 +1,918 @@
+{
+  "buildings": [
+    {
+      "name": "Doe Memorial Library",
+      "osm": [
+        "r21101411"
+      ],
+      "mat": "granite",
+      "roof": "hipped",
+      "wall": "#dcd6c8",
+      "roofColor": "#ab5c40",
+      "source": "https://npgallery.nps.gov/GetAsset/6fa46a88-024b-4181-bbc5-3880477a229a",
+      "note": "granite-faced (Raymond granite), Howard 1907-17. Roof: NR nomination gives a tiled gabled roof with pediments over the north loan hall only; aerial imagery shows red-tile hipped roofs round the perimeter, a large flat pale-grey roof inside them and a central tile pyramid with a copper/glass skylight. 'hipped' is the closest single shape"
+    },
+    {
+      "name": "Bancroft Library",
+      "osm": [
+        "w24024508"
+      ],
+      "mat": "granite",
+      "roof": "hipped",
+      "wall": "#ddd7c9",
+      "roofColor": "#ab5c40",
+      "source": "https://www.iands.design/articles/41946/cover-story-good-vibrations",
+      "note": "Doe Annex, Arthur Brown Jr. 1949; walls are terra cotta made to read as granite (single source), so classed granite for looks. Roof not in text; aerial: red-tile hipped perimeter round a flat white centre"
+    },
+    {
+      "name": "Wheeler Hall",
+      "osm": [
+        "w1410826203",
+        "w558624075",
+        "r7981332"
+      ],
+      "mat": "granite",
+      "roof": "hipped",
+      "wall": "#dcd7c9",
+      "roofColor": "#ab5c40",
+      "source": "https://en.wikipedia.org/wiki/Wheeler_Hall",
+      "note": "granite exterior, Howard 1917; tiled hip roofs on the wing blocks; aerial: tile hipped perimeter round a large flat pale centre"
+    },
+    {
+      "name": "California Hall",
+      "osm": [
+        "w24024512"
+      ],
+      "mat": "granite",
+      "roof": "hipped",
+      "wall": "#d8d2c3",
+      "roofColor": "#ab5c40",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/64000062_text",
+      "note": "Raymond granite, Howard 1905; tiled hip roof with a long copper-framed skylight along the ridge (NR nomination)"
+    },
+    {
+      "name": "Durant Hall",
+      "osm": [
+        "w24025026"
+      ],
+      "mat": "granite",
+      "roof": "hipped",
+      "wall": "#d9d3c5",
+      "roofColor": "#ab5c40",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/64000062_text",
+      "note": "granite-faced, Howard 1911 (old Boalt Hall of Law); tiled hip roof with copper-framed skylight (NR nomination)"
+    },
+    {
+      "name": "Wellman Hall",
+      "osm": [
+        "w24025041"
+      ],
+      "mat": "granite",
+      "roof": "hipped",
+      "wall": "#dad3c3",
+      "roofColor": "#ab5c40",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/64000062_text",
+      "note": "rusticated granite, Howard 1912 (Agriculture Hall); tiled hip roof, copper cornice and copper skylight (NR nomination)"
+    },
+    {
+      "name": "Hearst Memorial Mining Building",
+      "osm": [
+        "w24024353"
+      ],
+      "mat": "granite",
+      "roof": "hipped",
+      "wall": "#d6d0c1",
+      "roofColor": "#ab5c40",
+      "source": "https://newsarchive.berkeley.edu/news/media/releases/2002/09/hearstfacts.html",
+      "note": "steel and granite, Howard 1907. NR nomination says red-tile gabled roof; aerial shows several tile gables with hipped ends round light wells plus a long skylight, so 'hipped' as single-shape fit"
+    },
+    {
+      "name": "The Campanile (Sather Tower)",
+      "osm": [
+        "w24024507",
+        "w1013163515"
+      ],
+      "mat": "granite",
+      "roof": "pyramid",
+      "wall": "#d8d3c6",
+      "roofColor": "#cdc9be",
+      "source": "https://visit.berkeley.edu/campus-attractions/campanile-sather-tower/history-campanile/about",
+      "note": "light grey Sierra granite shaft, Howard 1914; pyramidal white marble spire with bronze lantern (campus page + NR nomination). OSM part w1013163515 already tagged roof:shape=pyramidal"
+    },
+    {
+      "name": "Sproul Hall",
+      "osm": [
+        "w24025028"
+      ],
+      "mat": "granite",
+      "roof": "hipped",
+      "wall": "#dfdacd",
+      "roofColor": "#ab5c40",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "Arthur Brown Jr. 1941, neoclassical; 1967 campus record: steel, concrete, granite facing. Roof not in text; aerial: red-tile hipped roofs"
+    },
+    {
+      "name": "Stanley Hall",
+      "osm": [
+        "w24025051",
+        "w473598398"
+      ],
+      "mat": "granite",
+      "roof": "flat",
+      "wall": "#e6e3da",
+      "roofColor": "#8f9a8c",
+      "source": "https://newsarchive.berkeley.edu/news/media/releases/2007/09/26_stanley-facts.shtml",
+      "note": "modern lab building (ZGF 2007) clad in Sierra white granite with a pale green metal-shingled top; classed granite for the white stone walls. Roof not in text; aerial: flat"
+    },
+    {
+      "name": "C V Starr East Asian Library",
+      "osm": [
+        "w24024349"
+      ],
+      "mat": "granite",
+      "roof": "hipped",
+      "wall": "#e3dfd5",
+      "roofColor": "#9c6a52",
+      "source": "https://www.architecturalrecord.com/articles/8139-c-v-starr-east-asian-library",
+      "note": "Tod Williams Billie Tsien 2007; white granite cladding with large bronze screens; pitched Mission clay tile roof ('Presidio Blend', browner than the Howard tile); aerial: hipped"
+    },
+    {
+      "name": "Gilman Hall",
+      "osm": [
+        "w24025037"
+      ],
+      "mat": "stucco",
+      "roof": "hipped",
+      "wall": "#e0d9c8",
+      "roofColor": "#ab5c40",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/04000622_text",
+      "note": "Howard 1917, built in concrete instead of granite and finished in cement plaster (LeConte NR nomination); red mission-tile roof with gabled end wings (chemistry.berkeley.edu/node/1211); aerial: tile perimeter round a flat centre"
+    },
+    {
+      "name": "Hilgard Hall",
+      "osm": [
+        "w24025040"
+      ],
+      "mat": "stucco",
+      "roof": "hipped",
+      "wall": "#e4dccb",
+      "roofColor": "#ab5c40",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/64000062_text",
+      "note": "Howard 1917-18; meant for granite, built in cement-washed concrete (cement-plaster group per LeConte NR); tiled hip roof with recessed dormers; sgraffito friezes on a red ground"
+    },
+    {
+      "name": "Haviland Hall",
+      "osm": [
+        "w24025038"
+      ],
+      "mat": "stucco",
+      "roof": "hipped",
+      "wall": "#e2dac8",
+      "roofColor": "#ab5c40",
+      "source": "https://npgallery.nps.gov/GetAsset/70a5b279-d56d-4df4-9370-512f98b10c87",
+      "note": "Howard 1924; reinforced concrete and stucco instead of granite; red tile hip roof with copper-framed skylight (NR nomination)"
+    },
+    {
+      "name": "Physics North & Physics South",
+      "osm": [
+        "w24024500",
+        "w874446648",
+        "w874446647"
+      ],
+      "mat": "stucco",
+      "roof": "hipped",
+      "wall": "#e0d9c9",
+      "roofColor": "#ab5c40",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/04000622_text",
+      "note": "Physics South (old LeConte, Howard 1924): concrete surfaced with stucco, hipped red-tile roof with copper/glass skylight. Physics North (1950 addition): concrete exterior, tile roof. One entry for both"
+    },
+    {
+      "name": "Stephens Hall",
+      "osm": [
+        "w24025424",
+        "w1543112788"
+      ],
+      "mat": "stucco",
+      "roof": "flat",
+      "wall": "#ddd5c3",
+      "roofColor": "#d6d3c9",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/04000622_text",
+      "note": "Howard 1923, Collegiate Gothic; concrete covered with cement plaster, painted (repainted 2022-23). Roof not in text; aerial: flat roofs behind parapets. w1543112788 is an attached 2-level part"
+    },
+    {
+      "name": "Hearst Memorial Gymnasium",
+      "osm": [
+        "r1734951"
+      ],
+      "mat": "stucco",
+      "roof": "flat",
+      "wall": "#e6decd",
+      "roofColor": "#c8c8be",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/64000062_text",
+      "note": "Maybeck and Julia Morgan 1927; stuccoed reinforced concrete; flat roof with entablature, urns and rooftop pools (NR nomination)"
+    },
+    {
+      "name": "Faculty Club",
+      "osm": [
+        "w24025448"
+      ],
+      "mat": "stucco",
+      "roof": "gabled",
+      "wall": "#d9cbb0",
+      "roofColor": "#ab5c40",
+      "source": "https://npgallery.nps.gov/GetAsset/b953a413-da31-46f4-9064-ad198e29e492",
+      "note": "Maybeck 1902 + later wings; natural-coloured sand plaster with some redwood shingle upper walls; Mission tile roof, low-pitched gable over the Great Hall (NR nomination); aerial: tile gables"
+    },
+    {
+      "name": "Hertz Hall",
+      "osm": [
+        "w24024671"
+      ],
+      "mat": "stucco",
+      "roof": "gabled",
+      "wall": "#e8e1d2",
+      "roofColor": "#b5694a",
+      "source": "https://pcad.lib.washington.edu/building/713/",
+      "note": "Gardner Dailey 1958; reinforced concrete with stucco wall surfaces; gable roofs covered in tile (PCAD)"
+    },
+    {
+      "name": "Morrison Hall",
+      "osm": [
+        "w24024670"
+      ],
+      "mat": "stucco",
+      "roof": "gabled",
+      "wall": "#e8e1d2",
+      "roofColor": "#b0634a",
+      "source": "https://pcad.lib.washington.edu/building/713/",
+      "note": "Gardner Dailey 1958; reinforced concrete with stucco wall surfaces; gable roofs covered in tile (PCAD)"
+    },
+    {
+      "name": "Recreational Sports Facility",
+      "osm": [
+        "w24025442"
+      ],
+      "mat": "stucco",
+      "roof": "flat",
+      "wall": "#d9b496",
+      "roofColor": "#b9b9ad",
+      "source": "https://www.usmodernist.org/AJ/A-1986-05.pdf",
+      "note": "ELS 1984; concrete arcade base, stucco above painted peach with bluish-green/grey bands (1986 colours, may have been repainted); bituminous flat roof (Architecture, May 1986); aerial: flat, partly solar"
+    },
+    {
+      "name": "Giannini Hall",
+      "osm": [
+        "w24025042"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#ddd4c1",
+      "roofColor": "#b5613f",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/64000062_text",
+      "note": "William C. Hays 1930; reinforced concrete with travertine entrance; hipped tiled roof (NR nomination)"
+    },
+    {
+      "name": "Valley Life Sciences Building",
+      "osm": [
+        "r94099"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#d9cfba",
+      "roofColor": "#97978a",
+      "source": "https://www.berkeley.edu/map/valley-life-sciences-building",
+      "note": "Kelham 1930, 'largest concrete building west of the Mississippi', Art Deco ornament. Roof not in text; aerial: flat grey"
+    },
+    {
+      "name": "Hearst Greek Theatre",
+      "osm": [
+        "w24025050",
+        "w431122954",
+        "w431122967"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#d0c9b8",
+      "roofColor": "#bab8aa",
+      "source": "https://en.wikipedia.org/wiki/Hearst_Greek_Theatre",
+      "note": "Howard 1903; open-air concrete amphitheatre (concrete benches and terraces); no roof over the seating, only the 1957 stage building; 'flat' = the seat bowl seen from above"
+    },
+    {
+      "name": "Bowles Hall",
+      "osm": [
+        "w24025052"
+      ],
+      "mat": "concrete",
+      "roof": "gabled",
+      "wall": "#cfc7b6",
+      "roofColor": "#ab5c40",
+      "source": "https://npgallery.nps.gov/GetAsset/f922252f-f3d7-4152-8ade-9d61155f5a58",
+      "note": "Kelham 1929, Collegiate Gothic; board-marked reinforced concrete, natural colour; terra cotta tile roof, high gable over the central wing with cross gables (NR nomination)"
+    },
+    {
+      "name": "International House",
+      "osm": [
+        "r945393"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#ece5d6",
+      "roofColor": "#ab5c40",
+      "source": "https://ihouse.berkeley.edu/sites/default/files/historybook2022_update2.10.pdf",
+      "note": "Kelham 1930, Spanish Colonial Revival, concrete; wall finish and roof not in text: walls read white, aerial shows red-tile hipped roofs. Dome part w1013176579 left out here (already roof:shape=dome in OSM)"
+    },
+    {
+      "name": "McLaughlin Hall",
+      "osm": [
+        "w24025435"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#d9d2c1",
+      "roofColor": "#ab5c40",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "Kelham 1931 (Engineering Building); 1967 campus record: concrete. Finish and roof not in text; aerial: red-tile hipped"
+    },
+    {
+      "name": "Evans Hall",
+      "osm": [
+        "r6411209"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#98a89f",
+      "roofColor": "#c9c8bd",
+      "source": "https://en.wikipedia.org/wiki/Evans_Hall_(UC_Berkeley)",
+      "note": "Gardner Dailey 1971; concrete with a blue-green coating and orange-red accents (Wikipedia). Roof not in text; aerial: flat"
+    },
+    {
+      "name": "Bauer Wurster Hall",
+      "osm": [
+        "r6415953",
+        "w431329069",
+        "w431329071",
+        "w669491478",
+        "w669491481",
+        "w669491483"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#aaa69c",
+      "roofColor": "#9d9e94",
+      "source": "https://news.berkeley.edu/2020/12/09/catherine-bauer-wursters-legacy-to-live-on-in-renaming-of-uc-berkeley-building/",
+      "note": "DeMars/Esherick/Olsen 1964; bare cast concrete, Brutalist, precast sunshades. Roof not in text; aerial: flat"
+    },
+    {
+      "name": "Barker Hall",
+      "osm": [
+        "w24024683"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#c9c2b3",
+      "roofColor": "#ab5c40",
+      "source": "https://apps.peer.berkeley.edu/publications/peer_reports/reports_2006/PEER-601_BracingBerkeley_3rdEd.pdf",
+      "note": "precast concrete panels on a concrete frame (PEER 2006). Roof not in text; aerial: red-tile hipped perimeter round a flat centre"
+    },
+    {
+      "name": "Moffitt Undergraduate Library",
+      "osm": [
+        "w24025027"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#c6c0b4",
+      "roofColor": "#dcdcd3",
+      "source": "https://www.bnim.com/ideas/reimagining-moffitt-library-at-uc-berkeley/",
+      "note": "Warnecke 1970; cast-in-place concrete. Roof not in text; aerial: flat white"
+    },
+    {
+      "name": "Martin Luther King Jr. Student Union",
+      "osm": [
+        "w24025428"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#c8c1b4",
+      "roofColor": "#9a9d92",
+      "source": "https://www.acsa-arch.org/wp-content/uploads/2019/08/17-18_jae-scholarship_of_design-architecture-in-support-of-citizenry.pdf",
+      "note": "DeMars & Hardison 1961, concrete frame; 2015 additions in board-formed concrete and warm terracotta. Text mentions a folded-plate roof; aerial: mostly flat with solar panels"
+    },
+    {
+      "name": "César E. Chavez Student Center",
+      "osm": [
+        "w24025426"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#d2cbbd",
+      "roofColor": "#9e5a44",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "DeMars & Hardison 1960 (Dining Commons); 1967 campus record: concrete. Roof described as undulating concrete (JAE 2016); aerial: a row of red hipped/pyramidal bays"
+    },
+    {
+      "name": "Dwinelle Hall",
+      "osm": [
+        "r18934"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#dcd5c5",
+      "roofColor": "#ab5c40",
+      "source": "https://en.wikipedia.org/wiki/Dwinelle_Hall",
+      "note": "Weihe, Frick & Kruse 1952; reinforced concrete, stripped neoclassical. Roof not in text; aerial: red-tile hipped wings"
+    },
+    {
+      "name": "Social Sciences Building",
+      "osm": [
+        "r11307389",
+        "r11307388",
+        "r11307386",
+        "r11307387"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#cdc8bd",
+      "roofColor": "#d9d8ce",
+      "source": "https://apps.peer.berkeley.edu/publications/peer_reports/reports_2006/PEER-601_BracingBerkeley_3rdEd.pdf",
+      "note": "formerly Barrows Hall, 1964; reinforced concrete, later painted. Roof not in text; aerial: flat white"
+    },
+    {
+      "name": "Anthropology and Art Practice Building",
+      "osm": [
+        "w24025043"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#c5bfb3",
+      "roofColor": "#bebfb3",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "formerly Kroeber Hall, Gardner Dailey 1959; 1967 campus record: concrete. Roof not in text; aerial: flat"
+    },
+    {
+      "name": "Bakar BioEnginuity Hub",
+      "osm": [
+        "w24025033"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#bdb6a9",
+      "roofColor": "#e2e1d8",
+      "source": "https://www.architecturalrecord.com/articles/15541-modern-redux-university-of-california-berkeleys-bioenginuity-hub-by-mbh-architects",
+      "note": "former University Art Museum, Mario Ciampi 1970; unfinished board-formed concrete; flat-roofed terraced forms with skylights"
+    },
+    {
+      "name": "Etcheverry Hall",
+      "osm": [
+        "w24024292"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#c2bcb0",
+      "roofColor": "#868a80",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "SOM 1964; 1967 campus record: concrete. Roof not in text; aerial: flat grey"
+    },
+    {
+      "name": "Cory Hall",
+      "osm": [
+        "r18935"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#dcd8cd",
+      "roofColor": "#e0dfd5",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "Corlett & Anderson 1950, first Modernist campus building; 1967 campus record: concrete (a student guide calls the surface smooth white). Roof not in text; aerial: flat white"
+    },
+    {
+      "name": "Philosophy Hall",
+      "osm": [
+        "w24025422"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#ddd5c3",
+      "roofColor": "#dddbd0",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "formerly Moses Hall, Kelham 1931, Tudor/Gothic Revival; 1967 campus record: concrete. Finish and roof not in text; aerial: flat roofs"
+    },
+    {
+      "name": "Sutardja Dai Hall (CITRIS)",
+      "osm": [
+        "w24024350"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#b9ad99",
+      "roofColor": "#8f9085",
+      "source": "https://smithgroup.com/projects/university-of-california-berkeley-sutardja-dai-hall",
+      "note": "SmithGroup 2009; textured cast concrete skin that resembles weathered wood, large windows. Source mentions pitched rooflines; aerial reads mostly flat"
+    },
+    {
+      "name": "The Law Building",
+      "osm": [
+        "w27293995",
+        "w1314520871",
+        "w1314520877",
+        "w1314520880"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#d8d1c2",
+      "roofColor": "#ab5c40",
+      "source": "https://www.architectmagazine.com/design/below-the-law_o",
+      "note": "formerly Boalt Hall, Warren Perry 1951: heavy concrete on a limestone base; 2011 south addition (Ratcliff) adds terracotta, a glass pavilion and a roof garden (parts w1314520871/877/880). Roof not in text; aerial: red-tile hipped roofs on the old wings"
+    },
+    {
+      "name": "Berkeley Art Museum - Pacific Film Archive",
+      "osm": [
+        "w396383943",
+        "w1554386339"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#ebe9e3",
+      "roofColor": "#dedcd5",
+      "source": "https://www.architecturalrecord.com/articles/11545-berkeley-art-museum-and-pacific-film-archive-by-diller-scofidio-renfro",
+      "note": "Diller Scofidio + Renfro 2016 in the 1939 printing plant: stark-white concrete with a brushed stainless-steel curved volume; old plant has an industrial sawtooth roof (flat from above apart from the sloped steel volume)"
+    },
+    {
+      "name": "Latimer Hall",
+      "osm": [
+        "w24024502"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#c0bbb0",
+      "roofColor": "#c3c1b6",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "Anshen & Allen 1963; concrete (1967 record), concrete exoskeleton added 2002. Roof not in text; aerial: flat"
+    },
+    {
+      "name": "Lewis Hall",
+      "osm": [
+        "w24025034"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#d9d2c2",
+      "roofColor": "#ab5c40",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "1948, stripped neoclassical; 1967 campus record: concrete. Roof not in text; aerial: red-tile hipped"
+    },
+    {
+      "name": "Birge Hall",
+      "osm": [
+        "w24024501"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#cfc9bc",
+      "roofColor": "#ab5c40",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "Warnecke 1964; 1967 campus record: concrete. Roof not in text; aerial: red-tile hipped perimeter round a flat centre"
+    },
+    {
+      "name": "Calvin Laboratory",
+      "osm": [
+        "w24025046"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#d3ccbd",
+      "roofColor": "#b5684a",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "Michael Goodman 1963, circular 3-storey building; 1967 campus record: concrete. Roof not in text; aerial: ring-shaped red-tile roof round an open centre"
+    },
+    {
+      "name": "Donner Laboratory",
+      "osm": [
+        "w24026114"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#d7d0c0",
+      "roofColor": "#ab5c40",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "Arthur Brown Jr. 1942; 1967 campus record: concrete. Roof not in text; aerial: red-tile hipped on the main wing, flat on the north addition"
+    },
+    {
+      "name": "Minor Hall",
+      "osm": [
+        "w24024672"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#d8d1c1",
+      "roofColor": "#ab5c40",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "Arthur Brown Jr. 1941 (Optometry Building); 1967 campus record: concrete. Roof not in text; aerial: red-tile hipped"
+    },
+    {
+      "name": "Mulford Hall",
+      "osm": [
+        "w24024684"
+      ],
+      "mat": "concrete",
+      "roof": "hipped",
+      "wall": "#d9d2c1",
+      "roofColor": "#b0644a",
+      "source": "https://old.berkeleyheritage.com/1967_UC_Berkeley_Buildings.html",
+      "note": "Miller & Warnecke 1948, stripped classical; 1967 campus record: concrete. Roof not in text; aerial: red-tile hipped"
+    },
+    {
+      "name": "Campbell Hall",
+      "osm": [
+        "w24024499"
+      ],
+      "mat": "concrete",
+      "roof": "flat",
+      "wall": "#d8cdb9",
+      "roofColor": "#c2bdb1",
+      "source": "https://ucop.edu/design-construction-services/design-matters/ucb_campbellhall.pdf",
+      "note": "STUDIOS 2015; sand-textured precast concrete in the range of the older buildings. Design deck shows a pitched tile roof on the classical side; aerial reads mostly flat. Observatory dome part w903602692 left out (already roof:shape=dome in OSM)"
+    },
+    {
+      "name": "South Hall",
+      "osm": [
+        "w24024509"
+      ],
+      "mat": "brick",
+      "roof": "mansard",
+      "wall": "#9b4a35",
+      "roofColor": "#7e7b76",
+      "source": "https://www.berkeley.edu/map/south-hall",
+      "note": "Farquharson 1873, Second Empire, brick on a rusticated stone base; mansard roof with dormers and iron cresting (NR nomination 82004651). Brick colour not in text"
+    },
+    {
+      "name": "Old Art Gallery",
+      "osm": [
+        "w24025029"
+      ],
+      "mat": "brick",
+      "roof": "hipped",
+      "wall": "#a0533b",
+      "roofColor": "#b0654a",
+      "source": "https://sustainability.berkeley.edu/node/707",
+      "note": "Howard 1904, built as the powerhouse; red brick with mosaic niches. Roof not in text beyond a large skylight; aerial: red-tile hipped"
+    },
+    {
+      "name": "Women's Faculty Club",
+      "osm": [
+        "w24025450"
+      ],
+      "mat": "wood",
+      "roof": "hipped",
+      "wall": "#7a5638",
+      "roofColor": "#8f7a60",
+      "source": "https://www.womensfacultyclub.com/?p=475",
+      "note": "Howard 1923, brown shingle; multiple hipped roofs, now asphalt shingle (re-roofed c. 2019)"
+    },
+    {
+      "name": "Senior Hall",
+      "osm": [
+        "w25887540"
+      ],
+      "mat": "wood",
+      "roof": "gabled",
+      "wall": "#6b4a33",
+      "roofColor": "#5a5048",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/74000506_text",
+      "note": "Howard 1906; redwood logs with bark; one storey, gable roof (shakes later covered with composition shingles)"
+    },
+    {
+      "name": "North Gate Hall",
+      "osm": [
+        "w24025048"
+      ],
+      "mat": "wood",
+      "roof": "gabled",
+      "wall": "#5c4431",
+      "roofColor": "#6c655a",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/82004648_text",
+      "note": "Howard 1906; redwood shingles, dark; pitched roof raised over studio windows (1936 south library wing is concrete). Roof covering not in text"
+    },
+    {
+      "name": "Anna Head School Building",
+      "osm": [
+        "w410615369"
+      ],
+      "mat": "wood",
+      "roof": "gabled",
+      "wall": "#7d5639",
+      "roofColor": "#5d6159",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/80000795_text",
+      "note": "Soule Edgar Fisher 1892; unfinished redwood shingles; gable roofs with dormers (gambrel on Channing Hall). Roof covering not in text; aerial: dark grey"
+    },
+    {
+      "name": "Cloyne Court",
+      "osm": [
+        "w25017162"
+      ],
+      "mat": "wood",
+      "roof": "hipped",
+      "wall": "#74533a",
+      "roofColor": "#5f615c",
+      "source": "https://npgallery.nps.gov/NRHP/GetAsset/NRHP/92001718_text",
+      "note": "Howard 1904; unpainted brown shingles; hipped roof, dark grey composition shingles (NR nomination 1992)"
+    },
+    {
+      "name": "Foothill residence halls",
+      "osm": [
+        "w24907719",
+        "w35894521",
+        "w473599691",
+        "w473599692",
+        "w24024505",
+        "w38939695",
+        "w38939707"
+      ],
+      "mat": "wood",
+      "roof": "gabled",
+      "wall": "#80603f",
+      "roofColor": "#56634f",
+      "source": "https://www.berkeley.edu/map/foothill-residence-halls",
+      "note": "William Turnbull 1990 (Hillside 4-9, La Loma 1-3); wood-shingled buildings. Roof not in text; aerial: pitched roofs, dark green"
+    },
+    {
+      "name": "Li Ka Shing Center",
+      "osm": [
+        "w109187413",
+        "w431328514",
+        "w669491486"
+      ],
+      "mat": "modern",
+      "roof": "flat",
+      "wall": "#b4a690",
+      "roofColor": "#8f8c80",
+      "source": "https://mccarthy.com/projects/li-ka-shing-center",
+      "note": "ZGF 2011; board-formed concrete, glass curtain wall, terracotta rainscreen, stainless shingles; green roofs on three levels"
+    },
+    {
+      "name": "Berkeley Way West",
+      "osm": [
+        "w431329525",
+        "w874450749",
+        "w874450750"
+      ],
+      "mat": "modern",
+      "roof": "flat",
+      "wall": "#9fa6a6",
+      "roofColor": "#b9bdb3",
+      "source": "https://wrnsstudio.com/projects/berkeley-way-west/",
+      "note": "WRNS 2018; Corten steel, raw concrete and glass with aluminium fins. Roof not in text; aerial: flat"
+    },
+    {
+      "name": "The Gateway",
+      "osm": [
+        "w1460048471"
+      ],
+      "mat": "modern",
+      "roof": "flat",
+      "wall": "#c5ccd0",
+      "roofColor": "#e4e0d8",
+      "source": "https://capitalstrategies.berkeley.edu/gateway",
+      "note": "Weiss/Manfredi 2026 (College of Computing, Data Science, and Society); vision and spandrel glass, aluminium panels, precast concrete; rooftop terraces and skylit atrium; aerial: flat. Finished after the 2021 lidar survey, so its height is not measured: the same page gives a lower-level convening space plus five floors of labs (6 levels, about 4 m each)",
+      "postLidar": true,
+      "levels": 6
+    },
+    {
+      "name": "Jacobs Hall",
+      "osm": [
+        "w440146220"
+      ],
+      "mat": "modern",
+      "roof": "flat",
+      "wall": "#b8bec1",
+      "roofColor": "#55606a",
+      "source": "https://www.dezeen.com/2016/09/12/leddy-maytum-stacy-architects-berkeley-design-centre-roof-photovoltaics/",
+      "note": "Leddy Maytum Stacy 2015; glass and metal with fins and shades; cool roof carrying a photovoltaic array"
+    },
+    {
+      "name": "Chou Hall (North Academic Building)",
+      "osm": [
+        "w431329214"
+      ],
+      "mat": "modern",
+      "roof": "flat",
+      "wall": "#cfa98c",
+      "roofColor": "#6f7570",
+      "source": "https://perkinswill.com/project/haas-school-of-business-connie-and-kevin-chou-hall/",
+      "note": "Perkins+Will 2017; terracotta cladding and large windows; photovoltaics on the roof terrace. Terracotta colour not in text"
+    },
+    {
+      "name": "Eshleman Hall",
+      "osm": [
+        "w417682513"
+      ],
+      "mat": "modern",
+      "roof": "flat",
+      "wall": "#a9b4b7",
+      "roofColor": "#d6d5cb",
+      "source": "https://news.berkeley.edu/?p=23905",
+      "note": "Moore Ruble Yudell 2015; 'veiled in glass' (Lower Sproul project also uses terracotta and metal panels); PVC membrane roofing; aerial: flat white"
+    },
+    {
+      "name": "Innovative Genomics Institute",
+      "osm": [
+        "w202361277"
+      ],
+      "mat": "modern",
+      "roof": "flat",
+      "wall": "#c3c1b8",
+      "roofColor": "#c4c9bd",
+      "source": "https://www.architecturalrecord.com/articles/7684-energy-biosciences-building",
+      "note": "SmithGroupJJR 2012 (Energy Biosciences/Helios building); glass-fibre-reinforced concrete panels and fritted glass. Roof not in text; aerial: flat"
+    },
+    {
+      "name": "Undergraduate Academic Building",
+      "osm": [
+        "w1460053154",
+        "w1460053151",
+        "w1460053152",
+        "w1460053153"
+      ],
+      "mat": "modern",
+      "roof": "flat",
+      "wall": "#c4b79f",
+      "roofColor": "#e6e6dd",
+      "source": "https://news.berkeley.edu/2023/11/13/work-begins-on-uc-berkeley-s-new-undergraduate-academic-building/",
+      "note": "LMN 2026, mass timber; glass, metal and precast panels (another source adds Alaskan yellow cedar); landscaped rooftop terrace; aerial: flat"
+    },
+    {
+      "name": "Grimes Engineering Center",
+      "osm": [
+        "w25079275"
+      ],
+      "mat": "modern",
+      "roof": "flat",
+      "wall": "#a6b6bd",
+      "roofColor": "#e2e2dd",
+      "source": "https://www.som.com/projects/university-of-california-berkeley-engineering-center/",
+      "note": "SOM 2025 on the old Bechtel Center foundation; glass-and-steel pavilion with a roof awning. Roof shape not in text; aerial: flat"
+    },
+    {
+      "name": "Soda Hall",
+      "osm": [
+        "w280300979"
+      ],
+      "mat": "generic",
+      "roof": "flat",
+      "wall": "#8d9a7f",
+      "roofColor": "#a5a99b",
+      "source": "https://pcad.lib.washington.edu/building/17168",
+      "note": "Edward Larrabee Barnes 1994; glazed olive-green mottled tile walls (no class fits, so generic). Roof not in text; aerial: flat"
+    },
+    {
+      "name": "Hargrove Music Library",
+      "osm": [
+        "w24025047"
+      ],
+      "mat": "generic",
+      "roof": "skillion",
+      "wall": "#5f6e64",
+      "roofColor": "#5f6461",
+      "source": "https://newsarchive.berkeley.edu/news/berkeleyan/2004/08/18_hargrove.shtml",
+      "note": "Mack Scogin Merrill Elam 2004; green slate shingles and amber glass (no class fits, so generic); roof tilts up toward the south-east corner"
+    }
+  ],
+  "renamed": [
+    {
+      "old": "Barrows Hall",
+      "current": "Social Sciences Building",
+      "year": 2020,
+      "source": "https://news.berkeley.edu/2020/11/18/uc-berkeleys-leconte-and-barrows-halls-lose-their-names/"
+    },
+    {
+      "old": "LeConte Hall",
+      "current": "Physics North & Physics South",
+      "year": 2020,
+      "source": "https://news.berkeley.edu/2020/11/18/uc-berkeleys-leconte-and-barrows-halls-lose-their-names/"
+    },
+    {
+      "old": "Boalt Hall",
+      "current": "The Law Building",
+      "year": 2020,
+      "source": "https://news.berkeley.edu/2020/01/30/chancellor-carol-christ-why-we-denamed-boalt-hall/"
+    },
+    {
+      "old": "Wurster Hall",
+      "current": "Bauer Wurster Hall",
+      "year": 2020,
+      "source": "https://news.berkeley.edu/2020/12/09/catherine-bauer-wursters-legacy-to-live-on-in-renaming-of-uc-berkeley-building/"
+    },
+    {
+      "old": "Kroeber Hall",
+      "current": "Anthropology and Art Practice Building",
+      "year": 2021,
+      "source": "https://news.berkeley.edu/2021/01/26/kroeber-hall-unnamed/"
+    },
+    {
+      "old": "Moses Hall",
+      "current": "Philosophy Hall",
+      "year": 2023,
+      "source": "https://news.berkeley.edu/2023/02/07/uc-berkeleys-moses-hall-is-unnamed-its-namesake-held-racist-beliefs/"
+    }
+  ]
+}

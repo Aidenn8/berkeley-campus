@@ -1,0 +1,110 @@
+/**
+ * Entry point: loading screen → WebGL2 check → world data → engine → world view → landmarks → character →
+ * UI → first frame → title. Any failure shows a plain-language message with a retry.
+ *
+ * Data: the real campus from `loadWorld('./data/')`; `?stub` uses the small stub world, `?debug` the plain
+ * debug world view.
+ */
+import './ui/fonts';
+import { createEngine, NO_WEBGL2_MESSAGE } from './engine';
+import type { Engine } from './engine/types';
+import type { World } from './data/types';
+import { makeStubWorld } from './data/stub';
+import { loadWorld } from './data/load';
+import { buildDebugWorld } from './world/debug';
+import { buildWorld } from './world';
+import { LANDMARKS, buildLandmarks, markReplaced } from './landmarks/registry';
+import { createSharedMaterials } from './landmarks/materials';
+import { landmarkShots } from './ui/landmarkShots';
+import { planFlyover } from './ui/flyover';
+import { createCharacter, loadLook, mountCustomizer, saveLook } from './character';
+import { settingsStore } from './game/save';
+import { createLoadingScreen, hasWebGL2 } from './ui/loading';
+import { mountUI } from './ui';
+
+// The module ran, so this browser can run the game: index.html's watchdog stands down.
+(window as Window & { __bkStarted?: boolean }).__bkStarted = true;
+
+const params = new URLSearchParams(location.search);
+const canvas = document.getElementById('view') as HTMLCanvasElement;
+const uiRoot = document.getElementById('ui') as HTMLElement;
+const loading = createLoadingScreen(uiRoot, { onRetry: () => location.reload() });
+
+/** Lets the loading text paint between heavy steps (with a fallback for background tabs). */
+const breathe = () => new Promise<void>((r) => {
+  const t = setTimeout(r, 60);
+  requestAnimationFrame(() => { clearTimeout(t); setTimeout(r, 0); });
+});
+
+async function loadData(onProgress: (f: number) => void): Promise<World> {
+  if (params.has('stub')) return makeStubWorld();
+  return loadWorld(new URL('data/', document.baseURI).href, onProgress);
+}
+
+/** World view + hand-built landmarks. Replaced buildings, false trees and doubled props are removed first. */
+async function buildView(engine: Engine, world: World, step: (label: string, f: number) => Promise<void>): Promise<void> {
+  markReplaced(world);
+  if (params.has('debug')) { buildDebugWorld(engine, world); return; }
+  const mats = createSharedMaterials(engine);
+  const view = await buildWorld(engine, world, mats);
+  await step('Raising the landmarks', 0.6);
+  const lms = await buildLandmarks(engine, world, mats);
+  view.addLightPools(lms.lamps.map((p) => ({ x: p.x, z: p.z })));
+}
+
+let booted = false;
+async function boot() {
+  if (!hasWebGL2()) throw new Error(NO_WEBGL2_MESSAGE);
+  loading.download(0);
+  const world = await loadData((f) => loading.download(f));
+
+  loading.building('Starting the 3D view', 0.05);
+  await breathe();
+  const settings = settingsStore();
+  let firstFrame = () => {};
+  const first = new Promise<void>((r) => { firstFrame = r; });
+  const engine = await createEngine(canvas, world, { quality: settings.value.quality ?? undefined, onFirstFrame: () => firstFrame() });
+
+  loading.building('Building the campus', 0.3);
+  await breathe();
+  await buildView(engine, world, async (label, f) => { loading.building(label, f); await breathe(); });
+
+  loading.building('Placing your student', 0.75);
+  await breathe();
+  const look = loadLook();
+  const rig = createCharacter(look);
+  engine.setCharacter(rig);
+
+  // Title flyover: the landmarks' photo angles, then the planner's high establishing pass.
+  const planned = planFlyover(world);
+  const shots = [...landmarkShots(world, LANDMARKS), ...planned.slice(-1)];
+  const ui = mountUI(engine, world, {
+    root: uiRoot, settings, character: { rig, look, mountCustomizer, saveLook },
+    shots: shots.length >= 3 ? shots : planned,
+  });
+  loading.building('First light', 0.9);
+  engine.start();
+  await first;
+  // Compile the shaders of everything not yet in view (hidden things included) in the background, parallel
+  // where the browser can, so the flyover and the first walk don't stall when a new material first shows.
+  try {
+    void engine.renderer.compileAsync(engine.scene, engine.camera).catch(() => { /* compiled on first use instead */ });
+  } catch { /* compiled on first use instead */ }
+  loading.building('Ready', 1);
+  booted = true;
+  if (import.meta.env.DEV) Object.assign(window, { __bk: { engine, world, ui } });
+  await loading.hide();
+}
+
+const fail = (err: unknown) => {
+  if (booted) return;
+  console.error(err);
+  loading.fail(err);
+};
+window.addEventListener('unhandledrejection', (e) => fail(e.reason));
+// A script error during boot (e.g. in the first frame) would otherwise leave the loading screen waiting.
+window.addEventListener('error', (e) => {
+  if (/ResizeObserver/.test(e.message)) return; // benign browser notice, not a failure
+  fail(e.error ?? e.message);
+});
+boot().catch(fail);

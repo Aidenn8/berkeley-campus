@@ -1,0 +1,458 @@
+/**
+ * Building shells: the baked walls/roofs/parapets merged into a few spatial groups, drawn with one facade
+ * material. The shader lays out windows per floor by material class (tall Beaux-Arts windows over a granite
+ * base course with a cornice band, brick with lintels, concrete ribbon windows, stucco, glass curtain walls,
+ * brown shingle), varies each building by a seed, draws clay tile courses or flat membrane on roofs, and
+ * lights a share of windows at night by a per-window hash. Big flat roofs get a few rooftop units.
+ */
+import * as THREE from 'three';
+import { MAT, PART, ROOF, type Building, type World } from '../data/types';
+import { buildingSeed, floorHeight, splitShell } from './shellFilter';
+import { hash1, HAZE_FOG_FRAGMENT, HAZE_GLSL, linearRGB, NOISE_GLSL } from './glsl';
+import type { SharedUniforms } from './uniforms';
+
+export interface Buildings {
+  group: THREE.Group;
+  /** Pitched-roof meshes (invisible) for physics.addWalkable. */
+  roofMeshes: THREE.Mesh[];
+  material: THREE.MeshStandardMaterial;
+  rooftops: THREE.InstancedMesh | null;
+  triangles: number;
+  setDetail(on: boolean): void;
+  dispose(): void;
+}
+
+// ------------------------------------------------------------------------------------------------
+
+const FACADE_VERT_PARS = /* glsl */ `
+attribute vec2 aFacade;
+attribute vec4 aInfo;
+varying vec2 vFacade;
+varying vec4 vInfo;
+varying vec3 vWPos;
+varying vec3 vWNormal;
+`;
+
+const FACADE_VERT = /* glsl */ `
+#include <project_vertex>
+vFacade = aFacade;
+vInfo = aInfo;
+vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vWNormal = normalize(mat3(modelMatrix) * objectNormal);
+`;
+
+const FACADE_FRAG_PARS = /* glsl */ `
+uniform float uNight;
+uniform float uLitFrac;
+uniform sampler2D uLampMap;
+uniform vec4 uLampRect;
+varying vec2 vFacade;
+varying vec4 vInfo;
+varying vec3 vWPos;
+varying vec3 vWNormal;
+${NOISE_GLSL}
+float gWin = 0.0;
+float gLit = 0.0;
+float gTint = 0.0;
+float gRough = -1.0;
+/** Lit-window shading: height inside the pane (0 sill .. 1 head), blind line, sharp-window weight. */
+float gWinY = 0.5;
+float gBlind = 2.0;
+float gSharp = 0.0;
+float band(float x, float a, float b, float aa) {
+  return smoothstep(a - aa, a + aa, x) * (1.0 - smoothstep(b - aa, b + aa, x));
+}
+`;
+
+const FACADE_FRAG = /* glsl */ `
+#include <color_fragment>
+{
+  float code = floor(vInfo.z + 0.5);
+  float part = floor(code / 8.0);
+  float m = code - part * 8.0;
+  float seed = vInfo.w;
+  vec3 wn = normalize(vWNormal);
+  if (part < 0.5) {
+    float fh = vInfo.x, wh = vInfo.y;
+    float u = vFacade.x, v = vFacade.y;
+    // Style per material class: bay width (m), window width (share of bay), sill and head (share of floor).
+    float bay = 3.4, ww = 0.42, wb = 0.30, wt = 0.80, plinth = 0.5, corn = 0.45;
+    if (m < 0.5) { bay = 3.9; ww = 0.40; wb = 0.16; wt = 0.86; plinth = 1.6; corn = 1.3; }
+    else if (m < 1.5) { bay = 3.1; ww = 0.42; wb = 0.24; wt = 0.80; plinth = 0.7; corn = 0.6; }
+    else if (m < 2.5) { bay = 4.4; ww = 0.74; wb = 0.34; wt = 0.82; plinth = 0.6; corn = 0.7; }
+    else if (m < 3.5) { bay = 3.4; ww = 0.40; wb = 0.30; wt = 0.80; plinth = 0.45; corn = 0.4; }
+    else if (m < 4.5) { bay = 1.55; ww = 0.88; wb = 0.08; wt = 0.94; plinth = 0.3; corn = 0.5; }
+    else if (m < 5.5) { bay = 2.8; ww = 0.40; wb = 0.32; wt = 0.78; plinth = 0.5; corn = 0.35; }
+    else { bay = 3.8; ww = 0.50; wb = 0.30; wt = 0.80; plinth = 0.5; corn = 0.4; }
+    bay *= 0.9 + 0.22 * fract(seed * 7.13);
+    float fu = u / bay, fv = v / fh;
+    float cu = floor(fu), cv = floor(fv);
+    float xu = fract(fu), yv = fract(fv);
+    float aaU = fwidth(fu), aaV = fwidth(fv);
+    float px = max(aaU * bay / 1.0, aaV * fh / 1.0); // metres per pixel
+    float hw = ww * 0.5;
+    float inX = band(xu, 0.5 - hw, 0.5 + hw, aaU);
+    float inY = band(yv, wb, wt, aaV);
+    float zone = step(plinth + 0.15, cv * fh + wb * fh) * step(cv * fh + wt * fh, wh - corn - 0.05);
+    float cellH = wHash12(vec2(cu, cv) + seed * 113.0);
+    float blankCol = wHash12(vec2(cu, seed * 71.0));
+    float blank = (m > 2.5 && m < 3.5) || m > 4.5 ? step(0.84, blankCol) : 0.0;
+    float win = inX * inY * zone * (1.0 - blank);
+    float avg = ww * (wt - wb) * zone * (1.0 - 0.16 * step(2.5, m) * step(m, 3.5));
+    float fade = smoothstep(0.08, 0.22, px / bay);
+    // Mullions and transoms (divided lights on older buildings), recess shadow at the head.
+    float mull = 0.0;
+    if (m < 1.5 || m > 4.5) {
+      mull = max(1.0 - smoothstep(0.0, 0.035 + aaU, abs(xu - 0.5)), 1.0 - smoothstep(0.0, 0.03 + aaV, abs(yv - (wb + (wt - wb) * 0.68))));
+    } else if (m > 3.5 && m < 4.5) {
+      mull = 1.0 - smoothstep(0.0, 0.05 + aaU, min(xu, 1.0 - xu));
+    }
+    mull *= 1.0 - fade;
+    float lit = smoothstep(cellH - 0.015, cellH + 0.015, uLitFrac * (0.6 + 0.8 * fract(seed * 3.7)));
+    float sharp = win * (1.0 - mull);
+    gWin = mix(sharp, avg * 0.92, fade);
+    gLit = mix(sharp * lit, avg * uLitFrac * (0.6 + 0.8 * fract(seed * 3.7)) * 0.4, fade);
+    gTint = cellH;
+    gWinY = clamp((yv - wb) / max(wt - wb, 0.01), 0.0, 1.0);
+    float blindH = wHash12(vec2(cu, cv) + seed * 57.0 + 17.3);
+    gBlind = blindH > 0.5 ? 1.0 - (blindH - 0.5) * 1.3 : 2.0;
+    gSharp = 1.0 - fade;
+    // Wall: base course, cornice band with a shadow line beneath, floor lines on concrete, coursing.
+    vec3 wall = diffuseColor.rgb;
+    float baseC = 1.0 - smoothstep(plinth - 0.03, plinth + 0.03, v);
+    wall *= mix(1.0, m < 0.5 ? 0.78 : 0.86, baseC);
+    if (m < 0.5) {
+      // Rusticated granite base: horizontal joints.
+      float j = abs(fract(v / 0.42) - 0.5);
+      wall *= 1.0 - 0.18 * baseC * (1.0 - smoothstep(0.38, 0.47, j)) * (1.0 - fade);
+    }
+    float cornice = smoothstep(wh - corn - 0.02, wh - corn + 0.02, v);
+    float under = band(v, wh - corn - 0.28, wh - corn, 0.02);
+    wall *= mix(1.0, 1.07, cornice) * mix(1.0, 0.72, under);
+    if (m > 1.5 && m < 2.5) {
+      float slab = band(yv, 0.0, 0.1, aaV);
+      wall *= 1.0 - 0.1 * slab;
+    }
+    float fineFade = 1.0 - smoothstep(0.02, 0.06, px);
+    if (m > 0.5 && m < 1.5) {
+      float course = abs(fract(v / 0.077) - 0.5);
+      wall *= 1.0 - 0.12 * (1.0 - smoothstep(0.32, 0.48, course)) * fineFade;
+      // Pale lintels and sills.
+      float lint = (band(yv, wt, wt + 0.05, aaV) + band(yv, wb - 0.04, wb, aaV)) * band(xu, 0.5 - hw - 0.04, 0.5 + hw + 0.04, aaU) * zone;
+      wall = mix(wall, vec3(0.62, 0.58, 0.52), lint * (1.0 - fade) * 0.8);
+    } else if (m > 4.5 && m < 5.5) {
+      float sh = abs(fract(v / 0.32) - 0.5);
+      wall *= 1.0 - 0.16 * (1.0 - smoothstep(0.30, 0.48, sh)) * fineFade;
+    } else if (m > 2.5 && m < 3.5) {
+      // Painted trim round stucco windows.
+      float trim = band(xu, 0.5 - hw - 0.05, 0.5 + hw + 0.05, aaU) * band(yv, wb - 0.05, wt + 0.05, aaV) * zone * (1.0 - blank);
+      wall = mix(wall, vec3(0.78, 0.76, 0.72), trim * (1.0 - fade) * 0.5 * step(0.5, fract(seed * 5.3)));
+    }
+    // Weathering: darker near the ground, a little lighter toward the sky.
+    wall *= (0.84 + 0.16 * smoothstep(0.0, 1.6, v)) * (0.95 + 0.07 * smoothstep(0.0, max(wh, 1.0), v));
+    wall *= 0.96 + 0.08 * wFbm3(vec2(u * 0.15, v * 0.3) + seed * 40.0);
+    vec3 glass = (m > 3.5 && m < 4.5) ? vec3(0.035, 0.06, 0.07) : vec3(0.03, 0.036, 0.045);
+    glass *= 0.75 + 0.5 * cellH;
+    glass *= 1.0 - 0.45 * smoothstep(wt - 0.14, wt - 0.02, yv) * (1.0 - fade);
+    vec3 frame = (m < 0.5) ? vec3(0.32, 0.30, 0.27) : (m > 3.5 && m < 4.5) ? vec3(0.16, 0.17, 0.18) : vec3(0.75, 0.73, 0.68);
+    vec3 winCol = mix(glass, frame, mull * win);
+    diffuseColor.rgb = mix(wall, winCol, max(gWin, mull * win * (1.0 - fade)));
+  } else if (part < 1.5) {
+    vec3 c = diffuseColor.rgb;
+    if (wn.y < 0.97) {
+      vec2 down = normalize(wn.xz + vec2(1e-5));
+      float s = dot(vWPos.xz, down) / max(wn.y, 0.2);
+      float t = dot(vWPos.xz, vec2(-down.y, down.x));
+      float fs = fwidth(s);
+      bool clay = c.r > c.g * 1.6;
+      float spacing = clay ? 0.34 : 0.26;
+      float ss = fract(s / spacing);
+      float rowFade = 1.0 - smoothstep(0.04, 0.14, fs / spacing);
+      float course = mix(0.0, 1.0 - smoothstep(0.0, 0.2, ss), rowFade);
+      c *= 1.0 - 0.22 * course;
+      if (clay) {
+        float rib = 0.5 + 0.5 * sin(t / 0.27 * 6.2831);
+        c *= 1.0 - 0.12 * rib * rowFade;
+        c *= 0.9 + 0.2 * wHash12(vec2(floor(s / spacing), floor(t / 0.27)));
+      } else {
+        c *= 0.92 + 0.16 * wHash12(vec2(floor(s / spacing), floor(t / 0.5 + floor(s / spacing) * 0.5)));
+      }
+      c *= 0.9 + 0.12 * wFbm3(vWPos.xz * 0.15 + seed * 9.0);
+      gRough = clay ? 0.75 : 0.85;
+    } else {
+      // Flat roof: membrane panels and gravel, with drain stains.
+      float n1 = wFbm3(vWPos.xz * 0.12 + seed * 13.0);
+      float n2 = wNoise(vWPos.xz * 2.3);
+      c *= 0.86 + 0.22 * n1;
+      c *= 1.0 + (n2 - 0.5) * 0.1;
+      float seam = 1.0 - smoothstep(0.0, 0.03 + fwidth(vWPos.x), abs(fract(vWPos.x / 1.9) - 0.5) - 0.47);
+      c *= 1.0 - 0.06 * seam * step(0.5, fract(seed * 9.1));
+      gRough = 0.95;
+    }
+    diffuseColor.rgb = c;
+  } else {
+    diffuseColor.rgb *= 1.04;
+  }
+}
+`;
+
+const FACADE_ROUGH = /* glsl */ `
+#include <metalnessmap_fragment>
+if (gRough >= 0.0) roughnessFactor = gRough;
+roughnessFactor = mix(roughnessFactor, 0.1, gWin);
+`;
+
+const FACADE_EMIT = /* glsl */ `
+#include <emissivemap_fragment>
+{
+  // Warm interior light (a few cooler office panes), dim enough that lamps and landmarks stay the focus.
+  vec3 warm = mix(vec3(1.0, 0.56, 0.26), vec3(1.0, 0.7, 0.42), gTint);
+  vec3 cool = vec3(0.85, 0.88, 0.95);
+  vec3 lc = mix(warm, cool, step(0.9, fract(gTint * 7.0)) * 0.7);
+  // Inside a pane: ceiling light makes the head brighter; some windows have a blind drawn part way, glowing
+  // dimly through. Both fade out with the window detail.
+  float paneK = (0.72 + 0.4 * gWinY) * mix(1.0, 0.28, step(gBlind, gWinY));
+  paneK = mix(1.0, paneK, gSharp);
+  totalEmissiveRadiance += lc * gLit * uNight * paneK * (0.4 + 0.75 * fract(gTint * 3.0));
+  // Street-lamp light washing the lower walls.
+  vec2 lUv = vec2((vWPos.x - uLampRect.x) / uLampRect.z, 1.0 - (vWPos.z - uLampRect.y) / uLampRect.w);
+  float lamp = texture2D(uLampMap, lUv).r;
+  float low = 1.0 - smoothstep(1.0, 7.0, vFacade.y);
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.72, 0.42) * lamp * lamp * low * 1.6 * uNight * (1.0 - gWin);
+}
+`;
+
+/** The facade material. `haze`: distant-haze fog curve instead of the engine fog (horizon skyline). */
+export function facadeMaterial(shared: SharedUniforms, haze = false): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
+  mat.name = haze ? 'facade (horizon)' : 'facade';
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.uNight = shared.env.uNight;
+    s.uniforms.uHazeCap = shared.uHazeCap;
+    s.uniforms.uHazeCapFar = shared.uHazeCapSet;
+    s.uniforms.uHazeStretch = shared.uHazeStretch;
+    s.uniforms.uLitFrac = shared.uLitFrac;
+    s.uniforms.uLampMap = shared.uLampMap;
+    s.uniforms.uLampRect = shared.uLampRect;
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', `#include <common>\n${FACADE_VERT_PARS}`)
+      .replace('#include <project_vertex>', FACADE_VERT);
+    let f = s.fragmentShader
+      .replace('#include <common>', `#include <common>\n${FACADE_FRAG_PARS}${haze ? HAZE_GLSL : ''}`)
+      .replace('#include <color_fragment>', FACADE_FRAG)
+      .replace('#include <metalnessmap_fragment>', FACADE_ROUGH)
+      .replace('#include <emissivemap_fragment>', FACADE_EMIT);
+    if (haze) f = f.replace('#include <fog_fragment>', HAZE_FOG_FRAGMENT);
+    s.fragmentShader = f;
+  };
+  mat.customProgramCacheKey = () => (haze ? 'facade-haze-v2' : 'facade-v2');
+  return mat;
+}
+
+// ------------------------------------------------------------------------------------------------
+
+/** Painted-wall palette for unnamed stucco / generic buildings (Southside and North Side apartments, houses). */
+const RESIDENTIAL = [0xe8dcc3, 0xefe9dc, 0xd6bd96, 0xcdb891, 0xb9c0a6, 0xb2bcc0, 0xd9a98f, 0xe3cf98, 0xcac6bd, 0xc99482, 0xf2efe6, 0xa7b4a1];
+
+/** Wall colour for a building: the baked colour, nudged toward a painted palette on ordinary buildings. */
+export function wallColorFor(b: Pick<Building, 'name' | 'mat' | 'wallColor'>, seed: number): [number, number, number] {
+  const base = linearRGB(b.wallColor);
+  if (b.name || (b.mat !== MAT.stucco && b.mat !== MAT.generic)) return base;
+  if (hash1(Math.floor(seed * 1e7) + 91) > 0.75) return base;
+  const pick = linearRGB(RESIDENTIAL[Math.floor(hash1(Math.floor(seed * 1e7) + 57) * RESIDENTIAL.length)]);
+  return [base[0] * 0.3 + pick[0] * 0.7, base[1] * 0.3 + pick[1] * 0.7, base[2] * 0.3 + pick[2] * 0.7];
+}
+
+/** Per-building colour jitter so neighbours with the same base colour still read as separate buildings. */
+function jitter(rgb: [number, number, number], seed: number, amount: number): [number, number, number] {
+  const k = 1 + (seed - 0.5) * amount;
+  const warm = (hash1(Math.floor(seed * 1e6)) - 0.5) * amount * 0.5;
+  return [rgb[0] * k * (1 + warm), rgb[1] * k, rgb[2] * k * (1 - warm)];
+}
+
+interface Acc { pos: Float32Array[]; nor: Float32Array[]; fac: Float32Array[]; col: Float32Array[]; info: Float32Array[]; idx: Uint32Array[]; nv: number }
+
+function pointInRing(x: number, z: number, ring: readonly [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i], [xj, zj] = ring[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function distToRing(x: number, z: number, ring: readonly [number, number][]): number {
+  let best = Infinity;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, az] = ring[j], [bx, bz] = ring[i];
+    const dx = bx - ax, dz = bz - az;
+    const l2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+    best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
+  }
+  return best;
+}
+
+function ringArea(ring: readonly [number, number][]): number {
+  let a = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+  return Math.abs(a) / 2;
+}
+
+/** Rooftop units (HVAC boxes, small penthouses) on big flat roofs: deterministic per building. */
+export function rooftopUnits(buildings: readonly Building[]): { x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number }[] {
+  const out: { x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number }[] = [];
+  for (const b of buildings) {
+    if (b.landmark || b.roof !== ROOF.flat) continue;
+    const area = ringArea(b.footprint);
+    if (area < 450) continue;
+    const seed = buildingSeed(b);
+    const n = Math.min(7, 1 + Math.floor((area / 900) * (0.5 + seed)));
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of b.footprint) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
+    // Align units with the longest footprint edge.
+    let yaw = 0, best = 0;
+    for (let i = 0, j = b.footprint.length - 1; i < b.footprint.length; j = i++) {
+      const dx = b.footprint[i][0] - b.footprint[j][0], dz = b.footprint[i][1] - b.footprint[j][1];
+      const l = Math.hypot(dx, dz);
+      if (l > best) { best = l; yaw = Math.atan2(-dz, dx); }
+    }
+    let placed = 0;
+    for (let k = 0; k < 24 && placed < n; k++) {
+      const r1 = hash1(Math.floor(seed * 1e7) + k * 17), r2 = hash1(Math.floor(seed * 1e7) + k * 31 + 5), r3 = hash1(Math.floor(seed * 1e7) + k * 7 + 11);
+      const x = minX + (maxX - minX) * r1, z = minZ + (maxZ - minZ) * r2;
+      const big = r3 > 0.8;
+      const sx = big ? 5 + 4 * r3 : 1.6 + 2.6 * r1, sz = big ? 4 + 3 * r2 : 1.4 + 2.2 * r2, sy = big ? 2.6 : 1.1 + 0.9 * r3;
+      if (!pointInRing(x, z, b.footprint)) continue;
+      if (distToRing(x, z, b.footprint) < Math.max(sx, sz) * 0.75 + 1.5) continue;
+      if (b.holes.some((h) => pointInRing(x, z, h) || distToRing(x, z, h) < Math.max(sx, sz))) continue;
+      out.push({ x, y: b.top, z, sx, sy, sz, yaw });
+      placed++;
+    }
+  }
+  return out;
+}
+
+export function createBuildings(world: World, shared: SharedUniforms, opts: { rooftops: boolean }): Buildings {
+  const group = new THREE.Group();
+  group.name = 'buildings';
+  const material = facadeMaterial(shared);
+  const bInfo = world.buildings.map((b) => {
+    const seed = buildingSeed(b);
+    return {
+      seed,
+      fh: floorHeight(b),
+      wallH: Math.max(0.5, b.eave - b.base),
+      wall: jitter(wallColorFor(b, seed), seed, 0.14),
+      roof: jitter(linearRGB(b.roofColor), hash1(Math.floor(seed * 1e6) + 3), 0.18),
+    };
+  });
+
+  // Merge chunks into ~600 m groups (fewer draw calls, still culled by area).
+  const cell = 600;
+  const groups = new Map<string, Acc>();
+  const roofMeshes: THREE.Mesh[] = [];
+  let triangles = 0;
+  for (const chunk of world.shells) {
+    const split = splitShell(world.buildings, chunk);
+    if (split.roofs.length) {
+      const rg = new THREE.BufferGeometry();
+      rg.setAttribute('position', new THREE.BufferAttribute(chunk.position, 3));
+      rg.setIndex(new THREE.BufferAttribute(split.roofs, 1));
+      const rm = new THREE.Mesh(rg);
+      rm.visible = false;
+      rm.name = 'walkable roofs';
+      roofMeshes.push(rm);
+    }
+    if (!split.keep.length) continue;
+    triangles += split.keep.length / 3;
+    const cx = (chunk.min[0] + chunk.max[0]) / 2, cz = (chunk.min[2] + chunk.max[2]) / 2;
+    const key = `${Math.floor(cx / cell)},${Math.floor(cz / cell)}`;
+    let acc = groups.get(key);
+    if (!acc) { acc = { pos: [], nor: [], fac: [], col: [], info: [], idx: [], nv: 0 }; groups.set(key, acc); }
+    const nv = chunk.position.length / 3;
+    const col = new Float32Array(nv * 3);
+    const info = new Float32Array(nv * 4);
+    for (let v = 0; v < nv; v++) {
+      const bi = bInfo[chunk.bid[v]];
+      const part = chunk.part[v];
+      const c = part === PART.roof ? bi.roof : bi.wall;
+      col[v * 3] = c[0]; col[v * 3 + 1] = c[1]; col[v * 3 + 2] = c[2];
+      info[v * 4] = bi.fh;
+      info[v * 4 + 1] = bi.wallH;
+      info[v * 4 + 2] = chunk.mat[v] + part * 8;
+      info[v * 4 + 3] = bi.seed;
+    }
+    const idx = new Uint32Array(split.keep.length);
+    for (let i = 0; i < idx.length; i++) idx[i] = split.keep[i] + acc.nv;
+    acc.pos.push(chunk.position); acc.nor.push(chunk.normal); acc.fac.push(chunk.uv); acc.col.push(col); acc.info.push(info); acc.idx.push(idx);
+    acc.nv += nv;
+  }
+  const concat = (parts: Float32Array[]) => {
+    const out = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
+    let o = 0;
+    for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
+  };
+  const geos: THREE.BufferGeometry[] = [];
+  for (const [key, acc] of groups) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(concat(acc.pos), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(concat(acc.nor), 3));
+    g.setAttribute('aFacade', new THREE.BufferAttribute(concat(acc.fac), 2));
+    g.setAttribute('color', new THREE.BufferAttribute(concat(acc.col), 3));
+    g.setAttribute('aInfo', new THREE.BufferAttribute(concat(acc.info), 4));
+    const total = acc.idx.reduce((s, p) => s + p.length, 0);
+    const index = new Uint32Array(total);
+    let o = 0;
+    for (const p of acc.idx) { index.set(p, o); o += p.length; }
+    g.setIndex(new THREE.BufferAttribute(index, 1));
+    g.computeBoundingSphere();
+    geos.push(g);
+    const mesh = new THREE.Mesh(g, material);
+    mesh.name = `buildings ${key}`;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    group.add(mesh);
+  }
+
+  // Rooftop units.
+  let rooftops: THREE.InstancedMesh | null = null;
+  const units = opts.rooftops ? rooftopUnits(world.buildings) : [];
+  if (units.length) {
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    box.translate(0, 0.5, 0);
+    const um = new THREE.MeshStandardMaterial({ color: 0xb9bab4, roughness: 0.6, metalness: 0.25 });
+    um.name = 'rooftop units';
+    rooftops = new THREE.InstancedMesh(box, um, units.length);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+    const c = new THREE.Color();
+    units.forEach((u, i) => {
+      q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, u.yaw);
+      rooftops!.setMatrixAt(i, m4.compose(p.set(u.x, u.y - 0.05, u.z), q, s.set(u.sx, u.sy, u.sz)));
+      const k = 0.8 + 0.3 * hash1(i * 13 + 7);
+      rooftops!.setColorAt(i, c.setRGB(k, k, k * 0.98));
+    });
+    rooftops.name = 'rooftop units';
+    rooftops.castShadow = true;
+    rooftops.receiveShadow = true;
+    rooftops.computeBoundingSphere();
+    group.add(rooftops);
+  }
+
+  return {
+    group,
+    roofMeshes,
+    material,
+    rooftops,
+    triangles,
+    setDetail() { /* the facade shader fades its own detail by distance */ },
+    dispose() {
+      geos.forEach((g) => g.dispose());
+      roofMeshes.forEach((m) => m.geometry.dispose());
+      material.dispose();
+      if (rooftops) { rooftops.geometry.dispose(); (rooftops.material as THREE.Material).dispose(); rooftops.dispose(); }
+    },
+  };
+}

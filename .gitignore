@@ -1,0 +1,10 @@
+node_modules/
+docs/
+pipeline/cache/
+pipeline/.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.pytest_cache/
+.shots/
+.task*-shots/

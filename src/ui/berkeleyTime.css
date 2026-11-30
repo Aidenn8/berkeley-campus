@@ -1,0 +1,130 @@
+/*
+ * Berkeley Time: a small granite class clock in the HUD, a museum-label announcement where place captions
+ * appear, and a result placard. Same materials as the rest of the UI; motion is slow fades only.
+ */
+
+/* Class clock ---------------------------------------------------------------------------------- */
+.bk-class {
+  --bk-late: #8a3a2b;
+  position: absolute; left: calc(22px + var(--bk-sl)); top: calc(22px + var(--bk-st));
+  display: flex; align-items: center; gap: 13px;
+  width: max-content; min-width: 236px; max-width: min(340px, calc(100% - 250px));
+  padding: 12px 18px 14px 13px; overflow: hidden;
+  background-color: var(--bk-granite); background-image: var(--bk-speckle); color: var(--bk-ink);
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgb(169 135 63 / 0.8), inset 0 0 0 4px var(--bk-granite), inset 0 0 0 5px rgb(169 135 63 / 0.28), 0 10px 22px -8px rgb(6 10 18 / 0.45);
+  opacity: 0; transform: translateY(-4px);
+  transition: opacity 0.7s ease, transform 0.9s ease;
+}
+.bk-class.is-on { opacity: 1; transform: none; }
+.bk-class-face { flex: none; width: 42px; height: 42px; overflow: visible; }
+.bk-face-rim { fill: var(--bk-paper); stroke: var(--bk-ink); stroke-width: 1.6; }
+.bk-face-tick { stroke: var(--bk-ink-3); stroke-width: 1; stroke-linecap: round; }
+.bk-face-tick.is-long { stroke: var(--bk-ink); stroke-width: 1.5; }
+.bk-face-hour { stroke: var(--bk-ink); stroke-width: 2.6; stroke-linecap: round; }
+.bk-face-min { stroke: var(--bk-ink); stroke-width: 1.6; stroke-linecap: round; }
+.bk-face-pin { fill: var(--bk-gold); }
+.bk-class-body { min-width: 0; flex: 1; }
+.bk-class-time { margin: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 9px; }
+.bk-class-now {
+  font: 600 31px/1 var(--bk-serif); letter-spacing: -0.01em;
+  font-variant-numeric: lining-nums tabular-nums; transition: color 0.8s ease;
+}
+.bk-class-at { font-size: 15.5px; line-height: 1.2; color: var(--bk-ink-2); white-space: nowrap; }
+.bk-class-name { margin: 5px 0 0; font: 600 19px/1.15 var(--bk-serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bk-class-dir { margin: 4px 0 0; display: flex; align-items: center; gap: 7px; font: 500 13px/1.2 var(--bk-sans); color: var(--bk-ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bk-class-dir svg { flex: none; width: 15px; height: 15px; color: var(--bk-gold-2); }
+.bk-class-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--bk-gold);
+  transform-origin: 0 50%; transition: background-color 0.8s ease;
+}
+.bk-class.is-urgent .bk-class-bar { background: var(--bk-late); }
+.bk-class.is-late .bk-class-now { color: var(--bk-late); }
+.bk-class.is-late .bk-class-at { color: var(--bk-late); }
+
+/* Announcement: dressed like a place caption ---------------------------------------------------- */
+.bk-class-note {
+  position: absolute; left: 50%; top: calc(var(--bk-st) + 12vh); transform: translate(-50%, 6px);
+  width: min(760px, calc(100% - 32px)); text-align: center; color: var(--bk-paper);
+  opacity: 0; transition: opacity 1.1s ease, transform 1.4s ease;
+  text-shadow: 0 1px 2px rgb(6 10 18 / 0.45), 0 0 26px rgb(6 10 18 / 0.5);
+}
+.bk-class-note::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 130%; height: 220%; transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, rgb(var(--bk-night) / 0.36), rgb(var(--bk-night) / 0) 100%); z-index: -1;
+}
+.bk-class-note.is-on { opacity: 1; transform: translate(-50%, 0); transition: opacity 0.8s ease, transform 1.2s ease; }
+.bk-class-kicker { margin: 0; font: 500 17px/1.2 var(--bk-text); font-variant-caps: all-small-caps; letter-spacing: 0.12em; color: var(--bk-gold-2); }
+.bk-class-note .bk-class-kicker { color: var(--bk-paper); font-size: 18px; font-variant-numeric: lining-nums; text-shadow: 0 1px 2px rgb(6 10 18 / 0.6), 0 0 14px rgb(6 10 18 / 0.55); }
+.bk-class-note-name { font: 600 48px/1.02 var(--bk-serif); margin: 6px 0 0; letter-spacing: -0.005em; }
+.bk-class-note-rule { width: 56px; height: 1px; background: var(--bk-gold-2); margin: 13px auto 10px; box-shadow: 0 0 8px rgb(6 10 18 / 0.35); }
+.bk-class-note-line { margin: 0; font: italic 400 20px/1.35 var(--bk-text); }
+
+/* Place captions give way while Berkeley Time is talking; everything gives way to menus. */
+#ui.bk-class-showing .bk-caption { opacity: 0; transition: opacity 0.3s ease; }
+#ui.bk-menu-open .bk-class-note, #ui.bk-menu-open .bk-class-result { opacity: 0; visibility: hidden; transition: opacity 0.3s ease, visibility 0s linear 0.3s; }
+
+/* Result placard -------------------------------------------------------------------------------- */
+.bk-placard.bk-class-result {
+  position: absolute; left: 50%; top: calc(var(--bk-st) + 11vh); transform: translate(-50%, 8px);
+  width: min(410px, calc(100% - 32px)); padding: 26px 30px 24px;
+  opacity: 0; visibility: hidden;
+  transition: opacity 0.5s ease, transform 0.8s ease, visibility 0s linear 0.5s;
+}
+.bk-placard.bk-class-result.is-on { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition: opacity 0.6s ease, transform 0.9s ease; }
+.bk-class-result .bk-class-kicker { color: var(--bk-gold); letter-spacing: 0.1em; }
+.bk-class-result-head { font: 500 50px/0.95 var(--bk-serif); margin: 4px 0 0; letter-spacing: -0.01em; }
+.bk-class-result.is-late .bk-class-result-head { color: var(--bk-late, #8a3a2b); }
+.bk-class-result-line { font: 400 18px/1.4 var(--bk-text); color: var(--bk-ink-2); margin: 10px 0 0; }
+.bk-class-stats { display: grid; grid-template-columns: 1fr 1fr 1.3fr; margin: 16px 0 0; border-top: 1px solid var(--bk-line); border-bottom: 1px solid var(--bk-line); }
+.bk-class-stats > div { padding: 10px 0 10px; min-width: 0; }
+.bk-class-stats > div + div { border-left: 1px solid var(--bk-line); padding-left: 14px; }
+.bk-class-stats dt { font: 600 12px/1.2 var(--bk-sans); color: var(--bk-ink-3); white-space: nowrap; }
+.bk-class-stats dd { margin: 4px 0 0; font: 600 25px/1 var(--bk-serif); font-variant-numeric: lining-nums tabular-nums; }
+.bk-class-new { font: 500 18px/1.1 var(--bk-text); font-variant-caps: all-small-caps; letter-spacing: 0.08em; color: var(--bk-gold); }
+.bk-class-actions { display: flex; gap: 10px; margin-top: 18px; }
+.bk-class-actions .bk-button { height: 44px; }
+.bk-class-actions .bk-button-primary { flex: 1; justify-content: space-between; padding: 0 18px; }
+
+/* Campus map while class is on: the note, no travel. */
+.bk-map-class {
+  margin: 0 0 12px; padding: 9px 12px; font: 400 15.5px/1.4 var(--bk-text); color: var(--bk-ink-2);
+  background: rgb(169 135 63 / 0.13); box-shadow: inset 2px 0 0 var(--bk-gold);
+}
+.bk-map.is-class .bk-place { cursor: default; }
+.bk-map.is-class .bk-place-go { display: none; }
+
+/* Phones ---------------------------------------------------------------------------------------- */
+@media (max-width: 640px), (max-height: 500px) {
+  .bk-class {
+    left: calc(70px + var(--bk-sl)); top: calc(14px + var(--bk-st)); right: auto;
+    min-width: 0; max-width: calc(100% - 70px - 140px - var(--bk-sl) - var(--bk-sr));
+    gap: 9px; padding: 9px 12px 11px 9px;
+  }
+  .bk-class-face { width: 30px; height: 30px; }
+  .bk-class-now { font-size: 24px; }
+  .bk-class-at { font-size: 13.5px; }
+  .bk-class-name { font-size: 15.5px; margin-top: 3px; }
+  .bk-class-dir { font-size: 12px; margin-top: 2px; gap: 5px; }
+  .bk-class-dir svg { width: 13px; height: 13px; }
+  .bk-class-note { top: calc(var(--bk-st) + 150px); }
+  .bk-class-note-name { font-size: 34px; }
+  .bk-class-note-line { font-size: 17px; }
+  .bk-class-kicker { font-size: 15px; }
+  .bk-placard.bk-class-result { top: calc(var(--bk-st) + 140px); width: calc(100% - 24px); padding: 22px 22px 20px; }
+  .bk-class-result-head { font-size: 42px; }
+  .bk-class-result-line { font-size: 17px; }
+  .bk-class-stats dd { font-size: 22px; }
+  .bk-class-stats > div + div { padding-left: 10px; }
+}
+@media (max-height: 500px) {
+  .bk-class-note { top: calc(var(--bk-st) + 18px); }
+  .bk-placard.bk-class-result { top: calc(var(--bk-st) + 12px); width: min(410px, calc(100% - 300px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bk-class, .bk-class.is-on { transform: none; transition: opacity 0.3s ease; }
+  .bk-class-note, .bk-class-note.is-on { transform: translate(-50%, 0); transition: opacity 0.4s ease; }
+  .bk-placard.bk-class-result, .bk-placard.bk-class-result.is-on { transform: translate(-50%, 0); }
+}
+.bk-map.is-class .bk-map-stage.is-hot { cursor: grab; }

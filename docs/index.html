@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Berkeley</title>
+  <meta name="description" content="Walk the UC Berkeley campus at true scale in your browser. Unofficial fan project." />
+  <meta name="theme-color" content="#dcd9d1" />
+  <link rel="icon" href="/favicon.ico" sizes="32x32" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <style>html,body{color:#182740;overscroll-behavior:none;background:#dcd9d1;height:100%;margin:0;overflow:hidden}#view{touch-action:none;width:100%;height:100%;display:block;position:fixed;inset:0}.bk-boot{z-index:30;background:#dcd9d1;justify-content:center;align-items:center;font-family:Georgia,serif;display:flex;position:fixed;inset:0}.bk-boot-title{opacity:0;transition:opacity .6s}.bk-fonts .bk-boot-title{opacity:1}</style>
+  <script type="module" crossorigin src="./assets/main-DWttCWYf.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/rolldown-runtime-P3Pd_6ND.js">
+  <link rel="modulepreload" crossorigin href="./assets/three-uNO534eJ.js">
+  <link rel="stylesheet" crossorigin href="./assets/main-Pi6WlXjd.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="ui">
+    <div class="bk-boot">
+      <div class="bk-boot-col">
+        <h1 class="bk-boot-title">Berkeley</h1>
+        <div class="bk-boot-bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        <p class="bk-boot-status"><span class="bk-boot-label">Starting</span><span class="bk-boot-pct"></span></p>
+      </div>
+      <p class="bk-boot-foot">Unofficial fan project, not affiliated with UC Berkeley.</p>
+    </div>
+  </div>
+  <noscript><p style="position:fixed;inset:auto 0 40%;text-align:center;font:18px Georgia,serif">Berkeley needs JavaScript to run.</p></noscript>
+  <script>
+    // Show the title once its typeface is ready (or after a moment), so it never swaps fonts in view.
+    (function () {
+      var root = document.documentElement, done = function () { root.classList.add('bk-fonts'); };
+      setTimeout(done, 1200);
+      try { document.fonts.load('500 76px "Cormorant Garamond"').then(function (f) { if (f.length) done(); }, done); } catch (e) { done(); }
+    })();
+    // Watchdog for browsers that cannot run the game script at all (it fails to parse, or did not arrive):
+    // the game marks itself started as soon as its module runs; until then this page says what is wrong.
+    (function () {
+      var say = function (text, reload) {
+        if (window.__bkStarted) return;
+        var label = document.querySelector('.bk-boot-label'), pct = document.querySelector('.bk-boot-pct');
+        if (!label) return;
+        label.textContent = text;
+        if (pct) pct.textContent = '';
+        if (reload && !document.getElementById('bk-boot-reload')) {
+          var b = document.createElement('button');
+          b.id = 'bk-boot-reload'; b.textContent = 'Reload';
+          b.style.cssText = 'display:block;margin:14px auto 0;font:16px Georgia,serif;padding:6px 18px;background:#182740;color:#f1ece2;border:0;cursor:pointer';
+          b.onclick = function () { location.reload(); };
+          label.parentNode.appendChild(b);
+        }
+      };
+      var old = !('DecompressionStream' in window) || typeof window.WebGL2RenderingContext === 'undefined';
+      if (old) { say('This browser is too old for the campus. Try a recent Safari (iOS 16.4 or later), Chrome, Edge or Firefox.', false); return; }
+      setTimeout(function () { say('The campus could not start. Reload, or try a recent Safari, Chrome, Edge or Firefox.', true); }, 20000);
+    })();
+  </script>
+</body>
+</html>

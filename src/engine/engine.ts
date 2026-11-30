@@ -1,0 +1,358 @@
+/**
+ * createEngine: renderer + quality tiers, time of day, sky/env, post, input, physics, player and camera,
+ * wired into one frame loop. See src/engine/types.ts for the contract.
+ */
+import * as THREE from 'three';
+import type { CreateEngine, Engine, EngineOptions, FrameStats, Quality } from './types';
+import type { World } from '../data/types';
+import type { CharacterRig } from '../character/types';
+import { TIERS, detectDevice, dprFor, dprRange, pickQuality, requireWebGL2, type DeviceInfo } from './quality';
+import { ResolutionController } from './adaptive';
+import { clampDt, createTimeControl } from './time';
+import { createEnv, type EngineEnvUniforms } from './env';
+import { createPost, type Post } from './post';
+import { createInput } from './input';
+import { createPhysics, type ControlInput } from './physics';
+import { createPlayer } from './player';
+import { createCameraRig, type CameraRigImpl, type FollowTarget, type RigInput } from './camera';
+
+const LOOK_RAD_PER_PX = 0.0024;
+
+export interface EngineInternals {
+  /** What auto quality was picked from. */
+  readonly device: DeviceInfo;
+  /** EnvUniforms plus uLightDir (direction of env.sun: the sun by day, the moon at night). */
+  readonly envUniforms: EngineEnvUniforms;
+  /** The camera rig with its extras (setOrbit, snap, yaw/pitch/distance). */
+  readonly cameraRig: CameraRigImpl;
+  /** Pixel ratio the scene renders at right now (adaptive resolution moves it inside the tier's range). */
+  readonly pixelRatio: number;
+  /** Adaptive resolution on (default) or off: off renders at the tier's cap, for fixed-size benches. */
+  setAdaptiveResolution(on: boolean): void;
+}
+
+const LOWER: Record<Quality, Quality> = { high: 'medium', medium: 'low', low: 'low' };
+/** Decision windows in a row stuck below the target at the lowest pixel ratio before auto quality steps down. */
+const TIER_DROP_WINDOWS = 5;
+
+export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, world: World, opts: EngineOptions = {}): Promise<Engine> => {
+  const win = canvas.ownerDocument?.defaultView ?? window;
+  const device = detectDevice(win);
+  let quality: Quality = opts.quality ?? pickQuality(device);
+  let tier = TIERS[quality];
+  // Auto quality (nothing chosen in settings) may step down a tier if even the lowest resolution can't hold
+  // the frame rate; a quality the player picks is kept.
+  let autoQuality = opts.quality === undefined;
+
+  const gl = requireWebGL2(canvas, {
+    antialias: quality === 'low', // medium/high use MSAA in the post target instead
+    alpha: false,
+    depth: true,
+    stencil: false,
+    powerPreference: 'high-performance',
+    preserveDrawingBuffer: false,
+  });
+  const renderer = new THREE.WebGLRenderer({ canvas, context: gl });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.enabled = tier.shadows;
+  renderer.info.autoReset = false;
+  renderer.setClearColor(0x000000, 1);
+
+  const scene = new THREE.Scene();
+  scene.name = 'Berkeley';
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.25, 40000);
+  camera.name = 'main camera';
+
+  const time = createTimeControl();
+  const envSys = createEnv(scene, world.meta.origin);
+  envSys.applyTier(tier);
+  const physics = createPhysics(world);
+  const player = createPlayer(physics, scene);
+  const cameraRig = createCameraRig(camera, physics, (x, z) => world.heightAt(x, z));
+  const input = createInput(canvas, { win });
+
+  let post: Post | null = null;
+  let width = 1, height = 1;
+  let paused = false;
+  let sensitivity = 1;
+  let invertY = false;
+  let running = false;
+  let disposed = false;
+  let firstFrameDone = false;
+  let lastMs = -1;
+  let engineTime = 0;
+  const updateFns = new Set<(dt: number, t: number) => void>();
+  // Snapshot of updateFns for the frame loop, rebuilt only when the set changes (no per-frame array).
+  let updateList: ((dt: number, t: number) => void)[] = [];
+  let updateDirty = false;
+  let adaptiveOn = true;
+  let deviceDpr = win.devicePixelRatio || 1;
+  const makeRes = () => new ResolutionController(dprRange(quality, deviceDpr));
+  let res = makeRes();
+  let renderDpr = res.value;
+  const stats: FrameStats = { fps: 0, drawCalls: 0, triangles: 0 };
+  let fpsFrames = 0, fpsStart = -1;
+
+  // Pausing: losing focus, hiding the tab, losing pointer lock or pressing Escape pauses the game; the UI
+  // resumes it with setPaused(false).
+  input.onPause(() => setPaused(true));
+
+  /** Pixel ratio to render at: the adaptive controller's pick, or the tier's cap when adaptivity is off. */
+  const targetDpr = () => (adaptiveOn ? res.value : dprFor(quality, deviceDpr));
+
+  /**
+   * A new render pixel ratio. With the post chain only its targets change size: the canvas keeps the tier's
+   * cap and the final pass scales the scene up to it (resizing a canvas stalls the page for ~100 ms, so
+   * adaptive changes never touch it). Without post the canvas itself is the target.
+   */
+  function applyDpr(dpr: number) {
+    renderDpr = dpr;
+    if (post) { post.setSize(width, height, dpr); return; }
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(width, height, false);
+  }
+
+  function resize() {
+    const w = canvas.clientWidth || win.innerWidth || 1;
+    const h = canvas.clientHeight || win.innerHeight || 1;
+    // Another screen (window moved to a different display): new resolution range.
+    const d = win.devicePixelRatio || 1;
+    if (d !== deviceDpr) { deviceDpr = d; res = makeRes(); }
+    width = w; height = h;
+    camera.aspect = w / h;
+    // Portrait phones: widen the vertical field of view so the player doesn't fill the frame.
+    camera.fov = camera.aspect < 1 ? 62 + (1 - camera.aspect) * 26 : 62;
+    camera.updateProjectionMatrix();
+    renderDpr = targetDpr();
+    renderer.setPixelRatio(tier.post ? dprFor(quality, deviceDpr) : renderDpr);
+    renderer.setSize(w, h, false);
+    post?.setSize(w, h, renderDpr);
+    res.reset();
+  }
+
+  function rebuildPost() {
+    post?.dispose();
+    post = tier.post ? createPost(renderer, scene, camera, tier, width, height, renderDpr) : null;
+  }
+
+  let ro: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(() => resize());
+    ro.observe(canvas);
+  }
+  const onWinResize = () => resize();
+  win.addEventListener('resize', onWinResize);
+  // Losing the GPU context (phones under memory pressure): pause through the UI so the player sees the pause
+  // menu instead of a frozen frame. three.js rebuilds its resources if the context comes back.
+  const onLost = (e: Event) => { e.preventDefault(); setPaused(true); input.forcePause(); };
+  canvas.addEventListener('webglcontextlost', onLost);
+  // The restored context starts with an empty sky reflection: build it again on the next frame.
+  const onRestored = () => { envSys.invalidateEnvMap(); res.reset(30); };
+  canvas.addEventListener('webglcontextrestored', onRestored);
+  resize();
+  rebuildPost();
+
+  // Start at the world spawn.
+  const spawn = world.meta.spawn;
+  player.teleport(spawn.x, spawn.z, spawn.yaw);
+  const followTarget: FollowTarget = { position: player.position, yaw: player.yaw, speed: 0, onBike: false };
+  const syncTarget = () => {
+    followTarget.yaw = player.yaw;
+    followTarget.speed = player.state.speed;
+    followTarget.onBike = player.onBike;
+    return followTarget;
+  };
+  // Teleports (fast travel) also bring the camera along at once.
+  const rawTeleport = player.teleport;
+  let teleported = false;
+  player.teleport = (x: number, z: number, yaw?: number) => {
+    teleported = true;
+    rawTeleport(x, z, yaw);
+    cameraRig.snap(syncTarget());
+  };
+  cameraRig.snap(syncTarget());
+
+  const look = { x: 0, y: 0 };
+  const move = { x: 0, y: 0 };
+  const rigIn: RigInput = { lookX: 0, lookY: 0, zoom: 0, moveX: 0, moveY: 0, moveZ: 0, fast: false };
+  const control: ControlInput = { moveX: 0, moveY: 0, sprint: false, jumpHeld: false, jumpPressed: false, camYaw: 0 };
+
+  function simulate(dt: number, nowMs: number) {
+    input.consumeLook(look);
+    const sens = LOOK_RAD_PER_PX * sensitivity;
+    rigIn.lookX = look.x * sens;
+    rigIn.lookY = look.y * sens * (invertY ? -1 : 1);
+    rigIn.zoom = input.consumeZoom();
+    input.move(move);
+    const free = cameraRig.mode === 'free';
+    rigIn.moveX = free ? move.x : 0;
+    rigIn.moveY = free ? move.y : 0;
+    rigIn.moveZ = free ? (input.held('jump') ? 1 : 0) - (input.held('down') ? 1 : 0) : 0;
+    rigIn.fast = free && input.held('sprint');
+
+    const drive = cameraRig.mode === 'follow' && player.enabled && input.enabled;
+    const bikePressed = input.consumePressed('bike');
+    const jumpPressed = input.consumePressed('jump');
+    if (drive && bikePressed) player.setBike(!player.onBike);
+    control.moveX = drive ? move.x : 0;
+    control.moveY = drive ? move.y : 0;
+    control.sprint = drive && input.held('sprint');
+    control.jumpHeld = drive && input.held('jump');
+    control.jumpPressed = drive && jumpPressed;
+    control.camYaw = cameraRig.yaw;
+    player.step(dt, control);
+    player.sync(dt);
+
+    const idleLook = nowMs - input.lastLookAt;
+    const autoFollow = player.onBike ? idleLook > 900 : input.isTouch && idleLook > 1500;
+    cameraRig.update(dt, rigIn, syncTarget(), autoFollow);
+  }
+
+  /** Adaptive resolution: feed the frame interval, apply a new pixel ratio when one is due. */
+  function adapt(frameMs: number, nowMs: number) {
+    if (!adaptiveOn) return;
+    const next = res.update(frameMs, nowMs);
+    if (next !== null) { applyDpr(next); return; }
+    if (autoQuality && quality !== 'low' && res.strugglingAtMin >= TIER_DROP_WINDOWS) changeQuality(LOWER[quality]);
+  }
+
+  function frame(nowMs: number) {
+    if (disposed) return;
+    const dt = lastMs < 0 ? 1 / 60 : clampDt((nowMs - lastMs) / 1000);
+    if (lastMs >= 0) adapt(nowMs - lastMs, nowMs);
+    lastMs = nowMs;
+    engineTime += dt;
+
+    if (!paused) simulate(dt, nowMs);
+    else {
+      player.sync(0);
+      if (cameraRig.mode === 'scripted') cameraRig.update(dt, rigIn, syncTarget(), false);
+    }
+
+    envSys.update(time.instant(), camera, player.position, engineTime, dt);
+    envSys.updateEnvMap(renderer, nowMs);
+    // Very close camera (backed against a wall): hide the player instead of filling the screen with it.
+    if (cameraRig.mode !== 'follow') player.object.visible = true;
+    else if (cameraRig.distance < 0.8) player.object.visible = false;
+    else if (cameraRig.distance > 1.0) player.object.visible = true;
+    post?.setNight(envSys.env.night);
+    if (updateDirty) { updateList = [...updateFns]; updateDirty = false; }
+    for (const fn of updateList) fn(dt, engineTime);
+
+    renderer.info.reset();
+    if (post) post.render(dt, engineTime);
+    else renderer.render(scene, camera);
+    stats.drawCalls = renderer.info.render.calls;
+    stats.triangles = renderer.info.render.triangles;
+
+    fpsFrames++;
+    if (fpsStart < 0) fpsStart = nowMs;
+    if (nowMs - fpsStart >= 500) {
+      stats.fps = (fpsFrames * 1000) / (nowMs - fpsStart);
+      fpsFrames = 0;
+      fpsStart = nowMs;
+    }
+    if (!firstFrameDone) {
+      firstFrameDone = true;
+      try { opts.onFirstFrame?.(); } catch (err) { console.error(err); }
+    }
+  }
+
+  function setPaused(p: boolean) {
+    if (paused === p) return;
+    paused = p;
+    if (p) input.releaseAll();
+    lastMs = -1;
+  }
+
+  function setQuality(q: Quality) {
+    // A quality picked from outside (settings menu) is the player's choice: no automatic step-down after it.
+    autoQuality = false;
+    changeQuality(q);
+  }
+
+  function changeQuality(q: Quality) {
+    if (q === quality) return;
+    const hadShadows = tier.shadows;
+    quality = q;
+    tier = TIERS[q];
+    renderer.shadowMap.enabled = tier.shadows;
+    envSys.applyTier(tier);
+    if (hadShadows !== tier.shadows) {
+      scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(m)) m.forEach((x) => { x.needsUpdate = true; });
+        else if (m) m.needsUpdate = true;
+      });
+    }
+    res = makeRes();
+    resize();
+    rebuildPost();
+  }
+
+  const engine: Engine & EngineInternals = {
+    renderer,
+    scene,
+    camera,
+    world,
+    env: envSys.env,
+    time,
+    physics,
+    player,
+    cameraRig,
+    input,
+    get quality() { return quality; },
+    setQuality,
+    setSensitivity(s: number) { if (Number.isFinite(s) && s > 0) sensitivity = s; },
+    setInvertY(on: boolean) { invertY = on; },
+    onUpdate(fn) {
+      updateFns.add(fn);
+      updateDirty = true;
+      return () => { if (updateFns.delete(fn)) updateDirty = true; };
+    },
+    setCharacter(rig: CharacterRig) { player.setCharacter(rig); },
+    start() {
+      if (running || disposed) return;
+      running = true;
+      // Colliders are usually registered after createEngine; settle the spawn against them now.
+      if (!teleported) { player.teleport(spawn.x, spawn.z, spawn.yaw); }
+      lastMs = -1;
+      // The first second (shader compiles, uploads) says nothing about the steady frame time.
+      res.reset(60);
+      renderer.setAnimationLoop(frame);
+    },
+    get paused() { return paused; },
+    setPaused,
+    stats() { return { ...stats }; },
+    device,
+    envUniforms: envSys.uniforms,
+    get pixelRatio() { return renderDpr; },
+    setAdaptiveResolution(on: boolean) {
+      if (adaptiveOn === on) return;
+      adaptiveOn = on;
+      res = makeRes();
+      applyDpr(targetDpr());
+      res.reset();
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      renderer.setAnimationLoop(null);
+      ro?.disconnect();
+      win.removeEventListener('resize', onWinResize);
+      canvas.removeEventListener('webglcontextlost', onLost);
+      canvas.removeEventListener('webglcontextrestored', onRestored);
+      input.dispose();
+      post?.dispose();
+      player.dispose();
+      envSys.dispose();
+      updateFns.clear();
+      updateList = [];
+      renderer.dispose();
+    },
+  };
+  return engine;
+};

@@ -1,0 +1,371 @@
+/**
+ * Water: Strawberry Creek ribbons (shallow, flowing, sparkling), ponds and pools, and the Bay (gentle
+ * waves, sky reflections, the sun's glitter path at golden hour). One lit material family: ripple normals are
+ * computed in the shader from scrolling noise, so the engine's sun, sky reflections and fog all apply.
+ */
+import * as THREE from 'three';
+import type { World } from '../data/types';
+import { HAZE_FOG_FRAGMENT, HAZE_GLSL, NOISE_GLSL } from './glsl';
+import type { SharedUniforms } from './uniforms';
+
+export type WaterKind = 'bay' | 'creek' | 'pond' | 'pool' | 'fountain';
+
+const WATER_VERT_PARS = /* glsl */ `
+attribute vec2 aFlow;
+varying vec3 vWPosW;
+varying vec2 vFlow;
+`;
+const WATER_VERT = /* glsl */ `
+#include <project_vertex>
+vWPosW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vFlow = aFlow;
+`;
+
+const WATER_FRAG_PARS = /* glsl */ `
+uniform float uTimeW;
+uniform vec3 uSunDirW;
+uniform vec3 uSunColorW;
+uniform float uNightW;
+uniform vec3 uDeep;
+uniform vec3 uShallow;
+uniform float uWaveScale;
+uniform float uWaveAmp;
+varying vec3 vWPosW;
+varying vec2 vFlow;
+${NOISE_GLSL}
+vec2 waterSlope(vec2 p, float t) {
+  // Two scrolling noise layers; finite differences give the surface slope.
+  float e = 0.15 * uWaveScale;
+  vec2 f = vFlow * t;
+  vec2 q1 = p / (3.0 * uWaveScale) + f * 0.35 + vec2(t * 0.05, t * 0.03);
+  vec2 q2 = p / (1.3 * uWaveScale) - vec2(t * 0.04, -t * 0.06) + f * 0.6;
+  float h0 = wNoise(q1) + 0.5 * wNoise(q2);
+  float hx = wNoise(q1 + vec2(e / (3.0 * uWaveScale), 0.0)) + 0.5 * wNoise(q2 + vec2(e / (1.3 * uWaveScale), 0.0));
+  float hz = wNoise(q1 + vec2(0.0, e / (3.0 * uWaveScale))) + 0.5 * wNoise(q2 + vec2(0.0, e / (1.3 * uWaveScale)));
+  return vec2(hx - h0, hz - h0) / e;
+}
+`;
+
+const WATER_COLOR = /* glsl */ `
+#include <color_fragment>
+float wDist = length(cameraPosition - vWPosW);
+vec3 wV = normalize(cameraPosition - vWPosW);
+float facing = clamp(wV.y, 0.0, 1.0);
+diffuseColor.rgb = mix(uShallow, uDeep, 1.0 - pow(1.0 - facing, 3.0));
+#ifdef BAY
+  // Large, slow colour variation (wind patches) on the Bay.
+  diffuseColor.rgb *= 0.88 + 0.24 * wFbm3(vWPosW.xz * 0.0004 + uTimeW * 0.002);
+#endif
+`;
+
+const WATER_NORMAL = /* glsl */ `
+#include <normal_fragment_maps>
+{
+  float fadeW = 1.0 - smoothstep(40.0 * uWaveScale, 900.0 * uWaveScale, wDist);
+  vec2 sl = waterSlope(vWPosW.xz, uTimeW) * uWaveAmp * (0.25 + 0.75 * fadeW);
+  vec3 wn = normalize(vec3(-sl.x, 1.0, -sl.y));
+  normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
+}
+`;
+
+const WATER_ROUGH = /* glsl */ `
+#include <metalnessmap_fragment>
+#ifdef BAY
+  // Far away the ripples are sub-pixel: widen the highlight instead (a glitter path, not a mirror disc).
+  roughnessFactor = mix(roughnessFactor, 0.5, smoothstep(300.0, 4000.0, wDist));
+#endif
+`;
+
+const WATER_EMIT = /* glsl */ `
+#include <emissivemap_fragment>
+{
+  // Glitter: tiny glints where the rippled surface mirrors the sun. Smooth in time (no strobing).
+  vec3 wnW = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+  vec3 h = normalize(uSunDirW + wV);
+  float spec = pow(max(dot(wnW, h), 0.0), 220.0);
+  float sparkle = smoothstep(0.62, 0.95, wNoise(vWPosW.xz * 2.2 / uWaveScale + vec2(uTimeW * 0.6, -uTimeW * 0.45)));
+  float sunUp = smoothstep(-0.02, 0.08, uSunDirW.y);
+  float farFade = 1.0 - smoothstep(40.0 * uWaveScale, 400.0 * uWaveScale, wDist);
+  totalEmissiveRadiance += uSunColorW * spec * (0.6 + 2.5 * sparkle) * sunUp * 0.9 * farFade;
+  #ifdef BAY
+  {
+    // The sun's glitter path: the mirror direction compared with the sun, narrow sideways, long up and down
+    // (wave facets tilt the reflection far more along the view than across it).
+    vec3 R = reflect(-wV, vec3(0.0, 1.0, 0.0));
+    vec2 rh = normalize(R.xz + 1e-5), sh = normalize(uSunDirW.xz + 1e-5);
+    float dAz = acos(clamp(dot(rh, sh), -1.0, 1.0));
+    float dEl = asin(clamp(R.y, -1.0, 1.0)) - asin(clamp(uSunDirW.y, -1.0, 1.0));
+    float path = exp(-dAz * dAz / (2.0 * 0.012 * 0.012)) * exp(-dEl * dEl / (2.0 * 0.1 * 0.1));
+    float glit = mix(0.55, 0.35 + 1.3 * sparkle, farFade);
+    float low = 1.0 - smoothstep(0.2, 0.6, uSunDirW.y);
+    totalEmissiveRadiance += uSunColorW * path * glit * sunUp * (0.4 + 0.9 * low) * 0.6;
+  }
+  #endif
+}
+`;
+
+const PRESETS: Record<WaterKind, { deep: number; shallow: number; scale: number; amp: number; opacity: number; rough: number }> = {
+  bay: { deep: 0x1d3d4c, shallow: 0x5d7f86, scale: 6, amp: 0.9, opacity: 1, rough: 0.07 },
+  creek: { deep: 0x2f4a3e, shallow: 0x6e8a7c, scale: 0.35, amp: 0.7, opacity: 0.82, rough: 0.05 },
+  pond: { deep: 0x2c4a44, shallow: 0x5f7d70, scale: 0.8, amp: 0.4, opacity: 0.9, rough: 0.05 },
+  pool: { deep: 0x1b7fb0, shallow: 0x67c7e0, scale: 0.6, amp: 0.25, opacity: 0.88, rough: 0.04 },
+  fountain: { deep: 0x2e6270, shallow: 0x7fb0b4, scale: 0.3, amp: 0.6, opacity: 0.85, rough: 0.04 },
+};
+
+export function waterMaterial(shared: SharedUniforms, kind: WaterKind): THREE.MeshStandardMaterial {
+  const pr = PRESETS[kind];
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: pr.rough, metalness: 0,
+    transparent: pr.opacity < 1, opacity: pr.opacity, depthWrite: pr.opacity >= 1,
+  });
+  mat.name = `water ${kind}`;
+  if (kind !== 'bay') { mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -4; }
+  else mat.envMapIntensity = 0.75;
+  const uniforms = {
+    uTimeW: shared.env.uTime,
+    uSunDirW: shared.env.uSunDir,
+    uSunColorW: shared.env.uSunColor,
+    uNightW: shared.env.uNight,
+    uDeep: { value: new THREE.Color().setHex(pr.deep) },
+    uShallow: { value: new THREE.Color().setHex(pr.shallow) },
+    uWaveScale: { value: pr.scale },
+    uWaveAmp: { value: pr.amp },
+  };
+  mat.defines = kind === 'bay' ? { BAY: '' } : {};
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, uniforms);
+    s.uniforms.uHazeCap = shared.uHazeCap;
+    s.uniforms.uHazeCapFar = shared.uHazeCap;
+    s.uniforms.uHazeStretch = shared.uHazeStretch;
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', `#include <common>\n${WATER_VERT_PARS}`)
+      .replace('#include <project_vertex>', WATER_VERT);
+    let f = s.fragmentShader
+      .replace('#include <common>', `#include <common>\n${WATER_FRAG_PARS}\n${kind === 'bay' ? HAZE_GLSL : ''}`)
+      .replace('#include <color_fragment>', WATER_COLOR)
+      .replace('#include <normal_fragment_maps>', WATER_NORMAL)
+      .replace('#include <metalnessmap_fragment>', WATER_ROUGH)
+      .replace('#include <emissivemap_fragment>', WATER_EMIT);
+    if (kind === 'bay') f = f.replace('#include <fog_fragment>', HAZE_FOG_FRAGMENT);
+    s.fragmentShader = f;
+  };
+  mat.customProgramCacheKey = () => `water-${kind}`;
+  return mat;
+}
+
+// ------------------------------------------------------------------------------------------------
+
+export interface CreekLevelOptions {
+  /** Half-width (stations) of the median filter that removes single-sample lidar spikes and dips. */
+  window?: number;
+  /** How fast the water may climb downstream (m per m): a slack for noisy beds, far below any road fill. */
+  rise?: number;
+  /** Hide the water where the ground stands this far above it (a road fill, a culvert, a bridge deck). */
+  hide?: number;
+}
+
+/**
+ * Water levels along a creek from the ground heights at its stations (`dist` = metres along the line). The
+ * lidar ground follows road fills and bridge decks across the creek, so the water must not: flow runs from the
+ * higher end to the lower one, and the level is a running minimum of the (median-filtered) bed in that
+ * direction, allowed to creep up by `rise` per metre, and never above the ground at the station. Stations where
+ * the ground is more than `hide` above the level are `covered` (the creek runs under something there).
+ */
+export function creekLevels(ground: ArrayLike<number>, dist: ArrayLike<number>, opts: CreekLevelOptions = {}): { level: Float64Array; covered: Uint8Array } {
+  const n = ground.length;
+  const w = opts.window ?? 3, rise = opts.rise ?? 0.03, hide = opts.hide ?? 0.6;
+  const level = new Float64Array(n), covered = new Uint8Array(n);
+  if (!n) return { level, covered };
+  const k = Math.min(5, n);
+  let head = 0, tail = 0;
+  for (let i = 0; i < k; i++) { head += ground[i]; tail += ground[n - 1 - i]; }
+  const down = head >= tail; // true: flows from index 0 toward n - 1
+  const at = (j: number) => (down ? j : n - 1 - j);
+  const win: number[] = [];
+  let prev = Infinity, prevD = 0;
+  for (let j = 0; j < n; j++) {
+    win.length = 0;
+    for (let m = Math.max(0, j - w); m <= Math.min(n - 1, j + w); m++) win.push(ground[at(m)]);
+    win.sort((a, b) => a - b);
+    const bed = win[win.length >> 1];
+    const i = at(j);
+    const dd = Math.abs(dist[i] - prevD);
+    // The filtered level carries downstream; the water itself never floats above the ground under it (a real
+    // drop, a pool, a lidar hole shows locally without holding the rest of the creek down).
+    const lv = Math.min(bed, prev + rise * dd);
+    level[i] = Math.min(lv, ground[i]);
+    covered[i] = ground[i] - lv > hide ? 1 : 0;
+    prev = lv; prevD = dist[i];
+  }
+  return { level, covered };
+}
+
+/**
+ * Ribbon along a polyline at terrain height + lift, with a flow direction attribute. With `clampFlow` (creeks)
+ * the surface follows creekLevels: it never climbs over road fills, and stretches where the ground stands well
+ * above the water are left out.
+ */
+export function ribbonGeometry(points: readonly [number, number][], width: number, heightAt: (x: number, z: number) => number, lift: number,
+  clampFlow: CreekLevelOptions | false = false): THREE.BufferGeometry | null {
+  if (points.length < 2) return null;
+  const st: { x: number; z: number; nx: number; nz: number; dx: number; dz: number; d: number }[] = [];
+  let along = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const [ax, az] = points[i], [bx, bz] = points[i + 1];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 1e-3) continue;
+    const steps = Math.max(1, Math.ceil(len / 1.5));
+    const dx = (bx - ax) / len, dz = (bz - az) / len;
+    // Average direction at joints keeps the ribbon width even round bends.
+    let nx = -dz, nz = dx;
+    for (let s = 0; s <= steps; s++) {
+      if (st.length > 0 && s === 0) continue;
+      const t = s / steps;
+      const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      if (s === steps && i + 2 < points.length) {
+        const [cx, cz] = points[i + 2];
+        const l2 = Math.hypot(cx - bx, cz - bz) || 1;
+        nx = -(dz + (cz - bz) / l2) / 2; nz = (dx + (cx - bx) / l2) / 2;
+        const ln = Math.hypot(nx, nz) || 1;
+        nx /= ln; nz /= ln;
+      } else { nx = -dz; nz = dx; }
+      st.push({ x, z, nx, nz, dx, dz, d: along + len * t });
+    }
+    along += len;
+  }
+  if (st.length < 2) return null;
+  const ground = st.map((p) => heightAt(p.x, p.z));
+  const lv = clampFlow ? creekLevels(ground, st.map((p) => p.d), clampFlow) : null;
+  const pos: number[] = [], flow: number[] = [], idx: number[] = [];
+  const hw = width / 2;
+  st.forEach((p, k) => {
+    const y = (lv ? lv.level[k] : ground[k]) + lift;
+    pos.push(p.x + p.nx * hw, y, p.z + p.nz * hw, p.x - p.nx * hw, y, p.z - p.nz * hw);
+    flow.push(p.dx, p.dz, p.dx, p.dz);
+    if (k > 0 && !(lv && (lv.covered[k] || lv.covered[k - 1]))) idx.push(2 * k - 2, 2 * k, 2 * k - 1, 2 * k - 1, 2 * k, 2 * k + 1);
+  });
+  if (!idx.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 2));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(pos.length).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
+}
+
+function flatAttrs(g: THREE.BufferGeometry) {
+  const n = g.getAttribute('position').count;
+  g.setAttribute('aFlow', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
+  const nor = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) nor[i * 3 + 1] = 1;
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.deleteAttribute('uv');
+}
+
+function merge(geos: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
+  if (!geos.length) return null;
+  const nonIdx = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+  const names = ['position', 'normal', 'aFlow'];
+  const out = new THREE.BufferGeometry();
+  for (const name of names) {
+    const size = nonIdx[0].getAttribute(name).itemSize;
+    const total = nonIdx.reduce((s, g) => s + g.getAttribute(name).count * size, 0);
+    const arr = new Float32Array(total);
+    let o = 0;
+    for (const g of nonIdx) { const a = g.getAttribute(name).array as Float32Array; arr.set(a, o); o += a.length; }
+    out.setAttribute(name, new THREE.BufferAttribute(arr, size));
+  }
+  nonIdx.forEach((g, i) => { if (g !== geos[i]) g.dispose(); });
+  geos.forEach((g) => g.dispose());
+  out.computeBoundingSphere();
+  return out;
+}
+
+export function isPool(p: { ring: [number, number][]; name?: string }): boolean {
+  if (p.name) return /pool/i.test(p.name);
+  if (p.ring.length > 6) return false;
+  // Unnamed rectangles: swimming pools.
+  let a = 0;
+  for (let i = 0, j = p.ring.length - 1; i < p.ring.length; j = i++) a += p.ring[j][0] * p.ring[i][1] - p.ring[i][0] * p.ring[j][1];
+  return Math.abs(a) / 2 < 2500;
+}
+
+export interface WaterView {
+  group: THREE.Group;
+  materials: Record<WaterKind, THREE.MeshStandardMaterial>;
+  dispose(): void;
+}
+
+export function createWater(world: World, shared: SharedUniforms, heightAt: (x: number, z: number) => number, outerRect: { minX: number; minZ: number; maxX: number; maxZ: number }): WaterView {
+  const group = new THREE.Group();
+  group.name = 'water';
+  const materials = {
+    bay: waterMaterial(shared, 'bay'),
+    creek: waterMaterial(shared, 'creek'),
+    pond: waterMaterial(shared, 'pond'),
+    pool: waterMaterial(shared, 'pool'),
+    fountain: waterMaterial(shared, 'fountain'),
+  };
+  const geos: THREE.BufferGeometry[] = [];
+
+  // Creeks: one merged mesh.
+  const ribbons: THREE.BufferGeometry[] = [];
+  for (const c of world.creeks) {
+    const g = ribbonGeometry(c.points as [number, number][], c.width, (x, z) => world.heightAt(x, z), 0.15, {});
+    if (g) ribbons.push(g);
+  }
+  const creekGeo = merge(ribbons);
+  if (creekGeo) {
+    geos.push(creekGeo);
+    const m = new THREE.Mesh(creekGeo, materials.creek);
+    m.name = 'creeks';
+    m.receiveShadow = true;
+    m.renderOrder = 1;
+    group.add(m);
+  }
+
+  // Ponds and pools.
+  const pondGeos: THREE.BufferGeometry[] = [], poolGeos: THREE.BufferGeometry[] = [];
+  for (const p of world.ponds) {
+    if (p.ring.length < 3) continue;
+    const shape = new THREE.Shape(p.ring.map(([x, z]) => new THREE.Vector2(x, -z)));
+    const g = new THREE.ShapeGeometry(shape);
+    g.rotateX(-Math.PI / 2);
+    g.translate(0, p.level + 0.02, 0);
+    flatAttrs(g);
+    (isPool(p as { ring: [number, number][]; name?: string }) ? poolGeos : pondGeos).push(g);
+  }
+  for (const [list, mat, name] of [[pondGeos, materials.pond, 'ponds'], [poolGeos, materials.pool, 'pools']] as const) {
+    const g = merge(list);
+    if (!g) continue;
+    geos.push(g);
+    const m = new THREE.Mesh(g, mat);
+    m.name = name;
+    m.receiveShadow = true;
+    m.renderOrder = 1;
+    group.add(m);
+  }
+
+  // The Bay: a large plane at sea level over the outer ring (hidden under land by the depth test).
+  const bayGeo = new THREE.PlaneGeometry(outerRect.maxX - outerRect.minX, outerRect.maxZ - outerRect.minZ, 24, 24);
+  bayGeo.rotateX(-Math.PI / 2);
+  bayGeo.translate((outerRect.minX + outerRect.maxX) / 2, 0, (outerRect.minZ + outerRect.maxZ) / 2);
+  flatAttrs(bayGeo);
+  bayGeo.computeBoundingSphere();
+  geos.push(bayGeo);
+  const bay = new THREE.Mesh(bayGeo, materials.bay);
+  bay.name = 'bay';
+  bay.matrixAutoUpdate = false;
+  group.add(bay);
+  void heightAt;
+
+  return {
+    group,
+    materials,
+    dispose() {
+      geos.forEach((g) => g.dispose());
+      Object.values(materials).forEach((m) => m.dispose());
+    },
+  };
+}
