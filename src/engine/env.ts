@@ -28,16 +28,18 @@ interface Key {
 }
 
 const KEYS: Key[] = [
-  { e: -90, zen: 0x08132e, hSun: 0x1e2b52, hAway: 0x1b274c, ground: 0x0e1019, glow: 0x000000, cloudLit: 0x2e2c3c, cloudShade: 0x17182a, light: 0x000000, lightI: 0, hemiSky: 0x6a80c4, hemiGnd: 0x4a3a2c, hemiI: 0.9, hExp: 3.0, fogFar: 5500, disc: 0 },
-  { e: -18, zen: 0x08132e, hSun: 0x1f2c54, hAway: 0x1c284e, ground: 0x0f111b, glow: 0x000000, cloudLit: 0x302e3e, cloudShade: 0x18192c, light: 0x000000, lightI: 0, hemiSky: 0x6a80c4, hemiGnd: 0x4a3a2c, hemiI: 0.9, hExp: 3.0, fogFar: 5500, disc: 0 },
-  { e: -11, zen: 0x0c1a40, hSun: 0x2e3a68, hAway: 0x22305a, ground: 0x12162a, glow: 0x1c1224, cloudLit: 0x3c3e5e, cloudShade: 0x1c2038, light: 0x000000, lightI: 0, hemiSky: 0x6e86c8, hemiGnd: 0x46392e, hemiI: 0.98, hExp: 3.2, fogFar: 6500, disc: 0 },
-  { e: -6, zen: 0x152c66, hSun: 0x9a6a62, hAway: 0x34467e, ground: 0x24263c, glow: 0x5c3036, cloudLit: 0x8a6c8c, cloudShade: 0x2e3458, light: 0x000000, lightI: 0, hemiSky: 0x7888c8, hemiGnd: 0x3e3640, hemiI: 1.2, hExp: 3.8, fogFar: 9000, disc: 0 },
-  { e: -2.5, zen: 0x24447e, hSun: 0xe68c58, hAway: 0x6a76a6, ground: 0x4a3e4a, glow: 0xb85a2c, cloudLit: 0xf2a482, cloudShade: 0x585684, light: 0xff7a40, lightI: 0.12, hemiSky: 0x8a96cc, hemiGnd: 0x4e4244, hemiI: 1.9, hExp: 5.0, fogFar: 11000, disc: 6 },
-  { e: 0, zen: 0x2c5896, hSun: 0xffa458, hAway: 0xae9cb6, ground: 0x6a5852, glow: 0xff8c3c, cloudLit: 0xffc08a, cloudShade: 0x7e7696, light: 0xff9550, lightI: 1.0, hemiSky: 0x92a0d0, hemiGnd: 0x5e4e44, hemiI: 1.7, hExp: 5.5, fogFar: 13000, disc: 10 },
-  { e: 3, zen: 0x3468ac, hSun: 0xffc27a, hAway: 0xb8b6c6, ground: 0x84786c, glow: 0xffa450, cloudLit: 0xffdcae, cloudShade: 0x968fa8, light: 0xffb06a, lightI: 2.0, hemiSky: 0x98acd8, hemiGnd: 0x6e5c4c, hemiI: 1.5, hExp: 5.2, fogFar: 14000, disc: 16 },
-  { e: 8, zen: 0x3570bf, hSun: 0xf2dab4, hAway: 0xb6cadf, ground: 0x96948e, glow: 0xffc07c, cloudLit: 0xfff2de, cloudShade: 0xa6aec4, light: 0xffd2a0, lightI: 2.6, hemiSky: 0xa0b8e2, hemiGnd: 0x7c6c58, hemiI: 1.65, hExp: 5.0, fogFar: 15000, disc: 22 },
-  { e: 20, zen: 0x2d6dc8, hSun: 0xcfe1ef, hAway: 0xb4cfea, ground: 0xa4b0b8, glow: 0xffe6c0, cloudLit: 0xffffff, cloudShade: 0xb0bfd6, light: 0xfff0dc, lightI: 3.0, hemiSky: 0xa6c4ee, hemiGnd: 0x86785e, hemiI: 1.8, hExp: 5.6, fogFar: 19000, disc: 30 },
-  { e: 90, zen: 0x2464c8, hSun: 0xc6ddf1, hAway: 0xb2cff0, ground: 0xa4b6c4, glow: 0xfff4de, cloudLit: 0xffffff, cloudShade: 0xb4c4dc, light: 0xfff6ea, lightI: 3.2, hemiSky: 0xaac8f2, hemiGnd: 0x8a7a60, hemiI: 1.9, hExp: 6.2, fogFar: 20000, disc: 34 },
+  // Ambient (hemi) is kept low against the key light so sun and shade read apart; its sky colour is a soft
+  // grey-blue by day (lavender-grey at golden hour) and the ground bounce warm, so shade is never cobalt.
+  { e: -90, zen: 0x08132e, hSun: 0x1e2b52, hAway: 0x1b274c, ground: 0x0e1019, glow: 0x000000, cloudLit: 0x1c1e2c, cloudShade: 0x111320, light: 0x000000, lightI: 0, hemiSky: 0x56648e, hemiGnd: 0x3a3430, hemiI: 0.68, hExp: 3.0, fogFar: 5500, disc: 0 },
+  { e: -18, zen: 0x08132e, hSun: 0x1f2c54, hAway: 0x1c284e, ground: 0x0f111b, glow: 0x000000, cloudLit: 0x1e202e, cloudShade: 0x121422, light: 0x000000, lightI: 0, hemiSky: 0x56648e, hemiGnd: 0x3a3430, hemiI: 0.68, hExp: 3.0, fogFar: 5500, disc: 0 },
+  { e: -11, zen: 0x0c1a40, hSun: 0x2e3a68, hAway: 0x22305a, ground: 0x12162a, glow: 0x1c1224, cloudLit: 0x34364e, cloudShade: 0x1a1d34, light: 0x000000, lightI: 0, hemiSky: 0x5c6a96, hemiGnd: 0x3c3430, hemiI: 0.72, hExp: 3.2, fogFar: 6500, disc: 0 },
+  { e: -6, zen: 0x182e66, hSun: 0x9a6a62, hAway: 0x3e4a7e, ground: 0x24263c, glow: 0x5c3036, cloudLit: 0x8a6c8c, cloudShade: 0x343458, light: 0x000000, lightI: 0, hemiSky: 0x7480b0, hemiGnd: 0x40383c, hemiI: 0.8, hExp: 3.6, fogFar: 9000, disc: 0 },
+  { e: -2.5, zen: 0x2a487e, hSun: 0xe68c58, hAway: 0x8a7ea2, ground: 0x4a3e4a, glow: 0xb85a2c, cloudLit: 0xf2a482, cloudShade: 0x6a5c80, light: 0xff7a40, lightI: 0.12, hemiSky: 0x9a98b8, hemiGnd: 0x584a46, hemiI: 1.05, hExp: 4.0, fogFar: 11000, disc: 6 },
+  { e: 0, zen: 0x3a5c96, hSun: 0xffa458, hAway: 0xc4a2b2, ground: 0x6a5852, glow: 0xff8c3c, cloudLit: 0xffbc8a, cloudShade: 0x8a7894, light: 0xff9550, lightI: 1.1, hemiSky: 0xa8a2b8, hemiGnd: 0x6a5848, hemiI: 1.0, hExp: 4.2, fogFar: 13000, disc: 10 },
+  { e: 3, zen: 0x4670ac, hSun: 0xffc27a, hAway: 0xd0bcc8, ground: 0x84786c, glow: 0xffa450, cloudLit: 0xffd8ae, cloudShade: 0x9c8ea8, light: 0xffb06a, lightI: 2.3, hemiSky: 0xb0aab8, hemiGnd: 0x7a6450, hemiI: 1.05, hExp: 4.8, fogFar: 14000, disc: 16 },
+  { e: 8, zen: 0x4a7abc, hSun: 0xf6dab4, hAway: 0xc8cadc, ground: 0x96948e, glow: 0xffc07c, cloudLit: 0xfff0dc, cloudShade: 0xa8a4bc, light: 0xffd2a0, lightI: 3.0, hemiSky: 0xb4b2be, hemiGnd: 0x86705a, hemiI: 1.05, hExp: 4.6, fogFar: 15000, disc: 22 },
+  { e: 20, zen: 0x3a74c4, hSun: 0xd4e2ee, hAway: 0xc2d4e6, ground: 0xa4b0b8, glow: 0xffe6c0, cloudLit: 0xffffff, cloudShade: 0xb2b0c8, light: 0xfff0dc, lightI: 3.5, hemiSky: 0xb4c0d0, hemiGnd: 0x8c7c62, hemiI: 0.95, hExp: 4.4, fogFar: 19000, disc: 30 },
+  { e: 90, zen: 0x3470c4, hSun: 0xcadef0, hAway: 0xbed6ee, ground: 0xa4b6c4, glow: 0xfff4de, cloudLit: 0xffffff, cloudShade: 0xb6b6cc, light: 0xfff6ea, lightI: 3.7, hemiSky: 0xb6c4d6, hemiGnd: 0x8e7e64, hemiI: 1.0, hExp: 5.0, fogFar: 20000, disc: 34 },
 ];
 
 type ColorField = 'zen' | 'hSun' | 'hAway' | 'ground' | 'glow' | 'cloudLit' | 'cloudShade' | 'light' | 'hemiSky' | 'hemiGnd';
@@ -95,9 +97,21 @@ export function nightFromElevation(e: number): number {
 // fogNear / fogFar (95% at fogFar), so built-in and custom materials agree. Custom shaders can include
 // ENV_FOG_GLSL and call envFogFactor(viewDepth, uFogNear, uFogFar).
 
+/**
+ * The fog's distance term is raised to this power: haze builds slowly over the first kilometre or two (aerials and
+ * long views keep their contrast) and still reaches 95% at fogFar, so the horizon keeps its soft haze.
+ * src/world/glsl.ts (hazeFactor) and src/world/props.ts use the same curve.
+ */
+export const FOG_POWER = 1.3;
+
+/** Fog amount (0..1) at view depth d, the curve every material uses. */
+export function fogFactor(d: number, near: number, far: number): number {
+  return 1 - Math.exp(-3 * Math.pow(Math.max(d - near, 0) / Math.max(far - near, 1), FOG_POWER));
+}
+
 export const ENV_FOG_GLSL = /* glsl */ `
 float envFogFactor(float depth, float fogNear, float fogFar) {
-  return 1.0 - exp(-3.0 * max(depth - fogNear, 0.0) / max(fogFar - fogNear, 1.0));
+  return 1.0 - exp(-3.0 * pow(max(depth - fogNear, 0.0) / max(fogFar - fogNear, 1.0), ${FOG_POWER.toFixed(2)}));
 }
 `;
 
@@ -110,7 +124,7 @@ export function patchFogChunk(): void {
   #ifdef FOG_EXP2
     float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
   #else
-    float fogFactor = 1.0 - exp( -3.0 * max( vFogDepth - fogNear, 0.0 ) / max( fogFar - fogNear, 1.0 ) );
+    float fogFactor = 1.0 - exp( -3.0 * pow( max( vFogDepth - fogNear, 0.0 ) / max( fogFar - fogNear, 1.0 ), ${FOG_POWER.toFixed(2)} ) );
   #endif
   gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
 #endif
@@ -118,6 +132,77 @@ export function patchFogChunk(): void {
 }
 
 // ------------------------------------------------------------------------------------------------
+// Far shadow cascade. When two directional lights cast shadows, the second is the key light's far cascade: it
+// adds no light of its own (black), and the key light reads its shadow map wherever a point is outside the near
+// box (blending over the near box's last 8%). Patched into the shared chunk, so every lit material follows; with a
+// single shadow-casting light (medium tier) the chunk compiles exactly as before.
+
+export const FAR_SHADOW_FROM = `		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+		directionalLightShadow = directionalLightShadows[ i ];
+		directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+		#endif`;
+
+export const FAR_SHADOW_TO = `		#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1 && UNROLLED_LOOP_INDEX == 0
+		if ( directLight.visible && receiveShadow ) {
+			vec3 nearC = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w;
+			vec2 nearE = min( nearC.xy, 1.0 - nearC.xy );
+			float inNear = smoothstep( 0.0, 0.08, min( nearE.x, nearE.y ) ) * step( 0.0, nearC.z ) * step( nearC.z, 1.0 );
+			float shNear = inNear > 0.0 ? getShadow( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowIntensity, directionalLightShadows[ 0 ].shadowBias, directionalLightShadows[ 0 ].shadowRadius, vDirectionalShadowCoord[ 0 ] ) : 1.0;
+			float shFar = inNear < 1.0 ? getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, directionalLightShadows[ 1 ].shadowIntensity, directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] ) : 1.0;
+			directLight.color *= mix( shFar, shNear, inNear );
+		}
+		#elif defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1 && UNROLLED_LOOP_INDEX == 1
+		directLight.color = vec3( 0.0 );
+		#elif defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+		directionalLightShadow = directionalLightShadows[ i ];
+		directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+		#endif`;
+
+let farPatched = false;
+/** Installs the far-cascade lookup in three's lights chunk. Returns false if the chunk didn't match (three changed). */
+export function patchFarShadowChunk(): boolean {
+  if (farPatched) return true;
+  const src = THREE.ShaderChunk.lights_fragment_begin;
+  if (!src.includes(FAR_SHADOW_FROM)) return false;
+  THREE.ShaderChunk.lights_fragment_begin = src.replace(FAR_SHADOW_FROM, FAR_SHADOW_TO);
+  farPatched = true;
+  return true;
+}
+
+/** True when the far cascade needs re-rendering: the centre moved over a tenth of the box, or the light turned. */
+export function farShadowStale(last: { x: number; z: number; dx: number; dy: number; dz: number }, x: number, z: number,
+  dir: { x: number; y: number; z: number }, extent: number): boolean {
+  if (Math.hypot(x - last.x, z - last.z) > extent * 0.1) return true;
+  return last.dx * dir.x + last.dy * dir.y + last.dz * dir.z < Math.cos(0.3 * Math.PI / 180);
+}
+
+/**
+ * A shadow map target like the one three makes for PCF shadows (a depth texture read with hardware comparison),
+ * but with a one-byte colour attachment instead of RGBA8: the colour is never read, yet three's own target makes
+ * the GPU clear and store 4 bytes per texel every pass (64 MB a frame for the 4096 near map on high). Three keeps
+ * a map it finds already set, so this one is used as is.
+ */
+export function makeShadowTarget(size: number, name: string): THREE.WebGLRenderTarget {
+  const rt = new THREE.WebGLRenderTarget(size, size, {
+    format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+    generateMipmaps: false, depthBuffer: true, stencilBuffer: false,
+  });
+  rt.texture.name = `${name}.shadowColor`;
+  const depth = new THREE.DepthTexture(size, size, THREE.UnsignedIntType);
+  depth.format = THREE.DepthFormat;
+  depth.name = `${name}.shadowMap`;
+  depth.compareFunction = THREE.LessEqualCompare;
+  depth.minFilter = THREE.LinearFilter;
+  depth.magFilter = THREE.LinearFilter;
+  rt.depthTexture = depth;
+  return rt;
+}
+
+function disposeShadowMap(light: THREE.DirectionalLight): void {
+  light.shadow.map?.depthTexture?.dispose();
+  light.shadow.map?.dispose();
+  light.shadow.map = null;
+}
 
 export interface EnvSystem {
   env: Env;
@@ -142,9 +227,12 @@ const NIGHT_DIR = new THREE.Vector3(0.35, 0.82, -0.45).normalize();
 const MOON_LIGHT = new THREE.Color().setHex(0xa8bcff);
 const NIGHT_LIGHT = new THREE.Color().setHex(0x8494c8);
 const MOON_TINT = new THREE.Color().setHex(0xe6ecff);
+/** Sodium-orange skyglow over the Bay Area at night (linear). */
+const CITY_GLOW = new THREE.Color().setRGB(0.055, 0.026, 0.01);
 
 export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number }): EnvSystem {
   patchFogChunk();
+  patchFarShadowChunk();
   const uniforms: EngineEnvUniforms = {
     uTime: { value: 0 },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -162,6 +250,14 @@ export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number
   sun.name = 'key light';
   sun.target.name = 'key light target';
   scene.add(sun, sun.target);
+  // Far cascade (high tier): shadow only, re-rendered on demand.
+  const farSun = new THREE.DirectionalLight(0x000000, 0);
+  farSun.name = 'key light far shadow';
+  farSun.target.name = 'key light far shadow target';
+  farSun.shadow.autoUpdate = false;
+  scene.add(farSun, farSun.target);
+  const farLast = { x: Infinity, z: Infinity, dx: 0, dy: 0, dz: 0 };
+  const farFocus = new THREE.Vector3();
   const hemi = new THREE.HemisphereLight(0xa8c6f0, 0x88785e, 1.5);
   hemi.name = 'sky light';
   scene.add(hemi);
@@ -286,6 +382,7 @@ export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number
     su.uHorizonExp.value = pal.hExp;
     su.uCloudCover.value = cloudCover;
     su.uStars.value = smoothstep(-5, -14, e);
+    su.uCityGlow.value.copy(CITY_GLOW).multiplyScalar(night);
     su.uSunVis.value = smoothstep(-12, -1, e);
     su.uMoonVis.value = smoothstep(-0.02, 0.03, moonDir.y) * (0.3 + 0.7 * night) * smoothstep(0, 0.06, moonIllum);
     su.uMoonColor.value.copy(MOON_TINT).multiplyScalar(0.55 + 0.9 * night);
@@ -330,6 +427,33 @@ export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number
       sun.target.position.copy(focus);
       sun.position.copy(focus).addScaledVector(lightDir, 600);
     }
+
+    // Far cascade: centred ahead of the camera (it serves the distance), snapped to its texels, re-rendered only
+    // when stale. It also stays put between updates, so a static view costs nothing.
+    if (tier && tier.shadows && tier.farShadowMapSize > 0) {
+      const ext = tier.farShadowExtent;
+      farFocus.set(camera.position.x, focus.y, camera.position.z);
+      if (fh > 1e-4) farFocus.x += (fwd.x / fh) * ext * 0.3, farFocus.z += (fwd.z / fh) * ext * 0.3;
+      if (farShadowStale(farLast, farFocus.x, farFocus.z, lightDir, ext)) {
+        const texel = ext / tier.farShadowMapSize;
+        right.crossVectors(Y, lightDir);
+        if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+        right.normalize();
+        up2.crossVectors(lightDir, right);
+        const cx = farFocus.dot(right), cy = farFocus.dot(up2);
+        centre.copy(farFocus)
+          .addScaledVector(right, Math.round(cx / texel) * texel - cx)
+          .addScaledVector(up2, Math.round(cy / texel) * texel - cy);
+        farSun.target.position.copy(centre);
+        farSun.position.copy(centre).addScaledVector(lightDir, 1500);
+        farSun.target.updateMatrixWorld();
+        farSun.updateMatrixWorld();
+        farSun.shadow.needsUpdate = true;
+        farLast.x = farFocus.x; farLast.z = farFocus.z;
+        farLast.dx = lightDir.x; farLast.dy = lightDir.y; farLast.dz = lightDir.z;
+      }
+      farSun.shadow.intensity = sun.shadow.intensity;
+    }
   }
 
   function applyTier(t: TierSettings) {
@@ -341,14 +465,34 @@ export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number
       cam.left = -h; cam.right = h; cam.top = h; cam.bottom = -h;
       cam.near = 50; cam.far = 1300;
       cam.updateProjectionMatrix();
-      if (sun.shadow.mapSize.x !== t.shadowMapSize) {
+      if (sun.shadow.mapSize.x !== t.shadowMapSize || !sun.shadow.map) {
         sun.shadow.mapSize.set(t.shadowMapSize, t.shadowMapSize);
-        sun.shadow.map?.dispose();
-        sun.shadow.map = null;
+        disposeShadowMap(sun);
+        sun.shadow.map = makeShadowTarget(t.shadowMapSize, sun.name);
       }
       sun.shadow.bias = -0.0004;
       sun.shadow.normalBias = 0.9 * (t.shadowExtent / t.shadowMapSize);
       sun.shadow.radius = 1;
+    }
+    const far = t.shadows && t.farShadowMapSize > 0;
+    farSun.castShadow = far;
+    farSun.visible = far;
+    if (far) {
+      const cam = farSun.shadow.camera;
+      const h = t.farShadowExtent / 2;
+      cam.left = -h; cam.right = h; cam.top = h; cam.bottom = -h;
+      cam.near = 100; cam.far = 3200;
+      cam.updateProjectionMatrix();
+      if (farSun.shadow.mapSize.x !== t.farShadowMapSize || !farSun.shadow.map) {
+        farSun.shadow.mapSize.set(t.farShadowMapSize, t.farShadowMapSize);
+        disposeShadowMap(farSun);
+        farSun.shadow.map = makeShadowTarget(t.farShadowMapSize, farSun.name);
+        farSun.shadow.needsUpdate = true;
+      }
+      farSun.shadow.bias = -0.0006;
+      farSun.shadow.normalBias = 1.2 * (t.farShadowExtent / t.farShadowMapSize);
+      farSun.shadow.radius = 1;
+      farLast.x = Infinity;
     }
     sky.setOctaves(t.cloudOctaves);
     sky.uniforms.uDither.value = t.post ? 0 : 1;
@@ -395,8 +539,9 @@ export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number
       pmrem?.dispose();
       if (envTarget && scene.environment === envTarget.texture) scene.environment = null;
       sky.dispose();
-      sun.shadow.map?.dispose();
-      scene.remove(sun, sun.target, hemi, sky.mesh);
+      disposeShadowMap(sun);
+      disposeShadowMap(farSun);
+      scene.remove(sun, sun.target, farSun, farSun.target, hemi, sky.mesh);
       if (scene.fog === fog) scene.fog = null;
     },
   };

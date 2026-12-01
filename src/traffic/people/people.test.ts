@@ -4,7 +4,7 @@ import type { World } from '../../data/types';
 import { NO_SIGNALS } from '../signals';
 import { makeRoadCyclists, type SignalState, type TrafficShared } from '../types';
 import { EK, PathCache, RoadIndex, buildWalkGraph, findPath, pathLength } from './graph';
-import { capacityFor, classChange, crowdFraction, weekdayOf } from './schedule';
+import { capacityFor, classChange, crowdFraction, weekdayOf, ZONE, ZONE_DENSITY, zoneActivity } from './schedule';
 import { PeopleSim, ST, type SolidWorld, type StepContext, type VehicleWorld } from './sim';
 
 const MONDAY = 1;
@@ -112,7 +112,7 @@ describe('schedule', () => {
 
   it('the simulation target follows the schedule', () => {
     const world = makeStubWorld();
-    const sim = new PeopleSim(world, sharedFor(world), { seed: 3, density: 1 });
+    const sim = new PeopleSim(world, sharedFor(world), { seed: 3, density: 1, placeDensity: false });
     expect(sim.target(10 + 55 / 60, MONDAY)).toBeGreaterThan(sim.target(14 + 20 / 60, MONDAY));
     expect(sim.target(22.5, MONDAY)).toBeLessThan(sim.target(14 + 20 / 60, MONDAY));
   });
@@ -121,18 +121,18 @@ describe('schedule', () => {
 describe('people simulation', { timeout: 30000 }, () => {
   it('fills toward the target and pours out of doors at the class change', () => {
     const world = makeStubWorld();
-    const sim = new PeopleSim(world, sharedFor(world), { seed: 5, density: 1, warm: false });
+    const sim = new PeopleSim(world, sharedFor(world), { seed: 5, density: 1, warm: false, placeDensity: false });
     run(sim, 40, ctx());
     expect(sim.n).toBeGreaterThan(20);
     expect(sim.stats.spawnDoor).toBeGreaterThan(sim.stats.spawnEdge);
-    const night = new PeopleSim(world, sharedFor(world), { seed: 5, density: 1, warm: false });
+    const night = new PeopleSim(world, sharedFor(world), { seed: 5, density: 1, warm: false, placeDensity: false });
     run(night, 40, ctx({ hours: 22.5 }));
     expect(night.n).toBeLessThan(sim.n);
   });
 
   it('thins out after a jump from the class change to late evening, without vanishing in view', () => {
     const world = makeStubWorld();
-    const sim = new PeopleSim(world, sharedFor(world), { seed: 8, density: 1 });
+    const sim = new PeopleSim(world, sharedFor(world), { seed: 8, density: 1, placeDensity: false });
     const inView = (x: number) => x > 0; // half the area is on screen
     run(sim, 20, ctx({ inView }));
     const busy = sim.n;
@@ -160,7 +160,7 @@ describe('people simulation', { timeout: 30000 }, () => {
   it('walkers never stand on a road except on a crossing', () => {
     const world = makeStubWorld();
     const roads = new RoadIndex(world.traffic!);
-    const sim = new PeopleSim(world, sharedFor(world), { seed: 11, density: 1 });
+    const sim = new PeopleSim(world, sharedFor(world), { seed: 11, density: 1, placeDensity: false });
     let checked = 0, bad = 0;
     run(sim, 90, ctx(), (s) => {
       for (let i = 0; i < s.n; i++) {
@@ -179,7 +179,7 @@ describe('people simulation', { timeout: 30000 }, () => {
     let walk = false;
     const signals: SignalState = { nodes: [5, 6, 9, 10], vehicleLight: () => 'green', walk: () => walk };
     const shared = sharedFor(world, signals);
-    const sim = new PeopleSim(world, shared, { seed: 2, density: 1 });
+    const sim = new PeopleSim(world, shared, { seed: 2, density: 1, placeDensity: false });
     let onCrossing = 0, waiting = 0;
     run(sim, 45, ctx(), (s) => {
       for (let i = 0; i < s.n; i++) {
@@ -228,7 +228,7 @@ describe('people simulation', { timeout: 30000 }, () => {
     const signals: SignalState = { nodes: [], vehicleLight: () => 'green', walk: () => walk };
     const shared = sharedFor(world, signals);
     const roads = new RoadIndex(world.traffic!);
-    const sim = new PeopleSim(world, shared, { seed: 21, density: 1 });
+    const sim = new PeopleSim(world, shared, { seed: 21, density: 1, placeDensity: false });
     let crossed = 0, waitingInRoad = 0, mismatches = 0, t = 0, longest = 0;
     const inRoadSince = new Map<number, number>();
     run(sim, 90, ctx(), (s) => {
@@ -262,7 +262,7 @@ describe('people simulation', { timeout: 30000 }, () => {
     for (const c of world.traffic!.crossings) c.signal = false;
     const shared = sharedFor(world);
     shared.crossingTraffic.fill(1);
-    const sim = new PeopleSim(world, shared, { seed: 4, density: 1 });
+    const sim = new PeopleSim(world, shared, { seed: 4, density: 1, placeDensity: false });
     let onCrossing = 0;
     run(sim, 40, ctx(), (s) => { for (let i = 0; i < s.n; i++) if (s.crossingOf(i) >= 0) onCrossing++; });
     expect(onCrossing).toBe(0);
@@ -351,7 +351,7 @@ describe('people simulation', { timeout: 30000 }, () => {
 
   it('road cyclists brake behind vehicles and never ride into one', () => {
     const world = makeStubWorld();
-    const sim = new PeopleSim(world, sharedFor(world), { seed: 12, density: 1 });
+    const sim = new PeopleSim(world, sharedFor(world), { seed: 12, density: 1, placeDensity: false });
     // A stopped bus across the middle of every road (3 m long, kerb to kerb).
     const blocks = world.traffic!.edges.map((e) => {
       const [ax, az] = e.points[0], [bx, bz] = e.points[e.points.length - 1];
@@ -396,7 +396,7 @@ describe('people simulation', { timeout: 30000 }, () => {
   it('publishes its road cyclists for the vehicles every step', () => {
     const world = makeStubWorld();
     const shared = { ...sharedFor(world), roadCyclists: makeRoadCyclists(64) };
-    const sim = new PeopleSim(world, shared, { seed: 12, density: 1 });
+    const sim = new PeopleSim(world, shared, { seed: 12, density: 1, placeDensity: false });
     let seen = 0;
     run(sim, 20, ctx({ hours: 14 }), (s) => {
       const out = shared.roadCyclists;
@@ -442,7 +442,7 @@ describe('people simulation', { timeout: 30000 }, () => {
 
   it('is deterministic for a seed', () => {
     const world = makeStubWorld();
-    const make = (seed: number) => new PeopleSim(world, sharedFor(world), { seed, density: 1 });
+    const make = (seed: number) => new PeopleSim(world, sharedFor(world), { seed, density: 1, placeDensity: false });
     const s1 = make(7), s2 = make(7), s3 = make(8);
     const c = ctx({ player: { x: 5, z: 25, vx: 1, vz: 0, onBike: false } });
     run(s1, 20, c); run(s2, 20, c); run(s3, 20, c);
@@ -454,10 +454,53 @@ describe('people simulation', { timeout: 30000 }, () => {
 
   it('only spawns where the camera cannot see, except out of doors', () => {
     const world = makeStubWorld();
-    const sim = new PeopleSim(world, sharedFor(world), { seed: 6, density: 1, warm: false });
+    const sim = new PeopleSim(world, sharedFor(world), { seed: 6, density: 1, warm: false, placeDensity: false });
     let seenSpawn = 0;
     const inView = (x: number, _y: number, z: number) => Math.hypot(x, z - 20) < 60;
     run(sim, 30, ctx({ inView, hours: 14 + 20 / 60 }), (s) => { seenSpawn += s.stats.lastSpawnInViewNotDoor; });
     expect(seenSpawn).toBe(0);
+  });
+
+  it('sizes the crowd by walkway and kind of place: a residential street gets a few people, Sproul many', () => {
+    const world = makeStubWorld();
+    const make = (zone: number) => {
+      const sim = new PeopleSim(world, sharedFor(world), { seed: 3, density: 1 });
+      sim.zone.fill(zone);
+      run(sim, 6, ctx({ hours: 10 }));
+      return sim;
+    };
+    const home = make(ZONE.residential), core = make(ZONE.core);
+    expect(home.zoneLen[ZONE.residential]).toBeGreaterThan(0);
+    // Target = walkway metres x people per metre x the hour's activity.
+    const want = home.zoneLen[ZONE.residential] * ZONE_DENSITY[ZONE.residential] * zoneActivity(ZONE.residential, 10, MONDAY);
+    expect(home.target(10, MONDAY)).toBe(Math.round(want));
+    expect(core.target(10, MONDAY)).toBeGreaterThan(home.target(10, MONDAY) * 6);
+    expect(home.n).toBeLessThanOrEqual(home.target(10, MONDAY) + 3);
+    expect(core.n).toBeGreaterThan(home.n * 4);
+  });
+
+  it('keeps the shopping streets alive by day and into the evening, and residential streets quiet at night', () => {
+    for (const h of [9.5, 11, 13, 15, 17, 19]) expect(zoneActivity(ZONE.commercial, h, MONDAY)).toBeGreaterThan(0.55);
+    const evening = zoneActivity(ZONE.commercial, 21.5, MONDAY);
+    expect(evening).toBeGreaterThan(0.4);
+    expect(evening).toBeLessThan(zoneActivity(ZONE.commercial, 13, MONDAY));
+    expect(zoneActivity(ZONE.residential, 3, MONDAY)).toBeLessThan(0.15);
+    expect(ZONE_DENSITY[ZONE.core]).toBeGreaterThan(ZONE_DENSITY[ZONE.campus]);
+    expect(ZONE_DENSITY[ZONE.commercial]).toBeGreaterThan(ZONE_DENSITY[ZONE.campus]);
+    expect(ZONE_DENSITY[ZONE.campus]).toBeGreaterThan(ZONE_DENSITY[ZONE.residential] * 1.5);
+  });
+
+  it('a clock jump to a busy hour fills part of the shortfall at once and the rest walks in', () => {
+    const world = makeStubWorld();
+    const sim = new PeopleSim(world, sharedFor(world), { seed: 4, density: 1, placeDensity: false });
+    run(sim, 3, ctx({ hours: 3 }));
+    const before = sim.n;
+    const T = sim.target(10 + 55 / 60, MONDAY);
+    sim.rewarm();
+    sim.step(ctx({ hours: 10 + 55 / 60, dt: 0 }));
+    expect(sim.n).toBeLessThan(before + (T - before) * 0.75);
+    expect(sim.n).toBeGreaterThan(before);
+    run(sim, 10, ctx({ hours: 10 + 55 / 60 }));
+    expect(sim.n).toBeGreaterThan(T * 0.85);
   });
 });

@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import type { CameraRig } from './types';
 import type { PhysicsWorld } from './physics';
+import { setNearFade } from './nearFade';
+import { makeWallHit } from './physics/world';
 
 export const ZOOM_MIN = 2.5;
 export const ZOOM_MAX = 12;
@@ -12,8 +14,28 @@ export const PITCH_MIN = -0.55; // looking up from below the shoulder
 export const PITCH_MAX = 1.3; // looking down steeply
 const PIVOT_HEIGHT = 1.55;
 const MARGIN = 0.3;
+/**
+ * How close the follow camera may sit beside a collider it is not looking through (a tree trunk or lamp post
+ * at its side, a wall it slides along): the near plane would otherwise cut into it and fill a corner of the
+ * frame with a flat slab. It is pushed out sideways to this distance.
+ */
+export const SIDE_CLEAR = 0.6;
+/** Clearance from a trunk (or post) whose top is less than 1.2 m below the camera, m. */
+export const CROWN_CLEAR = 1.2;
 /** How close the free (photo) camera may come to a wall or roof, m. */
 const FREE_MARGIN = 0.35;
+/**
+ * The follow camera aims this far above the line to the player (radians), so the player sits in the lower
+ * third and the frame shows the place rather than the pavement. It eases out when looking steeply down.
+ */
+export const AIM_UP = 0.13;
+export const DEFAULT_PITCH = 0.18;
+
+/** View pitch (down positive) for an orbit pitch: the aim lift, eased out between 0.6 and 1.1 rad of orbit pitch. */
+export function viewPitch(orbitPitch: number): number {
+  const t = Math.min(1, Math.max(0, (orbitPitch - 0.6) / 0.5));
+  return orbitPitch - AIM_UP * (1 - t * t * (3 - 2 * t));
+}
 
 export interface RigInput {
   /** Look delta in radians (sensitivity + invert already applied): +x turns right, +y looks down. */
@@ -55,7 +77,9 @@ function angleDiff(a: number, b: number): number {
 
 export function createCameraRig(camera: THREE.PerspectiveCamera, physics: PhysicsWorld, heightAt: (x: number, z: number) => number): CameraRigImpl {
   let mode: 'follow' | 'free' | 'scripted' = 'follow';
-  let yaw = 0, pitch = 0.28, dist = 5.5, curDist = 5.5;
+  let yaw = 0, pitch = DEFAULT_PITCH, dist = 5.5, curDist = 5.5;
+  /** Seconds since the last look input (the wall whisker only steers when the player is not looking). */
+  let sinceLook = 9;
   let script: ((t: number, c: THREE.PerspectiveCamera) => void) | null = null;
   let scriptT = 0;
   let freeYaw = 0, freePitch = 0;
@@ -75,13 +99,13 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, physics: Physic
   }
 
   /** Allowed camera distance along -dir from the pivot, considering walls, roofs and terrain. */
-  function clearance(want: number): number {
+  function clearance(want: number, y = yaw, d: THREE.Vector3 = dir): number {
     let best = want;
     // Centre ray plus two shoulder rays approximate a sphere sweep for the near plane.
-    side.set(Math.cos(yaw), 0, -Math.sin(yaw));
+    side.set(Math.cos(y), 0, -Math.sin(y));
     for (let i = -1; i <= 1; i++) {
       origin.copy(pivot).addScaledVector(side, i * 0.22);
-      tmp.copy(dir).negate();
+      tmp.copy(d).negate();
       const hit = physics.raycast(origin, tmp, want + MARGIN);
       if (hit !== null) best = Math.min(best, Math.max(0.35, hit - MARGIN));
     }
@@ -105,13 +129,51 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, physics: Physic
     }
   }
 
+  const sideHit = makeWallHit();
+  /**
+   * Push the camera sideways out of anything closer than SIDE_CLEAR (two passes for corners), and further
+   * (CROWN_CLEAR) from a trunk whose top is just below it: the limbs fork out from there, wider than the trunk.
+   */
+  function sideClear(p: THREE.Vector3): void {
+    for (let k = 0; k < 2; k++) {
+      if (!physics.nearestWall(p.x, p.z, p.y - 0.35, p.y + 0.35, SIDE_CLEAR, false, sideHit) || sideHit.dist >= SIDE_CLEAR) break;
+      const push = SIDE_CLEAR - sideHit.dist;
+      p.x += sideHit.nx * push;
+      p.z += sideHit.nz * push;
+    }
+    if (physics.nearestWall(p.x, p.z, p.y - 1.2, p.y - 0.05, CROWN_CLEAR, false, sideHit) && sideHit.dist < CROWN_CLEAR && sideHit.yMax < p.y - 0.05) {
+      const push = CROWN_CLEAR - sideHit.dist;
+      p.x += sideHit.nx * push;
+      p.z += sideHit.nz * push;
+    }
+  }
+
   function placeFollow() {
     lookDir(yaw, pitch, dir);
     camera.position.copy(pivot).addScaledVector(dir, -curDist);
+    if (curDist > 0.8) sideClear(camera.position);
     const g = heightAt(camera.position.x, camera.position.z) + 0.35;
     if (camera.position.y < g) camera.position.y = g;
-    euler.set(-pitch, yaw, 0, 'YXZ');
+    euler.set(-viewPitch(pitch), yaw, 0, 'YXZ');
     camera.quaternion.setFromEuler(euler);
+  }
+
+  const whiskDir = new THREE.Vector3();
+  /**
+   * Wall whisker: when a wall cuts the camera in close, look a little to either side and drift the orbit
+   * toward the side with more room (only while the player is moving and not steering the camera).
+   */
+  function whisker(dt: number, allowed: number, moving: boolean): void {
+    if (!moving || sinceLook < 1.2 || allowed > dist * 0.6) return;
+    const step = 0.35;
+    lookDir(yaw - step, pitch, whiskDir);
+    const r = clearance(dist, yaw - step, whiskDir);
+    lookDir(yaw + step, pitch, whiskDir);
+    const l = clearance(dist, yaw + step, whiskDir);
+    lookDir(yaw, pitch, dir);
+    const best = Math.max(l, r);
+    if (best < allowed + 1) return;
+    yaw += (l > r ? 1 : -1) * step * (1 - Math.exp(-dt * 1.6));
   }
 
   const rig: CameraRigImpl = {
@@ -152,6 +214,7 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, physics: Physic
       placeFollow();
     },
     update(dt, inp, target, autoFollow) {
+      setNearFade(mode);
       if (mode === 'scripted') {
         scriptT += dt;
         script?.(scriptT, camera);
@@ -179,6 +242,7 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, physics: Physic
       // Follow.
       yaw -= inp.lookX;
       pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, pitch + inp.lookY));
+      sinceLook = inp.lookX !== 0 || inp.lookY !== 0 ? 0 : sinceLook + dt;
       if (inp.zoom !== 0) dist = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, dist * Math.exp(inp.zoom * 0.0012)));
       if (autoFollow && target.speed > 1.5) {
         // Swing gently behind the player while moving (bike, or touch without recent look input).
@@ -193,7 +257,12 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, physics: Physic
       pivot.z += (pivotGoal.z - pivot.z) * kh;
       pivot.y += (pivotGoal.y - pivot.y) * kv;
       lookDir(yaw, pitch, dir);
-      const allowed = clearance(dist);
+      let allowed = clearance(dist);
+      if (target.speed > 1.5) {
+        const y0 = yaw;
+        whisker(dt, allowed, true);
+        if (yaw !== y0) { lookDir(yaw, pitch, dir); allowed = clearance(dist); }
+      }
       // Pull in at once (never show the inside of a wall), ease back out.
       curDist = allowed < curDist ? allowed : curDist + (allowed - curDist) * (1 - Math.exp(-dt * 3.5));
       placeFollow();

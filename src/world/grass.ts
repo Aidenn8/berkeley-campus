@@ -1,6 +1,6 @@
 /**
- * Grass tufts: small instanced clumps of blades on lawns within ~25 m of the camera (medium/high tiers), so the
- * ground has real depth at player height. Placement is a world-anchored jittered grid (stable as the camera
+ * Grass tufts: small instanced clumps of blades on lawns, and taller paler straw tufts on the dry hills, within
+ * ~25 m of the camera (medium/high tiers), so the ground has real depth at player height. Placement is a world-anchored jittered grid (stable as the camera
  * moves, no swimming), kept only where the baked ground map is lawn green; tufts shrink away toward the edge of
  * the radius, so nothing pops. Colour follows the ground map, light follows the ground (sun, shadows, lamp
  * pools at night).
@@ -18,6 +18,11 @@ export const TUFT_RADIUS = 20;
 /** sRGB bytes → is this ground-map texel a lawn (clearly green)? */
 export function isLawnTexel(r: number, g: number, b: number): boolean {
   return g - Math.max(r, b) > 24 && g > 90;
+}
+
+/** sRGB bytes → is this ground-map texel golden dry grass (the hills; not dirt paths or pale paving)? */
+export function isDryTexel(r: number, g: number, b: number): boolean {
+  return r - b > 85 && r > 150 && g <= r && b < 140;
 }
 
 /**
@@ -112,7 +117,7 @@ const FRAG_EMIT = /* glsl */ `
   vec2 lUv = vec2((vWPosG.x - uLampRectG.x) / uLampRectG.z, 1.0 - (vWPosG.z - uLampRectG.y) / uLampRectG.w);
   float lamp = texture2D(uLampMapG, lUv).r;
   vec3 lit = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))), diffuseColor.rgb, 0.6);
-  totalEmissiveRadiance += lit * vec3(1.0, 0.7, 0.4) * lamp * lamp * 2.0 * uNightG;
+  totalEmissiveRadiance += lit * vec3(1.0, 0.63, 0.32) * lamp * lamp * 2.0 * uNightG;
 }
 `;
 
@@ -233,17 +238,23 @@ export function createGrass(tiles: readonly GroundTile[], shared: SharedUniforms
     for (const c of tuftCandidates(camPos.x, camPos.z, TUFT_RADIUS)) {
       if (n >= MAX_TUFTS) break;
       const px = cache.at(c.x, c.z, rgb);
-      if (!px || !isLawnTexel(px[0], px[1], px[2])) continue;
+      if (!px) continue;
+      const lawn = isLawnTexel(px[0], px[1], px[2]);
+      // Dry hills: taller, wider straw tufts (knee-high wild oats and fescue), a little sparser.
+      const dry = !lawn && c.k < 0.6 && isDryTexel(px[0], px[1], px[2]);
+      if (!lawn && !dry) continue;
       if (exclude(c.x, c.z)) continue;
       q.setFromAxisAngle(Y, c.h * Math.PI * 2);
       const s = 0.75 + 0.5 * c.k;
-      m4.compose(p.set(c.x, heightAt(c.x, c.z) - 0.02, c.z), q, sc.set(s, s * (0.75 + 0.6 * c.h), s));
+      const w = dry ? s * 1.15 : s, hgt = dry ? s * (1.6 + 1.6 * c.h) : s * (0.75 + 0.6 * c.h);
+      m4.compose(p.set(c.x, heightAt(c.x, c.z) - 0.02, c.z), q, sc.set(w, hgt, w));
       m4.toArray(arr, n * 16);
-      // The lawn's own colour (as the ground shader darkens it), varied a little per tuft.
+      // The ground's own colour (as the ground shader darkens it), varied a little per tuft; straw is paler.
       const v = 0.9 + 0.2 * c.h;
-      carr[n * 3] = lin(px[0]) * 0.66 * v;
-      carr[n * 3 + 1] = lin(px[1]) * 0.64 * v;
-      carr[n * 3 + 2] = lin(px[2]) * 0.62 * v;
+      const k = dry ? [1.0, 0.92, 0.74] : [0.66, 0.64, 0.62];
+      carr[n * 3] = lin(px[0]) * k[0] * v;
+      carr[n * 3 + 1] = lin(px[1]) * k[1] * v;
+      carr[n * 3 + 2] = lin(px[2]) * k[2] * v;
       n++;
     }
     mesh.count = n;

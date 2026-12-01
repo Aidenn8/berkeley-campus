@@ -23,6 +23,11 @@ export interface SharedMaterials {
   grass: THREE.Material;
   water: THREE.Material;
   lampGlow: THREE.Material; // emissive, brighter at night
+  /**
+   * Ground paving, vertex-coloured: warm colours are laid as herringbone brick, the rest as concrete slabs.
+   * Clone it and set userData.pave (PaveLayout in materials.ts) for the frame bearing, slab size and circles.
+   */
+  paving?: THREE.Material;
 }
 
 export interface LandmarkCtx {

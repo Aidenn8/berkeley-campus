@@ -160,7 +160,7 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   float d = max(-mv.z, 0.1);
   gl_PointSize = min(uSize * uScale / d, uMaxPx);
-  float fog = 1.0 - exp(-3.0 * max(d - uFogNear, 0.0) / max(uFogFar - uFogNear, 1.0));
+  float fog = 1.0 - exp(-3.0 * pow(max(d - uFogNear, 0.0) / max(uFogFar - uFogNear, 1.0), 1.3)); // engine FOG_POWER
   vFade = smoothstep(2.5, 9.0, d) * (1.0 - fog);
   gl_Position = projectionMatrix * mv;
 }`,

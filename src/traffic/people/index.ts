@@ -5,7 +5,8 @@
  */
 import type { StartPeople, SimView } from '../types';
 import { createSharedUniforms } from '../../world/uniforms';
-import type * as THREE from 'three';
+import * as THREE from 'three';
+import { crowdFocus } from '../focus';
 import { PeopleSim, type SolidWorld, type StepContext } from './sim';
 import { CrowdRenderer } from './render';
 import { weekdayOf } from './schedule';
@@ -44,9 +45,13 @@ export const startPeople: StartPeople = (engine, world, shared, density): People
   };
   const camBerth = { x: 0, z: 0, r: 3 };
   let dayCheck = 0, ms = 0, stepMs = 0, drawMs = 0;
+  let lastHours = engine.env.hours;
+  const focus = new THREE.Vector3(), look = new THREE.Vector3();
   const off = engine.onUpdate((dt, t) => {
     const t0 = performance.now();
-    const pp = engine.player.position;
+    // The crowd lives round the player, or, for the title flyover and photo mode, round what the camera sees.
+    const pp = engine.cameraRig.mode === 'follow' ? engine.player.position
+      : crowdFocus(engine.camera, (x, z) => world.heightAt(x, z), focus, look);
     const mx = pp.x - player.x, mz = pp.z - player.z;
     const jump = mx * mx + mz * mz > 30 * 30;
     player.vx = dt > 0 && !jump ? mx / dt : 0;
@@ -55,6 +60,10 @@ export const startPeople: StartPeople = (engine, world, shared, density): People
     player.onBike = engine.player.onBike;
     ctx.dt = dt;
     ctx.hours = engine.env.hours;
+    // A clock jump (settings, Scooter Chaos, a bench) to a busier hour fills the streets at once.
+    const dh = Math.abs(ctx.hours - lastHours);
+    if (Math.min(dh, 24 - dh) > 0.2 && sim.target(ctx.hours, ctx.weekday) > sim.n * 1.3) sim.rewarm();
+    lastHours = ctx.hours;
     dayCheck -= dt;
     if (dayCheck <= 0) { ctx.weekday = weekdayOf(new Date()); dayCheck = 60; }
     // Title flyover and photo mode: a camera near the ground gets a berth, so no one walks through the lens.
@@ -84,3 +93,4 @@ export const startPeople: StartPeople = (engine, world, shared, density): People
     dispose: () => { off(); view.dispose(); },
   };
 };
+

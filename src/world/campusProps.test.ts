@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { makeStubWorld } from '../data/stub';
 import { pointInPolygon } from './grove';
 import {
-  artKind, bikeParked, bikeTimeFactor, clubTableOut, planCampusProps, propModels, propShown, rackFill, weekdayOf, type PropItem,
+  artKind, bannerLamp, bikeParked, bikeTimeFactor, clubTableOut, planCampusProps, propModels, propShown, rackFill, vendorOut, weekdayOf, type PropItem,
 } from './campusProps';
 import { sproulX, sproulZ } from './plants';
 
@@ -94,7 +94,7 @@ describe('campus prop placement', () => {
 
   it('gives solid props colliders and leaves bikes walk-through', () => {
     for (const it of items) {
-      if (it.kind === 'bike') expect(it.collider).toBeUndefined();
+      if (it.kind === 'bike' || it.kind === 'banner') expect(it.collider).toBeUndefined(); // banners hang on lamp posts (the post has its own)
       else expect(it.collider).toBeTruthy();
     }
   });
@@ -145,5 +145,30 @@ describe('prop models', () => {
     }
     expect(models.bike.getAttribute('position').count / 3).toBeLessThan(500);
     expect(models.bin.getAttribute('position').count / 3).toBeLessThan(400);
+  });
+});
+
+describe('Telegraph street vendors and lamp banners', () => {
+  const hashes = Array.from({ length: 200 }, (_, i) => (i * 0.618034) % 1);
+  it('vendors are out through the afternoon and gone at night', () => {
+    const at = (wd: number, h: number) => hashes.filter((k) => vendorOut(wd, h, k)).length;
+    expect(at(3, 14)).toBeGreaterThan(hashes.length * 0.9);
+    expect(at(6, 14)).toBeGreaterThan(hashes.length * 0.9);
+    for (const h of [0, 6, 9.5, 19.5, 22]) expect(at(3, h)).toBe(0);
+    expect(at(1, 14)).toBeLessThan(at(3, 14));
+  });
+  it('the vendor rule drives propShown', () => {
+    expect(propShown({ rule: 'vendor', h: 0.2, slot: 0 }, 3, 14)).toBe(true);
+    expect(propShown({ rule: 'vendor', h: 0.2, slot: 0 }, 3, 22)).toBe(false);
+  });
+  it('banners hang on campus lamps only, about half of them', () => {
+    expect(bannerLamp(-150, 500, 1) || bannerLamp(-150, 500, 2) || bannerLamp(-150, 500, 3)).toBe(false);
+    const n = Array.from({ length: 400 }, (_, i) => bannerLamp(0, 0, i)).filter(Boolean).length;
+    expect(n).toBeGreaterThan(150);
+    expect(n).toBeLessThan(290);
+  });
+  it('vendor and banner models exist', () => {
+    const m = propModels();
+    for (const k of ['vendorA', 'vendorB', 'banner'] as const) expect(m[k].getAttribute('position').count).toBeGreaterThan(30);
   });
 });

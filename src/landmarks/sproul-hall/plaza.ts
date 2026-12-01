@@ -11,11 +11,9 @@ import { FOUNTAIN, STEPS, CB, TH, frameMatrix, toU, toV, wx, wz } from './frame'
 
 const g = (v: number) => new THREE.Color(v, v, v);
 const PAVER = new THREE.Color(0x8d8b86);
-const PAVER2 = new THREE.Color(0x888681);
-const BRICK = new THREE.Color(0xa86a52);
-const BRICK2 = new THREE.Color(0x9e624b);
-const BAND = new THREE.Color(0x9d988f);
-const TILE = new THREE.Color(0xb48772);
+const BRICK = new THREE.Color(0xc68c7b);
+const BAND = new THREE.Color(0xb8b3a9);
+const TILE = new THREE.Color(0xc8917f);
 const TILE_LINE = new THREE.Color(0xb7b2a8);
 const SOIL = new THREE.Color(0x7a5e44);
 
@@ -72,12 +70,13 @@ export function buildPlaza(ctx: LandmarkCtx, levels: { L1: number; L2: number },
   };
 
   // ---- Upper Sproul: grey pavers from Sather Gate to the brick plaza ----------------------------------------
-  rect(-53, -19.8, -74, -16, 1, 0.06, (_u, _v, i, j) => (hash01(i * 131 + j * 7) < 0.35 ? PAVER2 : PAVER));
+  rect(-53, -19.8, -74, -16, 1, 0.06, () => PAVER);
 
   // ---- brick plaza around Ludwig's Fountain: 7.2 m grid of concrete bands with diagonals -----------------
   const fu = toU(FOUNTAIN.x, FOUNTAIN.z), fv = toV(FOUNTAIN.x, FOUNTAIN.z);
   const plazaU0 = -56, plazaU1 = STEPS.f1[0], plazaV0 = -16, plazaV1 = 7.5, mlkEast = -44.2, southV = 12.5;
-  const brick = (_u: number, _v: number, i: number, j: number) => (hash01(i * 977 + j * 131) < 0.3 ? BRICK2 : BRICK);
+  // One colour: the paving shader lays and varies the bricks (per-cell tints read as a checkerboard).
+  const brick = () => BRICK;
   rect(plazaU0, plazaU1, plazaV0, plazaV1, 1, 0.065, brick);
   rect(mlkEast, plazaU1, plazaV1, southV, 1, 0.065, brick);
   const G = 7.2;

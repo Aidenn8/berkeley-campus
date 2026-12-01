@@ -3,7 +3,7 @@
     cd pipeline && uv run python run.py
 
 Stages: OSM -> world frame -> lidar survey (aligned, datum-checked) -> DTM -> buildings + shells -> trees ->
-paths/points/creeks/ponds -> ground colour map -> outer DEM -> places -> traffic + street detail ->
+paths/points/creeks/ponds -> ground colour map -> outer DEM -> places -> traffic + street detail -> shops ->
 packs + world.json.
 """
 import json
@@ -31,6 +31,7 @@ from bake.shells import bake_all  # noqa: E402
 from bake.terrain import build_dtm, build_outer, core_dem, outer_grid, survey  # noqa: E402
 from bake import trees as T  # noqa: E402
 from bake.traffic import bake_traffic  # noqa: E402
+from bake.shops import bake_shops  # noqa: E402
 
 T0 = time.time()
 
@@ -204,11 +205,14 @@ def main():
                   "blocks": b.tags.get("building") not in ("bridge", "roof", "canopy")} for b in kept]
     traffic, details, report["traffic"] = bake_traffic(osm, bounds, walk_blds, ground, campus=campus, log=log)
 
+    log("shops")
+    shops, report["shops"] = bake_shops(osm, bounds, kept, plist, log=log)
+
     log("packs")
     wr = write_world(out, frame=frame, bounds=bounds, grid=grid, dtm=dtm, og=og, outer=outer, tiles=tiles, kept=kept,
                      chunks=chunks, tree_arrays=(tx, tz, ty, th, tr, tsp), pts=pts, creek_list=creek_list,
                      pond_list=pond_list, plist=plist, places=places, spawn=spawn, clip=clip, traffic=traffic,
-                     details=details)
+                     details=details, shops=shops)
     sizes = wr["files"]
     report["shells"] = wr["shells"]
     report["files"] = sizes

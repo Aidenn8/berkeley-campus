@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { CharacterState } from '../../character/types';
 import { makeContact, makeWallHit, type Contact, type PhysicsWorld, type WallHit } from './world';
 import { angleDiff, wrapAngle } from './geom';
+import { cornerFactor, isReversal, rotateXZ, steerHeading, type Heading } from './heading';
 import {
   BIKE_HOP, GRAVITY, JUMP_SPEED, MAX_DT, PLAYER_HEIGHT, PLAYER_RADIUS, SPEED, STEP_UP, SWIM_DEPTH,
 } from './constants';
@@ -76,6 +77,8 @@ export class PlayerController {
   private climbSpeed = 0;
   private lean = 0;
   private sprinting = false;
+  /** On-foot heading and its turn rate (see heading.ts). */
+  private readonly heading: Heading = { yaw: 0, rate: 0 };
   private readonly contact: Contact = makeContact();
   private readonly frameContact: Contact = makeContact();
   private readonly wall: WallHit = makeWallHit();
@@ -195,9 +198,7 @@ export class PlayerController {
   // ---- phases ----
 
   private stepGround(dt: number, wx: number, wz: number, mag: number, input: ControlInput): void {
-    this.turnToward(wx, wz, mag, TURN_RATE * dt);
-    const speed = input.sprint ? SPEED.sprint : SPEED.walk;
-    this.accelerate(wx * speed, wz * speed, (mag > 0.01 ? ACCEL : DECEL) * dt);
+    this.steerGround(dt, wx, wz, mag, input.sprint ? SPEED.sprint : SPEED.walk);
     if (input.jumpPressed) {
       if (this.tryStartClimb(wx, wz, mag)) return;
       this.velocity.y = JUMP_SPEED;
@@ -207,6 +208,36 @@ export class PlayerController {
     }
     this.velocity.y = 0;
     this.moveHorizontal(dt, true);
+  }
+
+  /**
+   * On-foot steering: the body turns toward the move direction at a speed-limited rate and the run follows the
+   * body (the velocity turns with it, so the feet don't skate sideways). Far off the move direction the run
+   * slows; a near-reversal at speed brakes along the current line first and pivots once slow.
+   */
+  private steerGround(dt: number, wx: number, wz: number, mag: number, speed: number): void {
+    const v = this.velocity;
+    const hs = Math.hypot(v.x, v.z);
+    const h = this.heading;
+    if (h.yaw !== this.yaw) { h.yaw = this.yaw; h.rate = 0; }
+    if (mag <= 0.05) {
+      h.rate = 0;
+      this.accelerate(0, 0, DECEL * dt);
+      return;
+    }
+    const target = Math.atan2(-wx, -wz);
+    if (isReversal(Math.abs(angleDiff(this.yaw, target)), hs)) {
+      h.rate = 0;
+      this.accelerate(0, 0, DECEL * dt);
+      return;
+    }
+    const prevYaw = this.yaw;
+    steerHeading(h, target, hs, dt);
+    this.yaw = h.yaw;
+    // Grip: a run already heading the way the body faced turns with the body.
+    if (hs > 0.1 && Math.abs(angleDiff(prevYaw, Math.atan2(-v.x, -v.z))) < 0.6) rotateXZ(v, angleDiff(prevYaw, this.yaw));
+    const want = speed * mag * cornerFactor(Math.abs(angleDiff(this.yaw, target)));
+    this.accelerate(-Math.sin(this.yaw) * want, -Math.cos(this.yaw) * want, ACCEL * dt);
   }
 
   private stepBikeGround(dt: number, wx: number, wz: number, mag: number, input: ControlInput): void {

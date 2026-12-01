@@ -18,9 +18,11 @@ import { createSharedMaterials } from './landmarks/materials';
 import { landmarkShots } from './ui/landmarkShots';
 import { planFlyover } from './ui/flyover';
 import { startTraffic } from './traffic';
+import type { TrafficView } from './traffic/types';
 import { createStreets } from './world/streets';
 import { createLandmarkCover } from './world/landmarkCover';
-import { createCharacter, loadLook, mountCustomizer, saveLook } from './character';
+import { bindCharacterNightLight, createCharacter, loadLook, mountCustomizer, saveLook } from './character';
+import { createSharedUniforms } from './world/uniforms';
 import { settingsStore } from './game/save';
 import { createLoadingScreen, hasWebGL2 } from './ui/loading';
 import { mountUI } from './ui';
@@ -58,9 +60,9 @@ function nudgeSpawn(world: World): void {
 }
 
 /** World view + hand-built landmarks. Replaced buildings, false trees and doubled props are removed first. */
-async function buildView(engine: Engine, world: World, step: (label: string, f: number) => Promise<void>): Promise<void> {
+async function buildView(engine: Engine, world: World, step: (label: string, f: number) => Promise<void>): Promise<TrafficView | null> {
   markReplaced(world);
-  if (params.has('debug')) { buildDebugWorld(engine, world); return; }
+  if (params.has('debug')) { buildDebugWorld(engine, world); return null; }
   const mats = createSharedMaterials(engine);
   const view = await buildWorld(engine, world, mats);
   await step('Raising the landmarks', 0.6);
@@ -73,6 +75,7 @@ async function buildView(engine: Engine, world: World, step: (label: string, f: 
   const traffic = startTraffic(engine, world);
   // Lane lines, kerbs, signs and traffic lights, lit from the vehicles' live signals.
   createStreets(engine, world, () => traffic?.shared.signals ?? null);
+  return traffic;
 }
 
 let booted = false;
@@ -90,13 +93,15 @@ async function boot() {
 
   loading.building('Building the campus', 0.3);
   await breathe();
-  await buildView(engine, world, async (label, f) => { loading.building(label, f); await breathe(); });
+  const traffic = await buildView(engine, world, async (label, f) => { loading.building(label, f); await breathe(); });
 
   loading.building('Placing your student', 0.75);
   await breathe();
   const look = loadLook();
   const rig = createCharacter(look);
   engine.setCharacter(rig);
+  // Street-lamp pools on the player at night (the world's lamp map, as the crowd uses).
+  bindCharacterNightLight(createSharedUniforms(engine));
 
   // Title flyover: the landmarks' photo angles, then the planner's high establishing pass.
   const planned = planFlyover(world);
@@ -104,6 +109,7 @@ async function boot() {
   const ui = mountUI(engine, world, {
     root: uiRoot, settings, character: { rig, look, mountCustomizer, saveLook },
     shots: shots.length >= 3 ? shots : planned,
+    traffic,
   });
   loading.building('First light', 0.9);
   engine.start();
@@ -115,7 +121,8 @@ async function boot() {
   } catch { /* compiled on first use instead */ }
   loading.building('Ready', 1);
   booted = true;
-  if (import.meta.env.DEV) Object.assign(window, { __bk: { engine, world, ui } });
+  // Dev builds, or ?bench on a production build (frame-time benches): the engine, world and UI for scripts.
+  if (import.meta.env.DEV || new URLSearchParams(location.search).has('bench')) Object.assign(window, { __bk: { engine, world, ui } });
   await loading.hide();
 }
 

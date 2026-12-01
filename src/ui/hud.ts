@@ -27,6 +27,9 @@ export interface Hud {
   hints(): void;
   /** Per frame; `playing` controls the click-to-look prompt. */
   update(dt: number, playing: boolean): void;
+  /** Hides every HUD element (for recording clips); the world-anchored chaos pop-ups stay. */
+  setClean(on: boolean): void;
+  readonly clean: boolean;
   refreshFound(): void;
   setNorthUp(on: boolean): void;
   dispose(): void;
@@ -34,6 +37,16 @@ export interface Hud {
 
 const CAPTION_HOLD_MS = 5200;
 const HINT_MS = 16_000;
+/** The click-to-look pill shows for at most this long per stretch without the mouse captured, s. */
+const LOOK_HOLD = 5;
+
+/**
+ * Whether the click-to-look pill shows: only in the follow camera while playing without the mouse captured,
+ * after a short delay, for at most LOOK_HOLD seconds, and never again once the mouse has been captured.
+ */
+export function lookPillOn(unlockedFor: number, everLocked: boolean, followCam: boolean): boolean {
+  return followCam && !everLocked && unlockedFor > 0.8 && unlockedFor < 0.8 + LOOK_HOLD;
+}
 
 export function createHud(root: HTMLElement, engine: Engine, map: CampusMap, found: FoundPlaces, opts: HudOptions): Hud {
   const el = h('div', { class: 'bk-hud is-off', attrs: { 'aria-hidden': 'true' } });
@@ -166,6 +179,9 @@ export function createHud(root: HTMLElement, engine: Engine, map: CampusMap, fou
   const pauseBtn = h('button', { class: 'bk-round bk-pausebtn', attrs: { type: 'button', 'aria-label': 'Pause' }, on: { click: () => opts.onPause() } }, icon('pause'));
   let hintTimer = 0;
   let unlockedFor = 0;
+  let everLocked = false;
+  let hintsShown = false;
+  let clean = false;
 
   if (opts.touch) el.append(cap, mm, touchHint, pauseBtn);
   else el.append(cap, mm, hint, look);
@@ -188,6 +204,9 @@ export function createHud(root: HTMLElement, engine: Engine, map: CampusMap, fou
       } else showCaption(p, info);
     },
     hints() {
+      // Once per session: the keys are in the pause menu's help page after that.
+      if (hintsShown) return;
+      hintsShown = true;
       const target = opts.touch ? touchHint : hint;
       target.classList.remove('is-gone');
       clearTimeout(hintTimer);
@@ -198,10 +217,16 @@ export function createHud(root: HTMLElement, engine: Engine, map: CampusMap, fou
       if (mmAcc >= 1 / 30) { mmAcc = 0; drawMinimap(); }
       if (!opts.touch) {
         const locked = document.pointerLockElement === engine.renderer.domElement;
+        if (locked) everLocked = true;
         unlockedFor = playing && !locked ? unlockedFor + dt : 0;
-        look.classList.toggle('is-on', unlockedFor > 0.8);
+        look.classList.toggle('is-on', lookPillOn(unlockedFor, everLocked, engine.cameraRig.mode === 'follow'));
       }
     },
+    setClean(on) {
+      clean = on;
+      root.classList.toggle('bk-clean', on);
+    },
+    get clean() { return clean; },
     refreshFound() { cache = null; },
     setNorthUp(on) { northUp = on; },
     dispose() {

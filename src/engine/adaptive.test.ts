@@ -59,6 +59,20 @@ describe('adaptive resolution', () => {
     expect(changes).toEqual([]);
   });
 
+  it('a 60 median with a dropped frame every second or so still steps down, and never steps up', () => {
+    const c = new ResolutionController({ min: 1, max: 2, start: 1.6, upDelayMs: 2500 });
+    const clock = { t: 0 };
+    const changes: number[] = [];
+    for (let i = 0; i < 1200; i++) {
+      const ms = i % 12 === 0 ? 33.3 : 16.7; // ~8% dropped: p5 at 30 fps
+      clock.t += ms;
+      const r = c.update(ms, clock.t);
+      if (r !== null) changes.push(r);
+    }
+    expect(changes.length).toBeGreaterThan(0);
+    expect(changes.every((r) => r < 1.6)).toBe(true);
+  });
+
   it('ignores hitches and the frames right after a change', () => {
     const c = new ResolutionController({ min: 1, max: 2, start: 2 });
     const clock = { t: 0 };
@@ -95,9 +109,25 @@ describe('adaptive resolution', () => {
     expect(down[0]).toBeLessThan(1.6);
     // …and the next try up waits longer than the first one did (no flip-flopping).
     const t0 = clock.t;
+    const low = c.value;
     let next: number[] = [];
-    while (!next.length && clock.t - t0 < 30_000) next = run(c, 16.67, 0.5, clock);
+    while (!next.some((r) => r > low) && clock.t - t0 < 30_000) next = run(c, 16.67, 0.5, clock);
     expect(clock.t - t0).toBeGreaterThan(4500);
+  });
+
+  it('a step up that misses at once goes straight back to where it was steady', () => {
+    const c = new ResolutionController({ min: 1, max: 2, start: 1.5, upDelayMs: 2500 });
+    const clock = { t: 0 };
+    let up: number[] = [];
+    while (!up.length && clock.t < 10_000) {
+      clock.t += 16.67;
+      const r = c.update(16.67, clock.t);
+      if (r !== null) up = [r];
+    }
+    expect(up).toEqual([1.6]);
+    // The new ratio is too much from its first frames: within ~0.5 s it is back at 1.5, not lower.
+    const back = run(c, 22, 0.6, clock);
+    expect(back).toEqual([1.5]);
   });
 
   it('steps up sooner with plenty of headroom (high-refresh screens)', () => {
@@ -120,12 +150,12 @@ describe('adaptive resolution', () => {
 });
 
 describe('pixel-ratio ranges', () => {
-  it('high on a retina laptop starts at 1.5 and may use 1.3–2', () => {
-    expect(dprRange('high', 2)).toEqual({ min: 1.3, max: 2, start: 1.5 });
+  it('high on a retina laptop starts at 1.5 and may use 1.15–2', () => {
+    expect(dprRange('high', 2)).toEqual({ min: 1.15, max: 2, start: 1.5 });
   });
   it('desktop tiers never go below 1; a 1× screen has nothing to adapt', () => {
     expect(dprRange('high', 1)).toEqual({ min: 1, max: 1, start: 1 });
-    expect(dprRange('medium', 2)).toEqual({ min: 1.3, max: 1.5, start: 1.5 });
+    expect(dprRange('medium', 2)).toEqual({ min: 1.15, max: 1.5, start: 1.5 });
   });
   it('low (no post pass to scale with) stays at its cap', () => {
     expect(dprRange('low', 3)).toEqual({ min: 1, max: 1, start: 1 });

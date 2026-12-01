@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type * as THREE from 'three';
 import { makeStubWorld } from '../data/stub';
 import type { Building, World, XZ } from '../data/types';
 import {
@@ -80,6 +81,13 @@ describe('plant models', () => {
     }
     // The far shrub is much lighter than the near one.
     expect(shrubGeometry(true).getAttribute('position').count).toBeLessThan(shrubGeometry().getAttribute('position').count / 4);
+    // Shrubs carry camera-facing leaf cards (aLeaf 2, corner offsets in aCard); far ones a few big ones.
+    const leafCodes = (g: THREE.BufferGeometry) => Array.from(g.getAttribute('aLeaf').array as Float32Array);
+    expect(leafCodes(shrubGeometry()).filter((v) => v === 2).length).toBeGreaterThanOrEqual(6 * 20);
+    const farCards = leafCodes(shrubGeometry(true)).filter((v) => v === 2).length;
+    expect(farCards).toBeGreaterThanOrEqual(6 * 6);
+    expect(farCards).toBeLessThan(leafCodes(shrubGeometry()).filter((v) => v === 2).length / 3);
+    for (const g of [hedgeGeometry(), shrubGeometry(), flowerGeometry()]) expect(g.getAttribute('aCard').itemSize).toBe(4);
   });
 });
 

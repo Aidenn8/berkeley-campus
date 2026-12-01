@@ -24,6 +24,8 @@ import { createPhotoUI } from './photo';
 import { h, reducedMotion } from './dom';
 import { createBerkeleyTimeUI, type BerkeleyTimeUI } from './berkeleyTime';
 import { bindAudio, campanileBells, createGameAudio, type GameAudio } from '../game/audio';
+import { createScooterChaos, type ChaosUI } from './scooterChaos';
+import type { TrafficView } from '../traffic/types';
 
 export type Mode = 'title' | 'entering' | 'play' | 'pause' | 'map' | 'photo' | 'character';
 
@@ -37,6 +39,8 @@ export interface UIOptions {
   audio?: GameAudio;
   /** Title flyover shots; planned from the world data when not given. */
   shots?: Shot[];
+  /** The running traffic (Scooter Chaos links the crowd and the cars to its score). */
+  traffic?: TrafficView | null;
 }
 
 export interface UI {
@@ -52,6 +56,10 @@ export interface UI {
   readonly audio: GameAudio;
   /** Berkeley Time: calls a class (same as T while playing). */
   readonly berkeleyTime: BerkeleyTimeUI;
+  /** Scooter Chaos (same as K while playing). */
+  readonly chaos: ChaosUI;
+  /** Starts Scooter Chaos from the title or while playing. */
+  scooterChaos(): void;
   dispose(): void;
 }
 
@@ -94,6 +102,11 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
   });
   const berkeleyTime = createBerkeleyTimeUI(hud.el, root, engine, world, { touch, audio });
   bt = berkeleyTime;
+  const chaos = createScooterChaos(hud.el, root, engine, world, {
+    touch, traffic: opts.traffic ?? null, rig: opts.character?.rig ?? null, audio,
+    soundOn: () => settings.value.sound,
+    onLeave: () => leaveChaos(),
+  });
   disposers.push(bindAudio(audio, engine, world, () => mode === 'pause' || mode === 'map' || mode === 'character'));
   const title = createTitle(root, {
     touch,
@@ -101,6 +114,7 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
     character: () => openCharacter(),
     settings: () => openPage(settingsPage({ engine, settings, onNorthUp: (v) => hud.setNorthUp(v), audio })),
     credits: () => openPage(creditsPage(world)),
+    chaos: () => { void startChaosFromTitle(); },
   });
   root.append(dimEl);
   const panel = createPanel(root, () => {
@@ -191,7 +205,7 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
     endFlyover();
     const s = world.meta.spawn;
     engine.cameraRig.follow();
-    engine.cameraRig.setOrbit(s.yaw, 0.24, 6.5);
+    engine.cameraRig.setOrbit(s.yaw, 0.18, 6.5);
     engine.player.teleport(s.x, s.z, s.yaw);
     enterPlay();
     hud.hints();
@@ -209,7 +223,10 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
       character: () => openCharacter(),
       help: () => panel.push(helpPage(touch)),
       credits: () => panel.push(creditsPage(world)),
-      berkeleyTime: berkeleyTime.active
+      chaos: chaos.active
+        ? [{ label: 'Ride again', key: 'R', run: () => { resume(true); chaos.start(); } }, { label: 'Leave Scooter Chaos', run: () => { resume(true); leaveChaos(); } }]
+        : [{ label: 'Scooter Chaos', key: 'K', run: () => { resume(true); startChaos(); } }],
+      berkeleyTime: chaos.active ? undefined : berkeleyTime.active
         ? { label: 'Skip this class', run: () => { berkeleyTime.cancel(); resume(true); } }
         : { label: 'Berkeley Time', key: 'T', run: () => { resume(true); berkeleyTime.start(); } },
     }));
@@ -258,7 +275,7 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
 
   function travel(p: Place) {
     // No fast travel to class: during Berkeley Time the map shows where to go, and you have to get there.
-    if (berkeleyTime.active) return;
+    if (berkeleyTime.active || chaos.active) return;
     if (!fastTravel(engine.player, p, found)) return;
     bigmap.close();
     dim(false);
@@ -333,6 +350,22 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
     panel.open(page);
   }
 
+  // Scooter Chaos ---------------------------------------------------------------------------------------
+  function startChaos() {
+    if (mode !== 'play') return;
+    if (berkeleyTime.active) berkeleyTime.cancel();
+    chaos.start();
+  }
+  function leaveChaos() {
+    chaos.stop();
+    if (mode === 'play') lock();
+  }
+  async function startChaosFromTitle() {
+    if (mode !== 'title') return;
+    await play();
+    startChaos();
+  }
+
   // Keys and pause events ----------------------------------------------------------------------------
   let swallowUntil = 0;
   disposers.push(engine.input.onKey((code) => {
@@ -355,8 +388,15 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
     } else if (code === 'KeyP') {
       if (mode === 'play') enterPhoto();
       else if (mode === 'photo') exitPhoto(true);
+    } else if (mode === 'play' && chaos.key(code)) {
+      // used by Scooter Chaos (ride again, back to campus)
+    } else if (code === 'KeyH') {
+      // Clean HUD for recording: hides the HUD while playing (photo mode has its own clean view).
+      if (mode === 'play' || mode === 'pause') hud.setClean(!hud.clean);
+    } else if (code === 'KeyK') {
+      if (mode === 'play' && !chaos.active) startChaos();
     } else if (code === 'KeyT') {
-      if (mode === 'play') berkeleyTime.key();
+      if (mode === 'play' && !chaos.active) berkeleyTime.key();
     } else if (code === 'Enter' && mode === 'title' && !panel.isOpen) {
       const a = document.activeElement;
       if (!a || a === document.body) void play();
@@ -392,6 +432,7 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
     if (mode === 'photo') photoUI.update();
     // The class clock only runs while you are actually playing (not paused, in the map, photo mode or a menu).
     berkeleyTime.update(dt, mode === 'play' && !engine.paused);
+    chaos.update(dt, mode === 'play' && !engine.paused);
   }));
 
   toTitle(false);
@@ -410,8 +451,11 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
     },
     audio,
     berkeleyTime,
+    chaos,
+    scooterChaos: () => { if (mode === 'title') void startChaosFromTitle(); else startChaos(); },
     dispose() {
       endFlyover();
+      chaos.dispose();
       for (const d of disposers.splice(0)) d();
       berkeleyTime.dispose();
       if (!opts.audio) audio.dispose();

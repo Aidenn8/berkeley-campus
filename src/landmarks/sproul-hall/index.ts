@@ -31,7 +31,7 @@ import * as THREE from 'three';
 import type { Landmark, LandmarkCtx, LandmarkView } from '../types';
 import { buildHall } from './building';
 import { buildPlaza } from './plaza';
-import { FOUNTAIN, wx, wz } from './frame';
+import { FOUNTAIN, TH, wx, wz } from './frame';
 
 const view = (name: string, u: number, v: number, y: number, tu: number, tv: number, ty: number): LandmarkView => ({
   name,
@@ -57,9 +57,16 @@ function build(ctx: LandmarkCtx): THREE.Object3D {
   const plant = (ctx.mats.grass as THREE.MeshStandardMaterial).clone();
   plant.vertexColors = true;
   plant.color.set(0x5f7f3c);
-  const paving = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const paving = (ctx.mats.paving as THREE.MeshStandardMaterial | undefined)?.clone()
+    ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  // Herringbone square to the hall, 0.6 m pavers on Upper Sproul.
+  paving.userData.pave = { bearing: TH, slab: 0.6 };
+  // Panes that never light at night: the same reflective glass with its night glow off.
+  const glassUnlit = (ctx.mats.glass as THREE.MeshStandardMaterial).clone();
+  glassUnlit.emissiveIntensity = 0;
+  glassUnlit.name = 'sproul glass (unlit)';
   const mats: Record<string, THREE.Material> = {
-    stone, roof, plant, paving, glass: ctx.mats.glass, dark: ctx.mats.metalDark, water: ctx.mats.water,
+    stone, roof, plant, paving, glass: ctx.mats.glass, glassUnlit, dark: ctx.mats.metalDark, water: ctx.mats.water,
   };
 
   const group = new THREE.Group();

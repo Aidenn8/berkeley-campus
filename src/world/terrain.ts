@@ -11,6 +11,7 @@ import { makeRenderHeights, gridRect, type Rect, type RenderHeights } from './he
 import { chunkGeometry, quadChunkGeometry, ringGeometry } from './terrainGeometry';
 import { distToBox, pickLod, TERRAIN_STEPS } from './lod';
 import { HAZE_FOG_FRAGMENT, HAZE_GLSL, NOISE_GLSL } from './glsl';
+import { noiseLatticeTexture, TEX_NOISE_GLSL, TEX_NOISE_SWAP_GLSL } from './noiseTex';
 import type { WorldTier } from './settings';
 import type { SharedUniforms } from './uniforms';
 
@@ -84,6 +85,10 @@ uniform sampler2D uLitter;   // leaf-litter mask (Eucalyptus Grove)
 uniform vec4 uLitterRect;    // x0, z0, width, depth
 varying vec3 vWPos;
 ${NOISE_GLSL}
+${TEX_NOISE_GLSL}
+// The ground calls noise dozens of times per pixel: read it from the lattice table (one fetch, not four hashes).
+#define wNoise gNoise
+#define wFbm3 gFbm3
 // Palette references (linear) of the ground map, see pipeline/palette.json.
 const vec3 P_PLAZA = vec3(0.723, 0.651, 0.533);
 const vec3 P_DEFAULT = vec3(0.597, 0.558, 0.468);
@@ -124,6 +129,69 @@ vec3 sharpenPair(vec3 g, vec3 A, vec3 B, inout float n, vec2 p) {
   float t2 = smoothstep(n - 0.08, n + 0.08, t);
   return g + ab * (t2 - t) * hit;
 }
+/** Ground-map colour at a world position; sharp > 0 narrows each texel-to-texel blend (jittered by noise). */
+vec3 groundSample(vec2 p, float sharp, float jn) {
+  vec2 uv = vec2((p.x - uTile.x) / uTile.z, 1.0 - (p.y - uTile.y) / uTile.w);
+  if (sharp > 0.0) {
+    vec2 ts = vec2(textureSize(uGround, 0));
+    vec2 tp = uv * ts - 0.5;
+    vec2 i = floor(tp), f = fract(tp);
+    float k = 0.5 - 0.14 * sharp;
+    float j = (jn - 0.5) * 0.25 * sharp;
+    f = smoothstep(vec2(0.5 - k + j), vec2(0.5 + k + j), f);
+    uv = (i + f + 0.5) / ts;
+  }
+  return texture2D(uGround, uv).rgb;
+}
+/** Ground-map colour averaged over ~2 m (mip level), for evening out the raster's blotches near the camera. */
+vec3 groundLod(vec2 p, float lod) {
+  vec2 uv = vec2((p.x - uTile.x) / uTile.z, 1.0 - (p.y - uTile.y) / uTile.w);
+  return textureLod(uGround, uv, lod).rgb;
+}
+vec3 groundLow(vec2 p) { return groundLod(p, 2.5); }
+/**
+ * Short crisp strokes lying every which way, one or two per cell (blades, straw): returns (dark, light)
+ * coverage. aa = metres per pixel; the stroke width never drops under about a pixel.
+ */
+vec2 strokes(vec2 p, float aa, float cell, float split, float spread) {
+  vec2 r = vec2(0.0);
+  for (int k = 0; k < 2; k++) {
+    vec2 q = p / cell + float(k) * vec2(0.5, 0.37);
+    vec2 c = floor(q);
+    vec2 h = wHash22(c + float(k) * 19.0);
+    float a = 0.6 + (h.x - 0.5) * spread;
+    vec2 d = vec2(cos(a), sin(a));
+    vec2 f = fract(q) - 0.5 - (wHash22(c + 41.0) - 0.5) * 0.6;
+    float along = dot(f, d), across = dot(f, vec2(-d.y, d.x));
+    float w = aa / cell * 0.8 + 0.035;
+    float s = (1.0 - smoothstep(w * 0.5, w, abs(across))) * (1.0 - smoothstep(0.32, 0.45, abs(along)));
+    if (wHash12(c + 7.0 + float(k)) > split) r.y = max(r.y, s); else r.x = max(r.x, s);
+  }
+  return r;
+}
+/**
+ * Dry grass detail at one projection: straw strokes (short bright stalks lying every which way, one per small
+ * cell, drawn crisp), dark gaps between tufts, and fine seed-head speckle. Returns (multiplier, highlight).
+ * aa = metres per pixel; everything fades once a stroke is under a couple of pixels.
+ */
+vec2 dryDetail(vec2 p, float aa) {
+  float fadeS = 1.0 - smoothstep(0.005, 0.014, aa);
+  float fadeT = 1.0 - smoothstep(0.03, 0.08, aa);
+  float m = 1.0, hi = 0.0;
+  if (fadeT > 0.0) {
+    // Tufts ~0.5 m: clumps with darker gaps (crisp-edged, not a blur).
+    float t = wNoise(p * 2.1) * 0.65 + wNoise(p * 4.7 + 3.0) * 0.35;
+    m *= 1.0 - 0.12 * smoothstep(0.4, 0.28, t) * fadeT;
+    hi += smoothstep(0.6, 0.72, t) * 0.18 * fadeT;
+  }
+  if (fadeS > 0.0) {
+    // Straw strokes: a thin stalk in each 0.14 m cell, random angle and length.
+    vec2 st = strokes(p, aa, 0.085, 0.5, 2.6);
+    hi += st.y * 0.24 * fadeS;
+    m *= 1.0 - st.x * 0.15 * fadeS;
+  }
+  return vec2(m, hi);
+}
 // Low-frequency variation, evaluated only by the surfaces that use it (v < 0: not yet).
 float bigAt(inout float v, vec2 p) { if (v < 0.0) v = wFbm3(p * 0.045); return v; }
 float midAt(inout float v, vec2 p) { if (v < 0.0) v = wNoise(p * 0.55); return v; }
@@ -132,15 +200,27 @@ float midAt(inout float v, vec2 p) { if (v < 0.0) v = wNoise(p * 0.55); return v
 const GROUND_MAP = /* glsl */ `
   vec2 gp = vWPos.xz;
   #ifdef DETAIL
-    // Gentle domain warp: breaks the 1 m lidar raster into organic edges.
-    vec2 warp = (vec2(wNoise(gp * 0.45), wNoise(gp * 0.45 + 31.7)) - 0.5) * 0.6;
-    gp += warp;
+    // Near the camera the 1 m map is read with sharpened texel blends (crisp kerbs and lawn edges instead of a
+    // metre-wide smear), fading back to plain filtering once a texel is under a few pixels (no stair aliasing).
+    float gMpp = length(fwidth(gp));
+    float gSharp = 1.0 - smoothstep(0.12, 0.45, gMpp);
+    // Gentle domain warp: breaks the raster into organic edges, only where grass meets something (paving
+    // against asphalt keeps straight kerbs). Its +-0.3 m fades out (unevaluated) once it is under half a pixel.
+    float warpA = 1.0 - smoothstep(0.5, 0.8, gMpp);
+    vec2 warp = warpA > 0.0 ? (vec2(wNoise(gp * 0.45), wNoise(gp * 0.45 + 31.7)) - 0.5) * 0.6 * warpA : vec2(0.0);
+    float jn = gSharp > 0.0 ? wNoise(gp * 2.7) : 0.5;
+    vec3 g0 = groundSample(gp, gSharp, jn);
+    vec3 gw = groundSample(gp + warp, gSharp, jn);
+    float gr = max(g0.g - max(g0.r, g0.b), gw.g - max(gw.r, gw.b));
+    vec3 g = mix(g0, gw, smoothstep(0.0, 0.04, gr));
+  #else
+    vec2 gUv = vec2((gp.x - uTile.x) / uTile.z, 1.0 - (gp.y - uTile.y) / uTile.w);
+    vec3 g = texture2D(uGround, gUv).rgb;
   #endif
-  vec2 gUv = vec2((gp.x - uTile.x) / uTile.z, 1.0 - (gp.y - uTile.y) / uTile.w);
-  vec3 g = texture2D(uGround, gUv).rgb;
   #ifdef DETAIL
     g = unshadePaving(g);
-    float th = -1.0;
+    // The wavy blend threshold only shows while a map texel spans pixels; far off it stays at the middle.
+    float th = gMpp > 1.5 ? 0.5 : -1.0;
     g = sharpenPair(g, P_PLAZA, P_LAWN, th, vWPos.xz);
     g = sharpenPair(g, P_DEFAULT, P_YARD, th, vWPos.xz);
     // Path and plaza kerbs against lawn: crisp, slightly wavy edges instead of a half-metre blur.
@@ -148,6 +228,34 @@ const GROUND_MAP = /* glsl */ `
     g = sharpenPair(g, P_FOOT_EDGE, P_LAWN, th, vWPos.xz);
     g = sharpenPair(g, P_PLAZA_EDGE, P_LAWN, th, vWPos.xz);
     g = sharpenPair(g, P_DEFAULT, P_LAWN, th, vWPos.xz);
+    // Near the camera the 0.5 m raster's own blotches (lidar intensity) magnify into a smeared photo. Within one
+    // surface, pull each texel toward its ~2 m average; across edges (big colour steps) nothing changes.
+    float camD = length(vWPos - cameraPosition);
+    float nearEven = 1.0 - smoothstep(20.0, 70.0, camD);
+    if (nearEven > 0.0) {
+      vec3 gL = groundLow(gp);
+      vec3 dg = g - gL;
+      float same = 1.0 - smoothstep(0.1, 0.22, length(dg));
+      g = gL + dg * (1.0 - 0.75 * same * nearEven);
+    }
+    // A road-coloured scrap a few metres across with paving all round (a mapped service stub or vault the
+    // street layer doesn't draw) showed as a dark square hole in the path: paint it as the paving round it.
+    if (camD < 150.0 && max(g.r, max(g.g, g.b)) < 0.16) {
+      // Each of the four directions must reach pale paving within 7 m (a road runs on in at least one).
+      vec3 acc = vec3(0.0);
+      float ok = 1.0;
+      for (int k = 0; k < 4; k++) {
+        vec2 dir = k == 0 ? vec2(1.0, 0.0) : k == 1 ? vec2(-1.0, 0.0) : k == 2 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
+        vec3 best = vec3(0.0);
+        for (int m = 0; m < 3; m++) {
+          vec3 sm = groundLod(gp + dir * (3.0 + 2.0 * float(m)), 0.0);
+          if (min(sm.r, sm.b) > min(best.r, best.b)) best = sm;
+        }
+        ok *= step(0.3, min(best.r, best.b)) * step(best.g - max(best.r, best.b), 0.02);
+        acc += best;
+      }
+      if (ok > 0.5) g = acc * 0.25;
+    }
   #endif
   #ifdef DETAIL
   {
@@ -167,6 +275,10 @@ const GROUND_MAP = /* glsl */ `
   float gMax = max(g.r, max(g.g, g.b)), gMin = min(g.r, min(g.g, g.b));
   float green = smoothstep(0.02, 0.10, g.g - max(g.r, g.b));
   float gold = smoothstep(0.10, 0.25, g.r - g.b) * smoothstep(0.30, 0.45, g.r) * (1.0 - green);
+  #ifdef DETAIL
+    // Pale warm paving (footways, plazas) is paving, not dry grass: it gets slabs, joints and aggregate.
+    gold *= 1.0 - smoothstep(0.32, 0.45, gMin);
+  #endif
   float pave = smoothstep(0.30, 0.50, gMin) * (1.0 - green);
   float dark = smoothstep(0.16, 0.08, gMax) * (1.0 - green);
   #ifdef DETAIL
@@ -186,6 +298,15 @@ const GROUND_MAP = /* glsl */ `
     vec2 jw = fwidth(jq);
     float jline = max(smoothstep(0.5 - jw.x - 0.015, 0.5, jd.x), smoothstep(0.5 - jw.y - 0.015, 0.5, jd.y));
     float jointFade = 1.0 - smoothstep(0.06, 0.18, max(jw.x, jw.y));
+    // Facet normal of the ground (world space) for slope-aware detail on the hills.
+    vec3 wn = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+    wn *= sign(wn.y + 1e-4);
+    // Near-camera calm: big-scale stains and mottling fade toward the camera (they read as smears magnified),
+    // crisp fine detail takes over.
+    float calm = smoothstep(6.0, 30.0, dist);
+    // Mowing-stripe coordinate (its derivative is taken here, outside the surface branches).
+    float mowU = dot(bp, vec2(0.8, 0.6)) / 4.8;
+    float mowW = fwidth(mowU);
     // Weights of each surface in the final mix (other → paved → asphalt → dry → lawn, each over the last).
     float wLawn = green;
     float wDry = gold * (1.0 - green);
@@ -199,7 +320,26 @@ const GROUND_MAP = /* glsl */ `
       vec3 lawn = g * vec3(0.68, 0.64, 0.7) * (0.86 + 0.26 * bigAt(big, vWPos.xz));
       float md = midAt(mid, vWPos.xz);
       lawn *= vec3(1.0 + 0.12 * (md - 0.5), 1.0, 1.0 - 0.2 * (md - 0.5));
-      lawn *= 1.0 + (fine - 0.5) * 0.3 * near;
+      lawn *= 1.0 + (fine - 0.5) * 0.1 * near;
+      // Mottling at a few metres: clover-dark patches and paler, drier ones (softer right at the camera).
+      float mot = wNoise(vWPos.xz * 0.28 + 17.0);
+      float motA = 0.45 + 0.55 * calm;
+      lawn = mix(lawn, lawn * vec3(0.82, 0.88, 0.78), smoothstep(0.58, 0.8, mot) * 0.6 * motA);
+      lawn = mix(lawn, lawn * vec3(1.14, 1.08, 0.84), smoothstep(0.38, 0.2, mot) * 0.5 * motA);
+      // Clover in the darker patches: small round trefoil leaves, crisp, deeper blue-green, near the camera.
+      if (fadeB > 0.0) {
+        float cl = smoothstep(0.5, 0.75, mot);
+        if (cl > 0.0) {
+          vec2 cq = bp / 0.07;
+          vec2 ci = floor(cq);
+          vec2 ch = wHash22(ci + 3.0);
+          float leafR = 0.22 + 0.12 * ch.y;
+          float cd = length(fract(cq) - 0.5 - (ch - 0.5) * 0.35);
+          float cw = mpp / 0.07;
+          float leafM = (1.0 - smoothstep(leafR - cw, leafR + cw, cd)) * step(0.35, ch.x);
+          lawn = mix(lawn, lawn * vec3(0.78, 0.98, 0.86), leafM * cl * fadeB * 0.8);
+        }
+      }
       // Grass grain at blade scale: two streaky octaves turned different ways, each faded out once a pixel
       // covers more than a few streaks (no shimmer), plus soft mowing stripes on the big lawns.
       if (fadeB > 0.0) {
@@ -209,34 +349,114 @@ const GROUND_MAP = /* glsl */ `
         if (fadeA > 0.0) bladeA = wNoise(rot2(bw, 0.5) * vec2(40.0, 24.0)) * 0.6 + wNoise(rot2(bw, 2.1) * vec2(34.0, 21.0) + 3.0) * 0.4;
         bladeB = wNoise(bw * 8.0 + 7.0);
       }
-      float grain = (bladeA - 0.5) * fadeA * 0.7 + (bladeB - 0.5) * fadeB * 0.6;
+      float grain = (bladeA - 0.5) * fadeA * 0.3 + (bladeB - 0.5) * fadeB * 0.6;
       lawn *= 1.0 + grain * 0.4;
+      // Individual blades near the camera: short crisp strokes, dark gaps and sunlit tips.
+      float fadeL = 1.0 - smoothstep(0.006, 0.016, mpp);
+      if (fadeL > 0.0) {
+        vec2 bl = strokes(bp, mpp, 0.055, 0.5, 3.1416);
+        lawn *= 1.0 - bl.x * 0.22 * fadeL;
+        lawn = mix(lawn, lawn * vec3(1.16, 1.14, 0.9), bl.y * 0.45 * fadeL);
+      }
       lawn = mix(lawn, lawn * vec3(1.12, 1.06, 0.8), smoothstep(0.62, 0.85, bladeB) * fadeB * 0.35);
-      float mow = smoothstep(0.35, 0.65, abs(fract(dot(bp, vec2(0.8, 0.6)) / 5.0) - 0.5) * 2.0);
-      lawn *= 1.0 + (mow - 0.5) * 0.06 * smoothstep(0.03, 0.1, g.g - max(g.r, g.b) - 0.06);
+      // Mowing stripes on the big lawns: alternate 2.4 m passes, light and dark (the mower lays the grass one way
+      // then the other), with a slightly wavy edge; strongest on bright, clearly lawn texels.
+      float mowV = mowU + (mowW < 0.3 ? (wNoise(bp * 0.25) - 0.5) * 0.08 : 0.0);
+      float mow = smoothstep(0.25 - mowW, 0.25 + mowW, abs(fract(mowV) - 0.5));
+      float mowA = smoothstep(0.03, 0.1, g.g - max(g.r, g.b) - 0.06) * (1.0 - smoothstep(0.08, 0.3, mowW));
+      lawn *= mix(vec3(1.0), mix(vec3(0.9, 0.93, 0.9), vec3(1.08, 1.06, 1.02), mow), mowA);
       col += lawn * wLawn;
     }
     if (wDry > 0.0) {
-      // Dry grass: streaky gold with olive hollows.
-      vec3 dry = g * 0.72 * (0.84 + 0.3 * wFbm3(vWPos.xz * vec2(0.09, 0.22)));
-      dry = mix(dry, dry * vec3(0.78, 0.86, 0.62), smoothstep(0.55, 0.8, bigAt(big, vWPos.xz)) * 0.6);
-      dry *= 1.0 + (fine - 0.5) * 0.22 * near;
+      // Dry grass: streaky gold with olive hollows, bleached straw patches, and tufts at blade scale near the
+      // camera (two crossing streak octaves like the lawns, with dark gaps between the tufts).
+      vec3 dry = g * 0.72 * (0.86 + 0.26 * wFbm3(vWPos.xz * 0.12));
+      dry = mix(dry, dry * vec3(0.74, 0.84, 0.56), smoothstep(0.52, 0.8, bigAt(big, vWPos.xz)) * 0.7);
+      dry = mix(dry, dry * vec3(1.15, 1.1, 0.96), smoothstep(0.6, 0.85, midAt(mid, vWPos.xz)) * 0.55);
+      dry *= 1.0 + (fine - 0.5) * 0.08 * near;
+      if (near > 0.0) {
+        // Straw and tufts projected on the slope (biplanar: the ground plane, plus the steep side planes on
+        // hillsides), so the strokes keep their size on a 35 degree slope instead of stretching down it.
+        float slopeAA = mpp / max(wn.y, 0.35);
+        vec3 bw3 = pow(abs(wn), vec3(4.0));
+        bw3 /= bw3.x + bw3.y + bw3.z;
+        vec2 dd = dryDetail(vWPos.xz, slopeAA) * bw3.y;
+        if (bw3.x > 0.05) dd += dryDetail(vWPos.zy, slopeAA) * bw3.x;
+        if (bw3.z > 0.05) dd += dryDetail(vWPos.xy, slopeAA) * bw3.z;
+        // Straw only on real dry grass (pale paths share some of the gold weight).
+        dd = mix(vec2(1.0, 0.0), dd, 1.0 - smoothstep(0.25, 0.45, gMin));
+        dry *= dd.x;
+        dry = mix(dry, dry * vec3(1.3, 1.22, 0.98), clamp(dd.y, 0.0, 1.0));
+        bladeA = dd.y; bladeB = 1.0 - dd.x;
+      }
       col += dry * wDry;
     }
     if (wPave > 0.0) {
       // Paving: concrete albedo, stains, aggregate and square slab joints near the camera.
-      float slab = wHash12(floor(jq));
-      vec3 paved = g * vec3(0.53, 0.5, 0.46) * (0.92 + 0.12 * wFbm3(vWPos.xz * 0.21)) * (1.0 + (fine - 0.5) * 0.1 * near);
-      paved *= 1.0 + (slab - 0.5) * 0.06 * jointFade;
-      paved *= 1.0 - 0.22 * jline * jointFade;
+      // Paving: concrete slabs, each its own shade; grime along the joints, broad damp/wear stains, a crack
+      // across the odd slab, aggregate grain and gum spots near the camera.
+      vec2 sid = floor(jq);
+      float slab = wHash12(sid);
+      // Broad tone and stains: full strength from mid distance, eased off near the camera where they would
+      // magnify into blurry smudges (the slab-to-slab tone and fine aggregate carry the near detail instead).
+      float broadA = 0.4 + 0.6 * calm;
+      vec3 paved = g * vec3(0.6, 0.57, 0.52) * (1.0 + (wFbm3(vWPos.xz * 0.21) - 0.5) * 0.2 * broadA) * (1.0 + (fine - 0.5) * 0.05 * near);
+      float stain = smoothstep(0.6, 0.9, wNoise(vWPos.xz * 0.37 + 9.0));
+      paved *= (1.0 - 0.13 * stain * broadA) * (1.0 + (bigAt(big, vWPos.xz) - 0.5) * 0.16 * broadA);
+      paved *= 1.0 + (slab - 0.5) * 0.14 * jointFade;
+      vec2 jf = (0.5 - jd) * 1.5;
+      float jEdge = min(jf.x, jf.y);
+      paved *= 1.0 - 0.07 * (1.0 - smoothstep(0.0, 0.14, jEdge)) * jointFade;
+      if (slab > 0.82 && jointFade > 0.0) {
+        // A hairline crack from edge to edge, wandering a little.
+        vec2 sl = fract(jq) - 0.5;
+        float ang = wHash12(sid + 4.1) * 3.1416;
+        float cd = dot(sl, vec2(cos(ang), sin(ang))) + (wNoise(vWPos.xz * 6.0) - 0.5) * 0.08;
+        float cw = max(jw.x, jw.y);
+        paved *= 1.0 - 0.3 * (1.0 - smoothstep(0.004, 0.004 + cw * 1.5, abs(cd))) * jointFade;
+      }
+      if (near > 0.0) {
+        // Exposed aggregate: crisp pale and dark stones a few millimetres to a centimetre across, sparse, in
+        // place of smooth grit noise (which read as sandpaper).
+        if (fadeA > 0.0) {
+          vec2 aq = vWPos.xz * 26.0;
+          vec2 ai = floor(aq);
+          vec2 ah = wHash22(ai + 11.0);
+          float ar = 0.12 + 0.16 * ah.y;
+          float ad = length(fract(aq) - 0.5 - (ah - 0.5) * 0.5);
+          float aw = mpp * 26.0;
+          float stone = (1.0 - smoothstep(ar - aw, ar + aw, ad)) * step(0.55, ah.x);
+          paved *= 1.0 + stone * (ah.x > 0.8 ? 0.13 : -0.1) * fadeA;
+        }
+        vec2 gc = floor(vWPos.xz / 0.4);
+        float gum = step(0.975, wHash12(gc + 2.0)) * (1.0 - smoothstep(0.02, 0.045, length(fract(vWPos.xz / 0.4) - 0.5) * 0.4));
+        paved *= 1.0 - 0.3 * gum * fadeB;
+      }
+      paved *= 1.0 - 0.24 * jline * jointFade;
       col += paved * wPave;
     }
     // Asphalt: speckle, a little lighter and warmer than the map.
-    if (wAsph > 0.0) col += g * vec3(1.18, 1.15, 1.08) * (0.9 + 0.2 * midAt(mid, vWPos.xz)) * (1.0 + (fine - 0.5) * 0.25 * near) * wAsph;
+    if (wAsph > 0.0) {
+      // Asphalt: aggregate speckle, patched repairs, oil drips, a crack network that fades with distance.
+      vec3 asph = g * vec3(1.18, 1.15, 1.08) * (0.88 + 0.24 * midAt(mid, vWPos.xz)) * (1.0 + (fine - 0.5) * 0.18 * near);
+      vec2 ap = vWPos.xz;
+      float patchN = wNoise(floor(ap / 2.5) * 0.37 + 5.0);
+      asph *= 1.0 - 0.12 * step(0.8, patchN) * (1.0 - 0.6 * (1.0 - jointFade));
+      float oil = smoothstep(0.75, 0.95, wNoise(ap * 0.6 + 21.0));
+      asph *= 1.0 - 0.22 * oil;
+      if (mpp < 0.06) {
+        float cn = wNoise(ap * 1.3 + vec2(wNoise(ap * 3.1), wNoise(ap * 3.1 + 7.0)) * 0.45);
+        float cdist = abs(cn - 0.5);
+        float cwid = mpp * 2.0; // derivative-free (branch): noise slope ~1.5 per unit at 0.9 / m
+        float crack = (1.0 - smoothstep(0.003, 0.003 + cwid * 1.5, cdist)) * smoothstep(0.55, 0.75, wNoise(ap * 0.13 + 3.0)) * smoothstep(0.3, 0.6, wNoise(ap * 0.8 + 9.0));
+        asph *= 1.0 - 0.25 * crack * (1.0 - smoothstep(0.02, 0.06, mpp));
+      }
+      col += asph * wAsph;
+    }
     if (wOther > 0.0) col += g * 0.78 * (0.9 + 0.2 * bigAt(big, vWPos.xz)) * (1.0 + (fine - 0.5) * 0.15 * near) * wOther;
     // Relief for the shading normal: blades on grass, sunken joints on paving.
-    gGroundH = mix(-jline * jointFade * 0.6 + (fine - 0.5) * 0.1, bladeA * fadeA * 0.5 + bladeB * fadeB * 0.7, green);
-    gGroundBump = near * (green * 0.55 + pave * 0.35);
+    gGroundH = mix(-jline * jointFade * 0.6 + (fine - 0.5) * 0.1, bladeA * fadeA * 0.5 + bladeB * fadeB * 0.7, max(green, gold));
+    gGroundBump = near * (green * 0.55 + gold * 0.5 + pave * 0.35);
     {
       // Woodland floor: blue gum leaf litter, curls of shed bark, damp dark hollows; paths stay paths.
       vec2 lq = (vWPos.xz - uLitterRect.xy) / uLitterRect.zw;
@@ -276,7 +496,7 @@ const GROUND_EMISSIVE = /* glsl */ `
     float lamp = texture2D(uLampMap, lUv).r;
     // Warm lamp light reads less saturated than daylight (grass goes olive under it).
     vec3 lit = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))), diffuseColor.rgb, 0.6);
-    totalEmissiveRadiance += lit * vec3(1.0, 0.7, 0.4) * lamp * lamp * 2.0 * uNight;
+    totalEmissiveRadiance += lit * vec3(1.0, 0.63, 0.32) * lamp * lamp * 2.0 * uNight;
   }
 `;
 
@@ -316,6 +536,7 @@ function groundMaterial(tex: THREE.Texture | null, tile: GroundTile, shared: Sha
     uCore: shared.uCoreRect,
     uLitter: shared.uLitterMap,
     uLitterRect: shared.uLitterRect,
+    uNoiseLat: { value: noiseLatticeTexture() },
   };
   mat.defines = detail ? { DETAIL: '' } : {};
   mat.onBeforeCompile = (s) => {
@@ -329,7 +550,7 @@ function groundMaterial(tex: THREE.Texture | null, tile: GroundTile, shared: Sha
       .replace('#include <normal_fragment_maps>', GROUND_NORMAL)
       .replace('#include <emissivemap_fragment>', GROUND_EMISSIVE);
   };
-  mat.customProgramCacheKey = () => `ground-v3|${detail ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `ground-v8|${detail ? 1 : 0}`;
   return mat;
 }
 
@@ -343,6 +564,7 @@ varying vec3 vWNormal;
 float gCity = 0.0;
 float gGrid = 0.0;
 ${NOISE_GLSL}
+${TEX_NOISE_SWAP_GLSL}
 ${HAZE_GLSL}
 `;
 
@@ -436,6 +658,7 @@ function outerMaterial(shared: SharedUniforms): THREE.MeshStandardMaterial {
   mat.name = 'outer terrain';
   mat.onBeforeCompile = (s) => {
     s.uniforms.uNightO = shared.env.uNight;
+    s.uniforms.uNoiseLat = { value: noiseLatticeTexture() };
     s.uniforms.uHazeCap = shared.uHazeCap;
     s.uniforms.uHazeCapFar = shared.uHazeCap;
     s.uniforms.uHazeStretch = shared.uHazeStretch;
@@ -448,7 +671,7 @@ function outerMaterial(shared: SharedUniforms): THREE.MeshStandardMaterial {
       .replace('#include <emissivemap_fragment>', OUTER_EMIT)
       .replace('#include <fog_fragment>', HAZE_FOG_FRAGMENT);
   };
-  mat.customProgramCacheKey = () => 'outer-terrain';
+  mat.customProgramCacheKey = () => 'outer-terrain-v2';
   return mat;
 }
 

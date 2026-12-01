@@ -143,6 +143,8 @@ export interface Engine {
   start(): void;
   readonly paused: boolean;
   setPaused(p: boolean): void;
+  /** Hit-stop: nearly freezes the simulation for a moment (at most 0.15 s), for an impact beat. */
+  hitStop?(seconds: number): void;
   stats(): FrameStats;
   dispose(): void;
 }

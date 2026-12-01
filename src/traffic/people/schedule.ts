@@ -26,8 +26,8 @@ function classDay(hours: number): number {
 
 /** Weekday baseline share of the crowd cap by hour (smooth, wraps at midnight). */
 const BASE: readonly [number, number][] = [
-  [0, 0.06], [2, 0.035], [5, 0.025], [6.5, 0.06], [7.5, 0.2], [8.5, 0.42], [12, 0.5], [16.5, 0.5],
-  [18, 0.4], [19.5, 0.27], [21, 0.17], [22.5, 0.1], [24, 0.06],
+  [0, 0.06], [2, 0.035], [5, 0.025], [6.5, 0.07], [7.5, 0.24], [8.5, 0.5], [12, 0.62], [16.5, 0.6],
+  [18, 0.46], [19.5, 0.3], [21, 0.18], [22.5, 0.1], [24, 0.06],
 ];
 
 function baseline(hours: number): number {
@@ -65,4 +65,49 @@ export function capacityFor(density: number): number {
 export function weekdayOf(date: Date): number {
   const d = berkeleyDate(date);
   return new Date(Date.UTC(d.y, d.m - 1, d.d)).getUTCDay();
+}
+
+/**
+ * Kinds of place a walkway is in, for how many people walk it: the campus core (Sproul Plaza, Sather Gate,
+ * the glades), the commercial sidewalks (Telegraph, Bancroft, Durant, downtown), other campus paths, and the
+ * residential streets.
+ */
+export const ZONE = { core: 0, commercial: 1, campus: 2, residential: 3 } as const;
+export const ZONES = 4;
+
+/**
+ * People per metre of walkway (wide walks count for more, see PeopleSim) at a full weekday hour: Sproul is
+ * busy, the shopping streets steady, side paths lighter and the residential streets have a few people.
+ */
+export const ZONE_DENSITY: readonly number[] = [0.085, 0.075, 0.018, 0.009];
+
+/** Commercial sidewalks by hour: steady through the day, a thinner crowd out to dinner and the late bars. */
+const SHOPS: readonly [number, number][] = [
+  [0, 0.22], [2, 0.08], [4.5, 0.03], [7, 0.25], [9, 0.6], [11.5, 0.95], [13, 1], [17.5, 0.95], [19.5, 0.8],
+  [21.5, 0.65], [23, 0.4], [24, 0.22],
+];
+/** Residential streets: people leaving in the morning and coming home, quiet at night. */
+const HOMES: readonly [number, number][] = [
+  [0, 0.12], [4, 0.05], [7, 0.5], [8.5, 1], [12, 0.8], [17.5, 1], [20, 0.6], [22.5, 0.25], [24, 0.12],
+];
+
+function curve(c: readonly [number, number][], hours: number): number {
+  const h = ((hours % 24) + 24) % 24;
+  for (let i = 0; i < c.length - 1; i++) {
+    const [h0, v0] = c[i], [h1, v1] = c[i + 1];
+    if (h <= h1) return v0 + (v1 - v0) * smooth(h0, h1, h);
+  }
+  return c[0][1];
+}
+
+/**
+ * How busy a zone is at an hour, relative to a full weekday hour (the class change on campus goes above 1).
+ * Campus follows the class schedule; the shops and homes keep their own day and are fuller at weekends than
+ * campus is.
+ */
+export function zoneActivity(zone: number, hours: number, weekday: number): number {
+  const weekend = isWeekend(weekday);
+  if (zone === ZONE.commercial) return curve(SHOPS, hours) * (weekend ? 0.9 : 1);
+  if (zone === ZONE.residential) return curve(HOMES, hours) * (weekend ? 0.8 : 1);
+  return crowdFraction(hours, weekday) / 0.62;
 }

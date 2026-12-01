@@ -66,13 +66,44 @@ const LIGHT = new THREE.Color(1.18, 1.22, 1.16);
 const MID = new THREE.Color(0.86, 0.9, 0.88);
 const DARK = new THREE.Color(0.34, 0.42, 0.4);
 const MARBLE = new THREE.Color(1.12, 1.11, 1.1);
-const BRICK = new THREE.Color(0x9a5440);
-const BRICK2 = new THREE.Color(0x8d4b39);
-const BAND = new THREE.Color(0x8e877d);
+const BRICK = new THREE.Color(0xc48a79);
+const BAND = new THREE.Color(0xb3aea4);
 const CONC_DARK = new THREE.Color(0x6f6c67);
-const DISK = new THREE.Color(0x96948e);
+const DISK = new THREE.Color(0xa5a39d);
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+/** Recessed ground of the relief panels: a shade under the marble, so the raised figures read. */
+const RELIEF_GROUND = new THREE.Color(0.8, 0.79, 0.77);
+
+/**
+ * Relief figure silhouettes (panel-local metres, base at y = 0, 0.8 m tall): robed figures in four poses (with a
+ * staff, holding up a book, an arm raised with a torch, seated with a tablet on the knee). Each is a few extruded
+ * shapes 2 cm deep.
+ */
+const RELIEF_FIGURES: THREE.BufferGeometry[][] = (() => {
+  const D = 0.022;
+  const head = (x: number, y: number, r = 0.052) => extrude(arc(x, y, r, 0, Math.PI * 2, 12), D);
+  const poly = (pts: XY[]) => extrude(pts, D);
+  const bar = (x0: number, y0: number, x1: number, y1: number, w: number) => {
+    const dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy) || 1, nx = (-dy / l) * w / 2, ny = (dx / l) * w / 2;
+    return poly([[x0 - nx, y0 - ny], [x1 - nx, y1 - ny], [x1 + nx, y1 + ny], [x0 + nx, y0 + ny]]);
+  };
+  // standing robe: wide hem, drapery tucked at the waist, shoulders
+  const robe = (lean: number): XY[] => [
+    [-0.15, 0], [0.15, 0], [0.11 + lean, 0.3], [0.12 + lean, 0.52], [0.1 + lean, 0.6], [0.04 + lean, 0.63],
+    [-0.04 + lean, 0.63], [-0.1 + lean, 0.6], [-0.12 + lean, 0.52], [-0.11 + lean, 0.3],
+  ];
+  const staff = [poly(robe(0)), head(0, 0.69), bar(0.1, 0.56, 0.19, 0.42, 0.045), bar(0.2, 0.0, 0.2, 0.8, 0.022)];
+  const book = [poly(robe(-0.01)), head(-0.01, 0.69), bar(0.08, 0.57, 0.15, 0.6, 0.045), poly([[0.11, 0.58], [0.23, 0.6], [0.22, 0.72], [0.1, 0.7]])];
+  const torch = [poly(robe(0.01)), head(0.01, 0.69), bar(-0.09, 0.58, -0.17, 0.79, 0.042), poly([[-0.21, 0.79], [-0.13, 0.79], [-0.15, 0.86], [-0.17, 0.88], [-0.19, 0.86]])];
+  const seated = [
+    poly([[-0.2, 0], [0.04, 0], [0.04, 0.24], [-0.2, 0.24]]), // the seat
+    poly([[-0.14, 0.24], [0.16, 0.26], [0.17, 0.0], [0.24, 0.0], [0.23, 0.33], [0.0, 0.33], [-0.02, 0.52], [-0.07, 0.56], [-0.15, 0.55], [-0.17, 0.4]]),
+    head(-0.09, 0.62), bar(-0.03, 0.5, 0.14, 0.38, 0.045), poly([[0.1, 0.33], [0.2, 0.33], [0.2, 0.47], [0.1, 0.47]]),
+  ];
+  return [staff, book, torch, seated];
+})();
 const ZN = V(0, 0, 1);
 
 /** Simple stroke letters on a 4 x 6 grid. */
@@ -127,6 +158,7 @@ function build(ctx: LandmarkCtx): THREE.Object3D {
   // ---- granite piers ---------------------------------------------------------------------------------------
   const pierGround = (x: number) => Math.min(...[-0.7, 0.7].flatMap((dx) => [-0.7, 0.7].map((dz) => ground(x + dx, dz))));
   const pierBottoms: number[] = [];
+  let reliefN = 0;
   for (const x of [-OX, -CX, CX, OX]) {
     const bot = Math.min(pierGround(x), 0) - 0.45;
     pierBottoms.push(bot);
@@ -140,15 +172,15 @@ function build(ctx: LandmarkCtx): THREE.Object3D {
     k.boxMM(S, x - 0.81, 4.68, -0.81, x + 0.81, 4.88, 0.81);
     k.boxMM(S, x - 0.62, 4.88, -0.62, x + 0.62, PIER_TOP, 0.62, g(0.95));
     // Marble bas-relief panels (Cummings), one on each face toward the walk: eight in all.
+    // (reliefN steps through the four poses so neighbouring panels differ)
     for (const sz of [-1, 1]) {
       const zf = sz * 0.7;
       k.boxMM(S, x - 0.37, 3.13, zf - 0.012, x + 0.37, 4.07, zf + 0.012, g(0.7));
-      k.boxMM(S, x - 0.33, 3.17, zf - 0.02, x + 0.33, 4.03, zf + 0.02, MARBLE);
-      const fz = zf + sz * 0.025;
-      const lean = (x * 7 + sz) % 2 ? 0.06 : -0.06;
-      k.add(S, new THREE.SphereGeometry(1, 8, 6), trs(x + lean * 0.3, 3.5, fz, 0, 0, lean, 0.075, 0.28, 0.022), MARBLE);
-      k.add(S, new THREE.SphereGeometry(1, 8, 6), trs(x + lean * 0.9, 3.87, fz, 0, 0, 0, 0.045, 0.055, 0.022), MARBLE);
-      k.add(S, new THREE.SphereGeometry(1, 6, 4), trs(x + 0.09, 3.62, fz, 0, 0, 0.5 + lean, 0.03, 0.17, 0.018), MARBLE);
+      k.boxMM(S, x - 0.33, 3.17, zf - 0.02, x + 0.33, 4.03, zf + 0.02, RELIEF_GROUND);
+      // Raised figures (Cummings's robed allegories), each in its own pose: silhouettes stand 2 cm proud.
+      const fig = RELIEF_FIGURES[reliefN++ % RELIEF_FIGURES.length];
+      const fz = zf + sz * 0.02;
+      for (const part of fig) k.add(S, part, trs(x, 3.21, fz, 0, sz > 0 ? 0 : Math.PI, 0, 0.9, 0.9, 1), MARBLE);
     }
   }
   // Inscription plaques on the south faces of the central piers.
@@ -473,7 +505,8 @@ function build(ctx: LandmarkCtx): THREE.Object3D {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     return geo;
   };
-  const brickTint = (x: number, z: number) => ((Math.floor(x * 1.7) + Math.floor(z * 1.3)) % 3 === 0 ? BRICK2 : BRICK);
+  // One brick colour: the paving shader varies each brick (cell tints read as a checkerboard).
+  const brickTint = () => BRICK;
   // brick apron under and in front of the gate
   {
     const x0 = -12, x1 = 12, za = -0.8, zb = 6.5, cell = 1;
@@ -529,7 +562,10 @@ function build(ctx: LandmarkCtx): THREE.Object3D {
   patina.metalness = 0.3;
   patina.roughness = 0.5;
   const globe = new THREE.MeshStandardMaterial({ color: 0xdfe6e4, roughness: 0.12, metalness: 0.05, emissive: new THREE.Color(0xffd9a0), emissiveIntensity: 0 });
-  const paving = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const paving = (ctx.mats.paving as THREE.MeshStandardMaterial | undefined)?.clone()
+    ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  // Herringbone and slab joints square to the gate; the circle south of it as rings and radial cuts.
+  paving.userData.pave = { bearing: TH, slab: 1.5, circle: [wx(0, 12.7), wz(0, 12.7), 11] };
   const group = new THREE.Group();
   group.name = 'sather-gate';
   for (const m of k.meshes({ stone, patina, globe, paving })) {

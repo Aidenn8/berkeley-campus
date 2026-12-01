@@ -15,17 +15,23 @@
  *   out. People appear and vanish only out of view (or inside a door), within ~300 m of the player.
  * - The player: people step aside and glance at them; one the player runs into staggers back a step and
  *   carries on.
+ * - Scooter Chaos (only while `chaos` is set): a bump knocks the person down in a slapstick tumble scaled by the
+ *   speed (knock.ts), flying people bowl over the ones they land on, bystanders jump aside, point and shout,
+ *   groups scatter; everyone gets back up within a few seconds and walks on.
  */
-import type { Crossing, RoadEdge, RoadNode, World } from '../../data/types';
+import type { Crossing, RoadEdge, RoadNode, Shop, World } from '../../data/types';
 import type { TrafficShared } from '../types';
 import { EK, PathCache, RoadIndex, buildWalkGraph, inPlace, lastExpanded, type WalkGraph } from './graph';
 import { mulberry32, range, type Rng } from './rng';
-import { capacityFor, crowdFraction, doorSurge, isWeekend } from './schedule';
+import { capacityFor, crowdFraction, doorSurge, isWeekend, ZONE, ZONES, ZONE_DENSITY, zoneActivity } from './schedule';
+import { institutional } from '../../world/houses';
+import { shopOpen } from '../../world/shopfronts';
 import { STYLE, randomAppearance } from './appearance';
 import { cycleRate } from './anim';
 import { edgeLayout } from '../lanes';
+import { KP, LIGHT, MAX_KNOCK, knockAt, knockLength, knockMotion, launchSpeed, onlookerWord, shoutFor, type KnockSample } from './knock';
 
-export const ST = { walk: 0, wait: 1, chat: 2, sit: 3, stagger: 4 } as const;
+export const ST = { walk: 0, wait: 1, chat: 2, sit: 3, stagger: 4, knock: 5 } as const;
 export const KIND = { walker: 0, pathBike: 1, roadBike: 2 } as const;
 const END = { node: 0, door: 1, bench: 2 } as const;
 /** Route segment kind for road (kerb lane) segments. */
@@ -49,6 +55,8 @@ interface Route {
   endNode: number;
   /** Road cyclists: lights, stop signs and crossings along the way. */
   stops: StopPoint[];
+  /** Zone the walk starts in (ZONE.*). */
+  zone?: number;
   /** Starts inside a door (the first segment goes through the wall). */
   doorStart: boolean;
   /** Per segment: a road kerb is within a few metres (the last road check runs only there). */
@@ -94,6 +102,42 @@ export interface VehicleWorld {
   pushOut(x: number, y: number, z: number, r: number, out: { x: number; z: number }): boolean;
 }
 
+/** Something Scooter Chaos scores or shows, written by the simulation while `chaos` is set. */
+export interface ChaosEvent {
+  /** hit: someone was knocked down; nearMiss: shaved past someone at speed; shout: a word over someone's head. */
+  type: 'hit' | 'nearMiss' | 'shout';
+  x: number;
+  y: number;
+  z: number;
+  /** Person id (stable while they are simulated). */
+  id: number;
+  /** hit: 0..1. */
+  sev: number;
+  /** hit: 0 = the player hit them, n = bowled over by someone flying (n pins down the chain). */
+  chain: number;
+  /** hit: the player was in the air. */
+  air: boolean;
+  /** hit: people within 4 m. */
+  crowd: number;
+  /** hit: a cyclist. */
+  bike: boolean;
+  /** shout: what they say; onlooker: a bystander rather than the person knocked down. */
+  word?: string;
+  onlooker?: boolean;
+}
+
+/** Scooter Chaos's hold on the crowd. Null (the default) leaves the simulation exactly as in normal play. */
+export interface ChaosLink {
+  /** Collision radius of the rider and scooter, m. */
+  radius: number;
+  /** The rider is in the air this step. */
+  air: boolean;
+  /** Weekday to simulate (a busy weekday), or null for the real one. */
+  weekday: number | null;
+  /** Filled by the simulation each step; the game drains it. */
+  events: ChaosEvent[];
+}
+
 export interface PeopleOptions {
   seed?: number;
   /** Tier density, 0..1 (scales the crowd cap). */
@@ -102,16 +146,26 @@ export interface PeopleOptions {
   warm?: boolean;
   /** Manage the population (spawn and despawn by the schedule); false for scripted tests. */
   auto?: boolean;
+  /**
+   * Size the crowd by the walkways round the player and the kind of place (default true); false keeps the
+   * schedule's share of the cap wherever the player is (small test worlds).
+   */
+  placeDensity?: boolean;
 }
 
 interface Group { x: number; z: number; r: number; size: number; until: number; speaker: number; nextTalk: number }
-interface Anchor { x: number; z: number; w: number }
+/** A standing spot: on a plaza or glade, or outside a shop (`shop` index, used only while it is open). */
+interface Anchor { x: number; z: number; w: number; shop: number }
 
 const LOOK_AHEAD = 1.5;
+/** Scooter Chaos: deepest bowling chain (pins knocked by someone who was knocked...). */
+const MAX_CHAIN = 4;
 const RADIUS = 300;
 const INNER = 150;
-/** Most of the crowd is kept within this distance of the player (where the camera sees them). */
-const CORE = 110;
+/** The crowd target counts the walkways within this distance of the player (or the camera's focus). */
+const TARGET_R = 130;
+/** People beyond this distance don't count toward the target (they are on their way out). */
+const NEAR_R = TARGET_R + 50;
 const SEP = 0.56;
 /** Seconds stalled before someone squeezes past the people in the way. */
 const GHOST = 6;
@@ -160,10 +214,21 @@ export class PeopleSim {
   solids: SolidWorld | null = null;
   /** The vehicles (cars, buses, parked cars), when running in the game. */
   vehicles: VehicleWorld | null = null;
+  /** Scooter Chaos: knockdowns instead of the gentle stagger, and events for the score. */
+  chaos: ChaosLink | null = null;
+  // Knockdowns (Scooter Chaos): seconds since the hit, severity, spin start, chain depth, launch velocity,
+  // where a cyclist's bike lies, cooldowns, said-something flag, a bystander's pointing, total time knocked.
+  readonly kT: Float32Array; readonly kSev: Float32Array; readonly kSpin: Float32Array; readonly kChain: Float32Array;
+  readonly kVX: Float32Array; readonly kVZ: Float32Array; readonly kbX: Float32Array; readonly kbZ: Float32Array;
+  readonly kbYaw: Float32Array; readonly kCool: Float32Array; readonly nmCool: Float32Array; readonly kSaid: Float32Array;
+  readonly pointT: Float32Array; readonly kAge: Float32Array;
+  private readonly ks: KnockSample = { phase: KP.done, u: 1, t: 0 };
   private readonly vpush = { x: 0, z: 0 };
   private frame = 0;
   private readonly probe = { x: 0, y: 0, z: 0 };
   readonly state: Uint8Array; readonly kind: Uint8Array; readonly prevState: Uint8Array;
+  /** Zone a walker set out from (ZONE.*): the crowd is kept in proportion to each zone's walkways. */
+  readonly home: Uint8Array;
   readonly seg: Int32Array; readonly cleared: Int32Array; readonly xing: Int32Array; readonly group: Int32Array;
   readonly seat: Int32Array; readonly id: Int32Array; readonly gSlot: Int32Array;
   // Appearance.
@@ -179,6 +244,7 @@ export class PeopleSim {
   private density: number;
   private readonly warm: boolean;
   private readonly auto: boolean;
+  private readonly placeDensity: boolean;
   private warmed = false;
   private nextId = 1;
   private spawnAcc = 0;
@@ -204,8 +270,24 @@ export class PeopleSim {
   private obR = new Float32Array(0);
   // Places to stand, benches, local lists.
   private readonly anchors: Anchor[] = [];
-  /** How busy each walking-graph node is (plazas and main walks draw people). */
-  private readonly busy: Float32Array;
+  private shopList: readonly Shop[] | null = null;
+  /** Place kind of each walking-graph node (ZONE.*). */
+  readonly zone: Uint8Array;
+  /** Walkway each node stands for: half its edges' length, wide walks counting up to three times (m). */
+  private readonly nodeLen: Float32Array;
+  /** People per metre in each zone right now (density x activity at the hour). */
+  private readonly zoneNow = new Float32Array(ZONES);
+  /** Walkway metres of each zone within TARGET_R of the player (refreshLocal). */
+  readonly zoneLen = new Float32Array(ZONES);
+  private hourNow = 12;
+  private weekdayNow = 1;
+  /** Share of the shortfall a warm start fills at once (a clock jump fills part, the rest walks in). */
+  private warmShare = 1;
+  /** Share of the people round the player who are on campus (doors pour out only there). */
+  private campusShare = 1;
+  /** Walkers wanted and walking, by the zone they set out from. */
+  private readonly zoneWant = new Float32Array(ZONES);
+  private readonly zoneHave = new Float32Array(ZONES);
   /** Nodes people may start or end a walk at: in the main network, off the road, not on a crossing. */
   private readonly endOk: Uint8Array;
   private readonly groups = new Map<number, Group>();
@@ -226,6 +308,7 @@ export class PeopleSim {
     this.rng = mulberry32((opts.seed ?? 1) * 2654435761);
     this.density = opts.density ?? 1;
     this.warm = opts.warm ?? true;
+    this.placeDensity = opts.placeDensity ?? true;
     this.auto = opts.auto ?? true;
     this.graph = buildWalkGraph(world);
     this.cache = new PathCache(this.graph, 3000);
@@ -240,7 +323,9 @@ export class PeopleSim {
     this.lean = f(); this.seed = f(); this.leaveAt = f(); this.gAngle = f(); this.stuck = f(); this.cdodge = f(); this.vcap = f();
     this.cSkin = f(); this.cHair = f(); this.cTop = f(); this.cBottom = f(); this.cShoes = f(); this.cPack = f(); this.style = f();
     this.height = f(); this.build = f(); this.cBike = f();
-    this.state = u(); this.kind = u(); this.prevState = u();
+    this.kT = f(); this.kSev = f(); this.kSpin = f(); this.kChain = f(); this.kVX = f(); this.kVZ = f(); this.kbX = f(); this.kbZ = f();
+    this.kbYaw = f(); this.kCool = f(); this.nmCool = f(); this.kSaid = f(); this.pointT = f(); this.kAge = f();
+    this.state = u(); this.kind = u(); this.prevState = u(); this.home = u();
     this.seg = i(); this.cleared = i(); this.xing = i(); this.group = i(); this.seat = i(); this.id = i(); this.gSlot = i();
     this.next = i();
     this.moved = u();
@@ -249,9 +334,10 @@ export class PeopleSim {
     this.f32 = [this.x, this.z, this.y, this.vx, this.vz, this.yaw, this.speed, this.pref, this.lat, this.dodge, this.dodgeT,
       this.timer, this.phase, this.headYaw, this.lookT, this.stagT, this.stagVX, this.stagVZ, this.sitK, this.talk, this.crank,
       this.wheel, this.lean, this.seed, this.leaveAt, this.gAngle, this.stuck, this.cdodge, this.vcap, this.cSkin, this.cHair, this.cTop, this.cBottom, this.cShoes,
-      this.cPack, this.style, this.height, this.build, this.cBike];
+      this.cPack, this.style, this.height, this.build, this.cBike, this.kT, this.kSev, this.kSpin, this.kChain, this.kVX, this.kVZ,
+      this.kbX, this.kbZ, this.kbYaw, this.kCool, this.nmCool, this.kSaid, this.pointT, this.kAge];
     this.i32 = [this.seg, this.cleared, this.xing, this.group, this.seat, this.id, this.gSlot];
-    this.u8 = [this.state, this.kind, this.prevState];
+    this.u8 = [this.state, this.kind, this.prevState, this.home];
 
     // Static obstacles people walk around: lamp posts, tree trunks, benches, fountains.
     {
@@ -271,7 +357,8 @@ export class PeopleSim {
       }
     }
 
-    this.busy = this.busyness(world);
+    [this.zone, this.nodeLen] = this.zoneNodes(world);
+    this.zoneNow.set(ZONE_DENSITY);
     this.endOk = new Uint8Array(this.graph.n);
     {
       const g = this.graph;
@@ -284,6 +371,7 @@ export class PeopleSim {
     this.benches = world.points.benches;
     this.seatOcc = new Int32Array(this.benches.length * 2);
     this.findAnchors(world);
+    this.shopAnchors(world);
 
     const t = world.traffic;
     this.rNodes = t?.nodes ?? [];
@@ -298,9 +386,18 @@ export class PeopleSim {
 
   setDensity(d: number): void { this.density = clamp(d, 0, 1); }
 
+  /** Fills up to the target at once on the next step (after a clock jump), people already along their way. */
+  rewarm(): void { if (this.n < this.cap) { this.warmed = false; this.warmShare = 0.5; } }
+
   /** Target population at an hour and weekday. */
   target(hours: number, weekday: number): number {
-    return Math.round(capacityFor(this.density) * crowdFraction(hours, weekday));
+    const cap = capacityFor(this.density);
+    // Before the first step there is no place yet (or a small test world): the campus schedule.
+    if (!this.placeDensity || !Number.isFinite(this.local.x)) return Math.round(cap * crowdFraction(hours, weekday));
+    // People per metre of walkway by kind of place, over the walkways round the player.
+    let t = 0;
+    for (let z = 0; z < ZONES; z++) t += this.zoneLen[z] * ZONE_DENSITY[z] * zoneActivity(z, hours, weekday);
+    return Math.min(cap, Math.round((t * cap) / 400));
   }
 
   /** Crossing this person is on or stepping onto (index into Traffic.crossings), else -1. */
@@ -349,26 +446,89 @@ export class PeopleSim {
           const off = room > 1.5 ? range(this.rng, -room + 0.8, room - 0.8) : side * Math.max(0, room - 0.15) + side * 0.9;
           const x = g.x[a] + ux * s - uz * off, z = g.z[a] + uz * s + ux * off;
           if (this.roads.clearance(x, z, 4) < (k === EK.sidewalk ? 2.5 : 1.5)) continue;
-          this.anchors.push({ x, z, w });
+          this.anchors.push({ x, z, w, shop: -1 });
         }
       }
     }
   }
 
-  private busyness(world: World): Float32Array {
+  /** Spots outside shops, cafés and bars where people stop and talk (only while the shop is open). */
+  private shopAnchors(world: World): void {
+    const S = world.shops;
+    if (!S) return;
+    this.shopList = S.list;
+    S.list.forEach((sh, k) => {
+      const f = S.fronts[sh.front];
+      if (!f) return;
+      const dx = f.c[0] - f.a[0], dz = f.c[1] - f.a[1], L = hyp(dx, dz) || 1;
+      const s = (sh.s0 + sh.s1) / 2;
+      const x = f.a[0] + (dx * s) / L + f.n[0] * 1.9, z = f.a[1] + (dz * s) / L + f.n[1] * 1.9;
+      if (this.roads.clearance(x, z, 4) < 1.4) return;
+      const food = sh.cat === 'cafe' || sh.cat === 'tea' || sh.cat === 'restaurant' || sh.cat === 'fastfood' || sh.cat === 'bar' || sh.cat === 'sweets';
+      this.anchors.push({ x, z, w: food ? 1.5 : 0.6, shop: k });
+    });
+  }
+
+  /**
+   * Zone of each node (campus core, commercial sidewalk, campus path, residential street) and the walkway
+   * length it stands for, so the crowd is as dense as the kind of place: Sproul packed, the shopping streets
+   * steady, a few people on a residential street.
+   */
+  private zoneNodes(world: World): [Uint8Array, Float32Array] {
     const g = this.graph;
-    const w = new Float32Array(g.n).fill(1);
-    for (const p of world.places) {
-      const add = /sproul plaza|lower sproul|sather gate/i.test(p.name) ? 20 : /memorial glade|doe library|plaza|glade|telegraph/i.test(p.name) ? 5
-        : p.kind === 'landmark' || p.kind === 'open' ? 1.5 : p.berkeleyTime ? 1 : 0;
-      if (!add) continue;
-      let R = p.radius + 8;
-      if (p.polygon) for (const [x, z] of p.polygon) R = Math.max(R, hyp(x - p.center[0], z - p.center[1]));
-      g.within(p.center[0], p.center[1], R, (i) => { if (inPlace(p, g.x[i], g.z[i], p.polygon ? 0 : 8)) w[i] += add; });
+    const zone = new Uint8Array(g.n), len = new Float32Array(g.n);
+    for (let e = 0; e < g.edgeCount; e++) {
+      const k = g.ekind[e];
+      if (k === EK.crossing) continue;
+      const w = (g.elen[e] / 2) * (k === EK.link ? 0.3 : clamp(g.elat[e] / 0.9, 1, 3));
+      len[g.ea[e]] += w; len[g.eb[e]] += w;
     }
-    // Wide walks carry more people than side paths.
-    for (let e = 0; e < g.edgeCount; e++) if (g.elat[e] > 1.4) { w[g.ea[e]] = Math.max(w[g.ea[e]], 2.5); w[g.eb[e]] = Math.max(w[g.eb[e]], 2.5); }
-    return w;
+    // Shop fronts as points 3 m out from the wall, hashed in 16 m cells.
+    const shopCells = new Map<number, number[]>();
+    const key = (cx: number, cz: number) => (cx + 32768) * 65536 + (cz + 32768);
+    for (const f of world.shops?.fronts ?? []) {
+      const dx = f.c[0] - f.a[0], dz = f.c[1] - f.a[1], L = hyp(dx, dz) || 1;
+      for (let s = 0; s <= L; s += 5) {
+        const x = f.a[0] + (dx * s) / L + f.n[0] * 3, z = f.a[1] + (dz * s) / L + f.n[1] * 3;
+        const k = key(Math.floor(x / 16), Math.floor(z / 16));
+        let list = shopCells.get(k);
+        if (!list) shopCells.set(k, (list = []));
+        list.push(x, z);
+      }
+    }
+    const nearShop = (x: number, z: number, r: number): boolean => {
+      const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const list = shopCells.get(key(cx + i, cz + j));
+        if (list) for (let k = 0; k < list.length; k += 2) if (hyp(list[k] - x, list[k + 1] - z) < r) return true;
+      }
+      return false;
+    };
+    const core = world.places.filter((p) => /sproul plaza|lower sproul|sather gate|memorial glade/i.test(p.name));
+    // Residence halls are student places: as busy as campus paths.
+    const halls = world.places.filter((p) => p.kind === 'residence');
+    for (let v = 0; v < g.n; v++) {
+      const x = g.x[v], z = g.z[v];
+      zone[v] = core.some((p) => inPlace(p, x, z, p.polygon ? 4 : 10)) ? ZONE.core
+        : nearShop(x, z, 14) ? ZONE.commercial
+        : institutional(x, z) || halls.some((p) => inPlace(p, x, z, 25)) ? ZONE.campus : ZONE.residential;
+    }
+    return [zone, len];
+  }
+
+  /** How many people a node draws right now (its walkway times the zone's people per metre). */
+  private nodeW(v: number): number { return this.nodeLen[v] * this.zoneNow[this.zone[v]] + 1e-4; }
+
+  /** How strongly an anchor draws people now: plazas empty out after dark, open restaurants and bars don't. */
+  private anchorW(a: Anchor): number {
+    const h = this.hourNow, day = h > 8 && h < 19;
+    return a.shop < 0 ? (day ? a.w : a.w * 0.25) : day ? a.w : a.w * 2.5;
+  }
+
+  /** An anchor people may use now (a shop's only while it is open). */
+  private anchorOn(a: Anchor): boolean {
+    const shops = this.shopList;
+    return a.shop < 0 || !shops || shopOpen(shops[a.shop], this.weekdayNow, this.hourNow);
   }
 
   private refreshLocal(px: number, pz: number): void {
@@ -376,8 +536,10 @@ export class PeopleSim {
     if (hyp(px - L.x, pz - L.z) < 20 && this.time - L.t < 2) return;
     L.x = px; L.z = pz; L.t = this.time;
     const g = this.graph;
+    this.zoneLen.fill(0);
+    g.within(px, pz, TARGET_R, (i) => { this.zoneLen[this.zone[i]] += this.nodeLen[i]; });
     L.inner.length = 0; L.outer.length = 0; L.bikeNodes.length = 0;
-    g.within(px, pz, RADIUS - 20, (i, d2) => {
+    g.within(px, pz, NEAR_R - 10, (i, d2) => {
       if (!this.endOk[i]) return;
       if (d2 < INNER * INNER) L.inner.push(i); else L.outer.push(i);
       for (let k = g.adjStart[i]; k < g.adjStart[i + 1]; k++) if (g.ebike[g.adjEdge[k]]) { L.bikeNodes.push(i); break; }
@@ -385,16 +547,16 @@ export class PeopleSim {
     L.doors.length = 0; L.academic.length = 0;
     g.doors.forEach((d, k) => {
       if (d.node < 0 || g.comp[d.node] !== g.main) return;
-      if (hyp(d.x - px, d.z - pz) > 230) return;
+      if (hyp(d.x - px, d.z - pz) > NEAR_R - 20) return;
       L.doors.push(k);
       if (d.academic) L.academic.push(k);
     });
     L.seats.length = 0;
     this.benches.forEach((b, k) => { if (hyp(b.x - px, b.z - pz) < 170) L.seats.push(k * 2, k * 2 + 1); });
     L.anchors.length = 0;
-    this.anchors.forEach((a, k) => { if (hyp(a.x - px, a.z - pz) < 230) L.anchors.push(k); });
+    this.anchors.forEach((a, k) => { if (hyp(a.x - px, a.z - pz) < NEAR_R - 20) L.anchors.push(k); });
     L.roadNodes.length = 0;
-    this.rNodes.forEach((nd, k) => { if (this.rAdj[k].length && hyp(nd.x - px, nd.z - pz) < 280) L.roadNodes.push(k); });
+    this.rNodes.forEach((nd, k) => { if (this.rAdj[k].length && hyp(nd.x - px, nd.z - pz) < NEAR_R) L.roadNodes.push(k); });
   }
 
   // -------------------------------------------------------------------------------------------------------
@@ -448,6 +610,17 @@ export class PeopleSim {
     this.seat[i] = -1;
   }
 
+  /**
+   * Side offset a walker keeps on a path `room` metres to either side: their own lane on a sidewalk, and on a
+   * wide walk or plaza a spot of their own across it (mostly right of the middle), so a crowd crossing a
+   * plaza spreads out instead of following one line.
+   */
+  private latFor(i: number, room: number): number {
+    if (this.kind[i] !== KIND.walker || room < 1.2) return clamp(this.lat[i], -room, room);
+    const f = (this.seed[i] * 5.17) % 1;
+    return clamp(this.lat[i] + (f * 1.5 - 0.5) * (room - 0.7), -room, room);
+  }
+
   /** Puts agent i on route r at arc length s, offset to its side, facing along the route. */
   private placeOnRoute(i: number, r: Route, s: number): void {
     this.routes[i] = r;
@@ -455,7 +628,7 @@ export class PeopleSim {
     s = clamp(s, 0, r.cum[r.n - 1]);
     while (k < r.n - 2 && s > r.cum[k + 1]) k++;
     const along = s - r.cum[k];
-    const off = this.kind[i] === KIND.roadBike ? 0 : clamp(this.lat[i], -r.lat[k], r.lat[k]);
+    const off = this.kind[i] === KIND.roadBike ? 0 : this.latFor(i, r.lat[k]);
     this.x[i] = r.px[k] + r.ux[k] * along - r.uz[k] * off;
     this.z[i] = r.pz[k] + r.uz[k] * along + r.ux[k] * off;
     this.seg[i] = k;
@@ -557,17 +730,17 @@ export class PeopleSim {
    * A node near the player: a few random candidates, picked in proportion to how busy the spot is and how
    * close it is to the player (falloff metres), so crowds gather where people really do.
    */
-  private pickNode(innerBias: number, px: number, pz: number, minD: number, ctx: StepContext | null, bike = false, falloff = 45): number {
+  private pickNode(innerBias: number, px: number, pz: number, minD: number, ctx: StepContext | null, bike = false, falloff = 45, zone = -1): number {
     const L = this.local, g = this.graph;
     let best = -1, tot = 0;
-    for (let tries = 0; tries < 12; tries++) {
+    for (let tries = 0; tries < (zone < 0 ? 12 : 24); tries++) {
       const list = bike ? L.bikeNodes : (this.rng() < innerBias && L.inner.length) || !L.outer.length ? L.inner : L.outer;
       if (!list.length) return -1;
       const v = list[Math.floor(this.rng() * list.length)];
       const d = hyp(g.x[v] - px, g.z[v] - pz);
-      if (d < minD) continue;
+      if (d < minD || (zone >= 0 && this.zone[v] !== zone)) continue;
       if (ctx && ctx.inView(g.x[v], g.y[v] + 0.9, g.z[v])) continue;
-      const w = this.busy[v] * Math.exp(-d / falloff);
+      const w = this.nodeW(v) * Math.exp(-d / falloff);
       tot += w;
       if (this.rng() * tot < w) best = v;
     }
@@ -582,8 +755,8 @@ export class PeopleSim {
     for (let tries = 0; tries < 10; tries++) {
       const a = this.anchors[L.anchors[Math.floor(this.rng() * L.anchors.length)]];
       const d = hyp(a.x - px, a.z - pz);
-      if (d > 140) continue;
-      const w = a.w * Math.exp(-d / 60);
+      if (d > 140 || !this.anchorOn(a)) continue;
+      const w = this.anchorW(a) * Math.exp(-d / 60);
       tot += w;
       if (this.rng() * tot < w) best = this.graph.nearest(a.x, a.z, 15, (v) => this.endOk[v] === 1);
     }
@@ -597,8 +770,9 @@ export class PeopleSim {
     for (let tries = 0; tries < 14 && L.inner.length; tries++) {
       const v = L.inner[Math.floor(this.rng() * L.inner.length)];
       const d = hyp(g.x[v] - px, g.z[v] - pz);
-      if (d > maxD || !ctx.inView(g.x[v], g.y[v] + 0.9, g.z[v])) continue;
-      const w = this.busy[v] * Math.exp(-d / 60);
+      if (d > maxD || d < 15 || !ctx.inView(g.x[v], g.y[v] + 0.9, g.z[v])) continue;
+      // Into the middle distance of the shot, not round the player's feet.
+      const w = this.nodeW(v) * Math.exp(-Math.abs(d - 45) / 30);
       tot += w;
       if (this.rng() * tot < w) best = v;
     }
@@ -614,7 +788,8 @@ export class PeopleSim {
       const k = list[Math.floor(this.rng() * list.length)];
       const d = this.graph.doors[k];
       if (d.building === notBuilding) continue;
-      const w = (d.main ? 1.5 : 1) * Math.exp(-hyp(d.x - px, d.z - pz) / falloff);
+      // Doors on busy kinds of place (Sproul, the shopping streets) see more people than doors on quiet ones.
+      const w = (d.main ? 1.5 : 1) * this.zoneNow[this.zone[d.node]] * Math.exp(-hyp(d.x - px, d.z - pz) / falloff);
       tot += w;
       if (this.rng() * tot < w) best = k;
     }
@@ -624,14 +799,15 @@ export class PeopleSim {
   private pickAnchorNode(): number {
     const L = this.local;
     if (!L.anchors.length) return -1;
-    let tot = 0;
-    for (const k of L.anchors) tot += this.anchors[k].w;
-    let u = this.rng() * tot;
-    for (const k of L.anchors) {
-      u -= this.anchors[k].w;
-      if (u <= 0) { const a = this.anchors[k]; return this.graph.nearest(a.x, a.z, 20, (v) => this.endOk[v] === 1); }
+    let best: Anchor | null = null, tot = 0;
+    for (let tries = 0; tries < 10; tries++) {
+      const a = this.anchors[L.anchors[Math.floor(this.rng() * L.anchors.length)]];
+      if (!this.anchorOn(a)) continue;
+      const w = this.anchorW(a) * Math.exp(-hyp(a.x - L.x, a.z - L.z) / 90);
+      tot += w;
+      if (this.rng() * tot < w) best = a;
     }
-    return -1;
+    return best ? this.graph.nearest(best.x, best.z, 20, (v) => this.endOk[v] === 1) : -1;
   }
 
   /** A route from `from` (graph node) to a fitting destination for the hour. */
@@ -640,7 +816,12 @@ export class PeopleSim {
     const day = hours > 8 && hours < 20;
     let endKind: number = END.node, endRef = -1, to = -1;
     let end: [number, number] | null = null;
-    if (rnd < 0.25 + 0.55 * surge) {
+    const fz = this.zone[from];
+    if ((fz === ZONE.commercial || fz === ZONE.residential) && this.rng() < 0.65) {
+      // Off campus people mostly stay on their street: shoppers stroll the shopping streets, residents walk
+      // their block (campus doors and plazas are for the campus crowd).
+      to = this.pickNode(0.8, g.x[from], g.z[from], 40, null, false, 90, fz);
+    } else if (rnd < (0.25 + 0.55 * surge) * (fz === ZONE.commercial || fz === ZONE.residential ? this.campusShare : 1)) {
       // Destination doors spread wider than the doors people come out of, so no one door gets a queue.
       const d = this.pickDoor(0.3 + 0.65 * surge, srcBuilding, 170);
       if (d >= 0) { to = g.doors[d].node; endKind = END.door; endRef = d; end = [g.doors[d].ix, g.doors[d].iz]; }
@@ -659,13 +840,13 @@ export class PeopleSim {
         } else to = -1;
       }
     }
-    if (to < 0 && this.rng() < 0.55) to = this.pickNodeInView(p.x, p.z, ctx);
+    if (to < 0 && this.rng() < 0.5) to = this.pickNodeInView(p.x, p.z, ctx);
     if (to < 0) to = this.pickNode(0.7, p.x, p.z, 0, null, false, 75);
     if (to < 0) return null;
     // Many walks pass through a busy spot near the player on the way (Sproul, Sather Gate, the Glade):
     // crowds funnel through plazas rather than spreading evenly over every path.
     let path: number[] | null = null;
-    const via = this.rng() < 0.5 ? this.pickVia(p.x, p.z) : -1;
+    const via = this.rng() < 0.3 ? this.pickVia(p.x, p.z) : -1;
     if (via >= 0 && via !== from && via !== to) {
       const a = this.pathTo(from, via, false), b = a ? this.pathTo(via, to, false) : null;
       if (a && b && a.length > 1 && b.length > 1) path = a.concat(b.slice(1));
@@ -695,27 +876,40 @@ export class PeopleSim {
   private spawnWalkerFrom(ctx: StepContext, surge: number, warm: boolean): number {
     const p = ctx.player, g = this.graph;
     let from = -1, start: [number, number] | null = null, door = -1;
-    if (!warm && this.rng() < 0.2 + 0.7 * surge) {
+    if (!warm && this.rng() < (0.2 + 0.7 * surge) * this.campusShare) {
       door = this.pickDoor(0.35 + 0.6 * surge, -1);
       if (door >= 0) { const d = g.doors[door]; from = d.node; start = [d.ix, d.iz]; }
     }
+    // Start in the kind of place furthest below its share (Telegraph keeps its shoppers next to Sproul).
+    let dz = -1, gap = 0;
+    for (let z = 0; z < ZONES; z++) { const d = this.zoneWant[z] - this.zoneHave[z]; if (d > gap) { gap = d; dz = z; } }
     let r: Route | null = null;
-    if (warm && this.warmRoutes.length >= 40 && this.rng() < 0.7) {
+    if (warm && this.warmRoutes.length >= 40 && this.rng() < 0.55) {
       // Filling the scene at once: share routes already planned, people at different points along them.
-      r = this.warmRoutes[Math.floor(this.rng() * this.warmRoutes.length)];
-    } else {
+      for (let t = 0; t < 6; t++) {
+        r = this.warmRoutes[Math.floor(this.rng() * this.warmRoutes.length)];
+        if (dz < 0 || r.zone === dz) break;
+      }
+    }
+    if (!r || (dz >= 0 && r.zone !== dz && from < 0)) {
+      r = null;
       if (from < 0) {
-        from = this.pickNode(warm ? 0.75 : 0.7, p.x, p.z, warm ? 0 : 30, warm ? null : ctx);
+        const md = warm ? 0 : 30, vc = warm ? null : ctx;
+        if (dz >= 0) from = this.pickNode(warm ? 0.75 : 0.7, p.x, p.z, md, vc, false, 60, dz);
+        if (from < 0) from = this.pickNode(warm ? 0.75 : 0.7, p.x, p.z, md, vc);
         door = -1;
       }
       if (from < 0) return -1;
       r = this.planRoute(from, start, surge, ctx.hours, ctx, door >= 0 ? g.doors[door].building : -1);
       if (!r) return -1;
       r.doorStart = door >= 0;
+      r.zone = this.zone[from];
       if (warm && r.end !== END.bench) this.warmRoutes.push(r);
     }
     const i = this.newAgent(KIND.walker);
     if (i < 0) return -1;
+    this.home[i] = r.zone ?? ZONE.campus;
+    this.zoneHave[this.home[i]]++;
     if (warm) {
       // Somewhere along the way, never on or right before a crossing.
       let s = range(this.rng, 0.05, 0.9) * r.cum[r.n - 1];
@@ -737,6 +931,8 @@ export class PeopleSim {
         const j = this.newAgent(KIND.walker);
         if (j < 0) break;
         this.pref[j] = this.pref[i];
+        this.home[j] = this.home[i];
+        this.zoneHave[this.home[j]]++;
         this.lat[j] = this.lat[i] - 0.65 * (k + 1);
         this.placeOnRoute(j, r, Math.max(0, (this.seg[i] >= 0 ? r.cum[this.seg[i]] : 0) +
           (this.x[i] - r.px[this.seg[i]]) * r.ux[this.seg[i]] + (this.z[i] - r.pz[this.seg[i]]) * r.uz[this.seg[i]] - 0.2 * (k + 1)));
@@ -754,11 +950,19 @@ export class PeopleSim {
   private spawnGroupOnce(ctx: StepContext, warm: boolean): boolean {
     const L = this.local;
     if (!L.anchors.length) return false;
-    let tot = 0;
-    for (const k of L.anchors) tot += this.anchors[k].w;
-    let u = this.rng() * tot, a: Anchor | null = null;
-    for (const k of L.anchors) { u -= this.anchors[k].w; if (u <= 0) { a = this.anchors[k]; break; } }
-    if (!a) return false;
+    // Near the player and open (shops), weighted.
+    let a: Anchor | null = null, tot = 0;
+    for (let tries = 0; tries < 12; tries++) {
+      const c = this.anchors[L.anchors[Math.floor(this.rng() * L.anchors.length)]];
+      if (!this.anchorOn(c)) continue;
+      const w = this.anchorW(c) * Math.exp(-hyp(c.x - L.x, c.z - L.z) / 90);
+      tot += w;
+      if (this.rng() * tot < w) a = c;
+    }
+    // Not right on top of the player (a group standing round the spawn reads as a mob).
+    if (!a || hyp(a.x - ctx.player.x, a.z - ctx.player.z) < 7) return false;
+    const cam = ctx.camera;
+    if (cam && hyp(a.x - cam.x, a.z - cam.z) < cam.r + 6) return false;
     const size = this.rng() < 0.5 ? 2 : this.rng() < 0.7 ? 3 : 4;
     const r = 0.42 + 0.13 * size;
     const base = this.rng() * TAU;
@@ -821,7 +1025,7 @@ export class PeopleSim {
   private spawnPathBike(ctx: StepContext, warm: boolean): boolean {
     const p = ctx.player, g = this.graph;
     const from = this.pickNode(0.6, p.x, p.z, warm ? 0 : 30, warm ? null : ctx, true);
-    if (from < 0) return false;
+    if (from < 0 || (!warm && this.bikeNear(g.x[from], g.z[from], 25))) return false;
     let to = -1;
     for (let k = 0; k < 4 && to < 0; k++) {
       const v = this.pickNode(0.3, p.x, p.z, 0, null, true);
@@ -860,13 +1064,26 @@ export class PeopleSim {
     const node = L.roadNodes[Math.floor(this.rng() * L.roadNodes.length)];
     const nd = this.rNodes[node];
     if (!warm && (ctx.inView(nd.x, nd.y + 1, nd.z) || hyp(nd.x - ctx.player.x, nd.z - ctx.player.z) < 40)) return false;
+    // Cyclists come one at a time, not in a train: none starts within 35 m of another.
+    if (!warm && this.bikeNear(nd.x, nd.z, 35)) return false;
     const r = this.roadRoute(node);
     if (!r) return false;
     const i = this.newAgent(KIND.roadBike);
     if (i < 0) return false;
     this.placeOnRoute(i, r, warm ? range(this.rng, 0.05, 0.6) * r.cum[r.n - 1] : 0);
+    if (warm) {
+      // Spread along the ride, clear of other cyclists (a bunch at one light reads as a queue).
+      for (let t = 0; t < 4 && this.bikeNear(this.x[i], this.z[i], 25, i); t++) this.placeOnRoute(i, r, range(this.rng, 0.05, 0.9) * r.cum[r.n - 1]);
+      if (this.bikeNear(this.x[i], this.z[i], 25, i)) { this.remove(i); return false; }
+    }
     this.stats.spawnBike++;
     return true;
+  }
+
+  /** Is a cyclist (other than `skip`) within r metres? */
+  private bikeNear(x: number, z: number, r: number, skip = -1): boolean {
+    for (let j = 0; j < this.n; j++) if (j !== skip && this.kind[j] !== KIND.walker && hyp(this.x[j] - x, this.z[j] - z) < r) return true;
+    return false;
   }
 
   /** A ride along road edges from a node: mostly straight on, never back the way it came, one-ways respected. */
@@ -954,22 +1171,34 @@ export class PeopleSim {
   private manage(ctx: StepContext): void {
     const p = ctx.player;
     const surge = doorSurge(ctx.hours, ctx.weekday);
+    this.hourNow = ctx.hours; this.weekdayNow = ctx.weekday;
+    for (let z = 0; z < ZONES; z++) this.zoneNow[z] = ZONE_DENSITY[z] * zoneActivity(z, ctx.hours, ctx.weekday);
     const T = this.target(ctx.hours, ctx.weekday);
     this.stats.target = T;
     const h = ctx.hours, day = h > 8.5 && h < 19.5;
     const weekend = isWeekend(ctx.weekday);
-    let bikes = 0, chat = 0, sit = 0;
+    let bikes = 0, chat = 0, sit = 0, far = 0;
     for (let i = 0; i < this.n; i++) {
+      if (hyp(this.x[i] - p.x, this.z[i] - p.z) > NEAR_R) far++;
       if (this.kind[i] !== KIND.walker) bikes++;
       else if (this.state[i] === ST.chat) chat++;
       else if (this.state[i] === ST.sit) sit++;
     }
-    const groupWant = T * (day ? (weekend ? 0.16 : 0.12) : 0.05) * (1 - 0.5 * surge);
+    // Evenings on the shopping streets: people stand outside the restaurants and bars still open.
+    let all = 0;
+    for (let z = 0; z < ZONES; z++) all += this.zoneLen[z] * this.zoneNow[z];
+    const shopShare = all > 0 ? (this.zoneLen[ZONE.commercial] * this.zoneNow[ZONE.commercial]) / all : 0;
+    this.zoneHave.fill(0);
+    for (let i = 0; i < this.n; i++) if (this.kind[i] === KIND.walker && this.state[i] !== ST.chat && this.state[i] !== ST.sit) this.zoneHave[this.home[i]]++;
+    for (let z = 0; z < ZONES; z++) this.zoneWant[z] = all > 0 ? (T * this.zoneLen[z] * this.zoneNow[z]) / all : 0;
+    this.campusShare = all > 0 ? (this.zoneLen[ZONE.core] * this.zoneNow[ZONE.core] + this.zoneLen[ZONE.campus] * this.zoneNow[ZONE.campus]) / all : 1;
+    const evening = h > 18.5 || h < 1.5;
+    const groupWant = T * ((day ? (weekend ? 0.16 : 0.12) : 0.05) * (1 - 0.5 * surge) + (evening ? 0.18 * shopShare : 0));
     const sitWant = Math.min(this.local.seats.length * (day ? 0.3 : 0.08), T * 0.12);
-    const bikeWant = T * 0.1;
+    const bikeWant = T * 0.07;
     const fill = (warm: boolean, budget: number) => {
       let made = 0, fails = 0;
-      while (made < budget && this.n < T && this.n < this.cap && fails < 12) {
+      while (made < budget && this.n - far < T && this.n < T * 1.5 + 10 && this.n < this.cap && fails < 12) {
         let ok = false;
         if (bikes < bikeWant) {
           ok = this.local.roadNodes.length && this.rng() < 0.5 ? this.spawnRoadBike(ctx, warm) : this.spawnPathBike(ctx, warm);
@@ -993,29 +1222,30 @@ export class PeopleSim {
     if (!this.warmed) {
       this.warmed = true;
       if (this.warm) {
+        // A clock jump fills only part of the shortfall at once; the rest arrive from doors and out of view.
+        const goal = Math.round(this.n + Math.max(0, T - (this.n - far)) * this.warmShare);
+        this.warmShare = 1;
         this.warmRoutes = [];
-        for (let k = 0; k < 24 && this.n < T; k++) { this.searchesThisStep = 0; this.expandThisStep = 0; fill(true, T); }
+        for (let k = 0; k < 40 && this.n < goal; k++) { this.searchesThisStep = 0; this.expandThisStep = 0; fill(true, goal - this.n); }
         this.warmRoutes = [];
         return;
       }
     }
-    const rate = 3 + 45 * surge + Math.max(0, T - this.n) / 6;
+    const rate = 3 + 45 * surge + Math.max(0, T - (this.n - far)) / 6;
     this.spawnAcc = Math.min(this.spawnAcc + rate * ctx.dt, 8);
-    if (this.n < T && this.spawnAcc >= 1) {
+    if (this.n - far < T && this.spawnAcc >= 1) {
       const want = Math.floor(this.spawnAcc);
       const before = this.n;
       fill(false, want);
       this.spawnAcc -= Math.max(1, this.n - before);
       if (this.spawnAcc < 0) this.spawnAcc = 0;
     }
-    // Keep most of the crowd within 150 m: people who have wandered far off, out of view, make room for new ones.
-    let nearCount = 0;
-    for (let i = 0; i < this.n; i++) if (hyp(this.x[i] - p.x, this.z[i] - p.z) < CORE) nearCount++;
-    if (nearCount < this.n * 0.7) {
+    // The target counts the walkways round the player: people who have wandered off, out of view, make room.
+    if (far > this.n * 0.15) {
       for (let i = this.n - 1, budget = 3; i >= 0 && budget > 0; i--) {
         if (this.state[i] === ST.chat || this.state[i] === ST.sit) continue;
         const d = hyp(this.x[i] - p.x, this.z[i] - p.z);
-        if (d > CORE + 30 && !ctx.inView(this.x[i], this.y[i] + 0.9, this.z[i])) { this.remove(i); budget--; }
+        if (d > NEAR_R && !ctx.inView(this.x[i], this.y[i] + 0.9, this.z[i])) { this.remove(i); budget--; }
       }
     }
     // Most of the crowd where the camera looks: walkers out of view and away from the player make room for
@@ -1026,7 +1256,7 @@ export class PeopleSim {
       this.seen = seen;
     }
     this.recycleAcc = Math.min(this.recycleAcc + ctx.dt * 6, 6);
-    if (this.seen < this.n * 0.6) {
+    if (this.seen < this.n * 0.5) {
       for (let i = this.n - 1; i >= 0 && this.recycleAcc >= 1; i--) {
         if (this.kind[i] !== KIND.walker || this.state[i] !== ST.walk || this.routes[i]?.end === END.bench) continue;
         const d = hyp(this.x[i] - p.x, this.z[i] - p.z);
@@ -1053,7 +1283,10 @@ export class PeopleSim {
   // -------------------------------------------------------------------------------------------------------
   // Step
 
-  step(ctx: StepContext): void {
+  step(ctxIn: StepContext): void {
+    const ch = this.chaos;
+    // Scooter Chaos runs on a busy weekday whatever the real date is.
+    const ctx = ch && ch.weekday !== null && ch.weekday !== ctxIn.weekday ? { ...ctxIn, weekday: ch.weekday } : ctxIn;
     const dt = Math.min(0.1, Math.max(0, ctx.dt));
     this.time += dt;
     this.frame++;
@@ -1067,6 +1300,7 @@ export class PeopleSim {
       this.groups.clear();
       this.seatOcc.fill(0);
       this.warmed = false;
+      this.warmShare = 1;
       this.local.t = -1e9;
     }
     this.lastPlayer.x = p.x; this.lastPlayer.z = p.z;
@@ -1083,11 +1317,13 @@ export class PeopleSim {
       // Far away and out of view: gone.
       const dP = hyp(this.x[i] - p.x, this.z[i] - p.z);
       if (this.auto && dP > RADIUS + 20 && (dP > RADIUS + 150 || !ctx.inView(this.x[i], this.y[i] + 0.9, this.z[i]))) { gone.push(i); continue; }
-      this.contact(i, p, pSpeed, dP);
+      if (ch) this.chaosContact(i, p, pSpeed, dP, dt, ch);
+      else this.contact(i, p, pSpeed, dP);
       switch (this.state[i]) {
         case ST.chat: this.updateChat(i, dt, ctx); break;
         case ST.sit: this.updateSit(i, dt, ctx); break;
         case ST.stagger: this.updateStagger(i, dt); break;
+        case ST.knock: if (this.updateKnock(i, dt, ctx, p)) gone.push(i); break;
         default: if (this.updateMove(i, dt, ctx, p, dP)) gone.push(i);
       }
       this.updateLook(i, dt, p, dP, pSpeed);
@@ -1181,6 +1417,182 @@ export class PeopleSim {
       this.state[i] = this.prevState[i];
       if (this.state[i] === ST.walk && !this.routes[i]) this.state[i] = ST.walk;
     }
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  // Scooter Chaos: knockdowns
+
+  /** The scooter meeting someone: a knockdown scaled by the closing speed, or a near miss. */
+  private chaosContact(i: number, p: PlayerInput, pSpeed: number, dP: number, dt: number, ch: ChaosLink): void {
+    if (this.kCool[i] > 0) this.kCool[i] = Math.max(0, this.kCool[i] - dt);
+    if (this.nmCool[i] > 0) this.nmCool[i] = Math.max(0, this.nmCool[i] - dt);
+    const st = this.state[i];
+    if (st === ST.knock && this.kT[i] < 0.6) return;
+    const R = ch.radius + (this.kind[i] === KIND.walker ? 0.28 : 0.45);
+    if (dP > R + 1.3 || pSpeed < 1) return;
+    const ax = (this.x[i] - p.x) / Math.max(dP, 1e-3), az = (this.z[i] - p.z) / Math.max(dP, 1e-3);
+    const closing = (p.vx - this.vx[i]) * ax + (p.vz - this.vz[i]) * az;
+    if (dP < R) {
+      if (this.kCool[i] > 0 || closing < 0.6) return;
+      const ux = p.vx / pSpeed, uz = p.vz / pSpeed;
+      let dx = ux * 0.75 + ax * 0.45, dz = uz * 0.75 + az * 0.45;
+      const dl = hyp(dx, dz) || 1;
+      dx /= dl; dz /= dl;
+      const sev = clamp((closing - 0.6) / 8.5, 0.06, 1) + (ch.air ? 0.25 : 0);
+      this.knock(i, Math.min(1, sev), dx, dz, 0, ch.air, ch);
+      this.kCool[i] = 0.9;
+    } else if (pSpeed > 6.5 && closing > 2 && st !== ST.knock && this.nmCool[i] <= 0 && dP < R + 0.7) {
+      // Shaved past at speed: they flinch, and it counts.
+      this.nmCool[i] = 8;
+      ch.events.push({ type: 'nearMiss', x: this.x[i], y: this.y[i], z: this.z[i], id: this.id[i], sev: 0, chain: 0, air: ch.air, crowd: 0, bike: this.kind[i] !== KIND.walker });
+      if (this.kind[i] === KIND.walker && (st === ST.walk || st === ST.wait)) {
+        this.stagVX[i] = ax * 1.6; this.stagVZ[i] = az * 1.6;
+        this.prevState[i] = ST.walk;
+        this.state[i] = ST.stagger;
+        this.stagT[i] = 0.9;
+      }
+      this.lookT[i] = 2;
+    }
+  }
+
+  /** Knocks person i down along (dx, dz) (unit). `chain`: pins down a bowling chain (0 = hit by the player). */
+  knock(i: number, sev: number, dx: number, dz: number, chain: number, air: boolean, ch: ChaosLink | null = this.chaos): void {
+    if (i < 0 || i >= this.n || !(sev > 0)) return;
+    const st = this.state[i];
+    // A long pile-up never keeps anyone down: past the cap they shrug further bumps off.
+    if (st === ST.knock && this.kAge[i] > MAX_KNOCK) return;
+    if (st !== ST.knock) {
+      this.prevState[i] = st === ST.chat ? ST.chat : st === ST.sit ? ST.sit : ST.walk;
+      this.kAge[i] = 0;
+      if (this.kind[i] !== KIND.walker) { this.kbX[i] = this.x[i]; this.kbZ[i] = this.z[i]; this.kbYaw[i] = this.yaw[i]; }
+      if (st === ST.chat) {
+        const gr = this.groups.get(this.group[i]);
+        if (gr) gr.until = Math.min(gr.until, this.time);
+      }
+      if (st === ST.sit) { this.freeSeat(i); this.sitK[i] = 0; }
+    } else sev = Math.max(sev, this.kSev[i] * 0.8);
+    // Cyclists always come off the bike (a wobble on a bike reads as nothing happening).
+    if (this.kind[i] !== KIND.walker) sev = Math.max(sev, LIGHT + 0.02);
+    // They end up facing back up the hit and fall backwards along it; the spin starts from where they faced.
+    const finalYaw = Math.atan2(dx, dz);
+    let spin = wrapAngle(this.yaw[i] - finalYaw);
+    if (sev > 0.6 && this.rng() < 0.5) spin += (spin >= 0 ? 1 : -1) * TAU;
+    this.kSpin[i] = spin;
+    this.yaw[i] = finalYaw;
+    const v = launchSpeed(sev);
+    this.kVX[i] = dx * v; this.kVZ[i] = dz * v;
+    this.vx[i] = this.kVX[i]; this.vz[i] = this.kVZ[i];
+    this.kT[i] = 0; this.kSev[i] = sev; this.kChain[i] = chain; this.kSaid[i] = 0;
+    // Not bowled over again for a moment after getting up.
+    this.kCool[i] = Math.max(this.kCool[i], knockLength(sev, this.seed[i]) + 1.5);
+    this.state[i] = ST.knock;
+    this.stagT[i] = 0; this.lookT[i] = 0; this.talk[i] = 0;
+    if (this.kind[i] === KIND.walker) this.xing[i] = -1;
+    if (!ch) return;
+    let crowd = 0;
+    for (let j = 0; j < this.n; j++) {
+      if (j === i) continue;
+      const ddx = this.x[j] - this.x[i], ddz = this.z[j] - this.z[i];
+      if (ddx * ddx + ddz * ddz < 16) crowd++;
+    }
+    ch.events.push({ type: 'hit', x: this.x[i], y: this.y[i], z: this.z[i], id: this.id[i], sev, chain, air, crowd, bike: this.kind[i] !== KIND.walker });
+    this.bystanders(i, ch);
+  }
+
+  /** Everyone nearby reacts: jump aside, scatter from groups, point, one of them shouts. */
+  private bystanders(i: number, ch: ChaosLink): void {
+    const x = this.x[i], z = this.z[i];
+    let shoutJ = -1, shoutD = Infinity;
+    for (let j = 0; j < this.n; j++) {
+      if (j === i || this.state[j] === ST.knock) continue;
+      const dx = this.x[j] - x, dz = this.z[j] - z, d = hyp(dx, dz);
+      if (d > 8) continue;
+      this.lookT[j] = 2.4;
+      const st = this.state[j];
+      const ux = d > 1e-3 ? dx / d : 1, uz = d > 1e-3 ? dz / d : 0;
+      if (st === ST.chat && (this.group[j] === this.group[i] || d < 4.5)) {
+        // The group breaks up: everyone hops back and heads off.
+        const gr = this.groups.get(this.group[j]);
+        if (gr) gr.until = Math.min(gr.until, this.time);
+        this.leaveAt[j] = this.time + 0.3 + this.rng() * 0.7;
+        this.stagVX[j] = ux * 2.6; this.stagVZ[j] = uz * 2.6;
+        this.prevState[j] = ST.chat;
+        this.state[j] = ST.stagger;
+        this.stagT[j] = 0.9;
+      } else if ((st === ST.walk || st === ST.wait) && this.kind[j] === KIND.walker && d < 3.5) {
+        // Jump out of the way.
+        this.stagVX[j] = ux * 2.8; this.stagVZ[j] = uz * 2.8;
+        this.prevState[j] = ST.walk;
+        this.state[j] = ST.stagger;
+        this.stagT[j] = 0.9;
+      } else if (this.kind[j] === KIND.walker && this.rng() < (st === ST.sit ? 0.7 : 0.4)) {
+        this.pointT[j] = 1.4 + this.rng();
+      }
+      if (d > 2.5 && d < shoutD && this.kind[j] === KIND.walker) { shoutD = d; shoutJ = j; }
+    }
+    if (shoutJ >= 0 && this.rng() < 0.75) {
+      ch.events.push({ type: 'shout', x: this.x[shoutJ], y: this.y[shoutJ], z: this.z[shoutJ], id: this.id[shoutJ], sev: 0, chain: 0, air: false, crowd: 0, bike: false, word: onlookerWord(this.rng()), onlooker: true });
+    }
+  }
+
+  /** One step of a knockdown. Returns true when the person should leave the simulation. */
+  private updateKnock(i: number, dt: number, ctx: StepContext, p: PlayerInput): boolean {
+    this.kT[i] += dt;
+    this.kAge[i] += dt;
+    const sev = this.kSev[i];
+    const smp = knockAt(sev, this.seed[i], this.kT[i], this.ks);
+    if (smp.phase === KP.done || this.kAge[i] > MAX_KNOCK * 2) return this.endKnock(i, ctx);
+    const m = knockMotion(sev, smp);
+    this.vx[i] = this.kVX[i] * m; this.vz[i] = this.kVZ[i] * m;
+    this.x[i] += this.vx[i] * dt; this.z[i] += this.vz[i] * dt;
+    const sp = hyp(this.vx[i], this.vz[i]);
+    // Flying into people bowls them over too.
+    if (sp > 2.2 && this.kChain[i] < MAX_CHAIN && (smp.phase === KP.fly || smp.phase === KP.slide || smp.phase === KP.stumble)) {
+      const ux = this.vx[i] / sp, uz = this.vz[i] / sp;
+      for (let j = 0; j < this.n; j++) {
+        if (j === i || this.state[j] === ST.knock || this.kCool[j] > 0) continue;
+        const dx = this.x[j] - this.x[i], dz = this.z[j] - this.z[i];
+        if (dx > 0.62 || dx < -0.62 || dz > 0.62 || dz < -0.62 || dx * dx + dz * dz > 0.62 * 0.62) continue;
+        if (dx * ux + dz * uz < -0.1) continue;
+        this.knock(j, Math.min(1, sp / 8.5) * 0.7, ux, uz, this.kChain[i] + 1, false);
+        // The flyer loses much of their speed to the pin.
+        this.kVX[i] *= 0.6; this.kVZ[i] *= 0.6;
+      }
+    }
+    // A cyclist walks back to the bike once up.
+    if (this.kind[i] !== KIND.walker && smp.phase >= KP.rise) {
+      const k = Math.min(1, dt * 2.5);
+      this.x[i] += (this.kbX[i] - this.x[i]) * k; this.z[i] += (this.kbZ[i] - this.z[i]) * k;
+    }
+    // Brushing off and telling the rider what they think, facing them.
+    if (smp.phase === KP.brush || smp.phase === KP.react) {
+      const want = Math.atan2(-(p.x - this.x[i]), -(p.z - this.z[i]));
+      this.yaw[i] += wrapAngle(want - this.yaw[i]) * Math.min(1, dt * 4);
+    }
+    if (smp.phase === KP.react && this.kSaid[i] === 0) {
+      this.kSaid[i] = 1;
+      this.chaos?.events.push({ type: 'shout', x: this.x[i], y: this.y[i], z: this.z[i], id: this.id[i], sev, chain: 0, air: false, crowd: 0, bike: this.kind[i] !== KIND.walker, word: shoutFor(this.seed[i]) });
+    }
+    return false;
+  }
+
+  /** Up again: back to the ride, the chat, or a fresh walk from here. Returns true when they leave instead. */
+  private endKnock(i: number, ctx: StepContext): boolean {
+    this.vx[i] = 0; this.vz[i] = 0;
+    this.kT[i] = 0; this.kAge[i] = 0; this.kSpin[i] = 0;
+    if (this.kind[i] !== KIND.walker) {
+      this.x[i] = this.kbX[i]; this.z[i] = this.kbZ[i]; this.yaw[i] = this.kbYaw[i];
+      this.state[i] = ST.walk;
+      return !this.routes[i];
+    }
+    const gr = this.groups.get(this.group[i]);
+    if (this.prevState[i] === ST.chat && gr && this.time < gr.until && this.time < this.leaveAt[i]) { this.state[i] = ST.chat; return false; }
+    this.freeSeat(i);
+    this.leave(i, ctx);
+    if (this.state[i] === ST.walk) return false;
+    // Nowhere to walk to from here (rare): carry on along the old route if there is one, else leave.
+    if (this.routes[i]) { this.state[i] = ST.walk; return false; }
+    return true;
   }
 
   private updateChat(i: number, dt: number, ctx: StepContext): void {
@@ -1369,7 +1781,7 @@ export class PeopleSim {
     const ca = clamp(cs - r.cum[kc], 0, r.len[kc]);
     const toEnd = r.cum[r.n - 1] - s;
     const latMax = r.lat[kc];
-    let latWant = clamp(this.lat[i], -latMax, latMax) + this.dodge[i];
+    let latWant = this.latFor(i, latMax) + this.dodge[i];
     latWant = clamp(latWant, -latMax - 0.25, latMax + 0.25) * Math.min(1, toEnd / 3);
     let tx = r.px[kc] + r.ux[kc] * ca - r.uz[kc] * latWant;
     let tz = r.pz[kc] + r.uz[kc] * ca + r.ux[kc] * latWant;
@@ -1455,12 +1867,12 @@ export class PeopleSim {
         }
       }
     }
-    // The player: a wider berth, more if they're running or riding.
+    // The player: a wider berth, more if they're running or riding. (Scooter Chaos: they notice the scooter late.)
     {
       const dx = p.x - x, dz = p.z - z;
-      if (dP < 6) {
+      if (dP < (this.chaos ? 2.0 : 6)) {
         const pSpeed = hyp(p.vx, p.vz);
-        const R = 0.78 + (pSpeed > 2.5 ? 0.35 : 0) + (p.onBike ? 0.5 : 0);
+        const R = this.chaos ? 0.4 : 0.78 + (pSpeed > 2.5 ? 0.35 : 0) + (p.onBike ? 0.5 : 0);
         if (dP < R && dP > 1e-4) {
           const push = (R - dP) / R;
           sepX -= (dx / dP) * push * 2.2; sepZ -= (dz / dP) * push * 2.2;
@@ -1593,7 +2005,7 @@ export class PeopleSim {
   /** Keeps a person inside the corridor of the route segment they are on (or the next/previous one). */
   private clampCorridor(i: number): void {
     const r = this.routes[i];
-    if (!r || this.state[i] === ST.chat || this.state[i] === ST.sit) return;
+    if (!r || this.state[i] === ST.chat || this.state[i] === ST.sit || this.state[i] === ST.knock) return;
     const k = Math.min(this.seg[i], r.n - 2);
     if (k < 0) return;
     const x = this.x[i], z = this.z[i];
@@ -1663,6 +2075,8 @@ export class PeopleSim {
   }
 
   private updateLook(i: number, dt: number, p: PlayerInput, dP: number, pSpeed: number): void {
+    if (this.pointT[i] > 0) this.pointT[i] = Math.max(0, this.pointT[i] - dt);
+    if (this.state[i] === ST.knock) { this.headYaw[i] = 0; return; }
     if (this.kind[i] !== KIND.walker) { this.headYaw[i] *= Math.max(0, 1 - dt * 3); return; }
     // Glance at the player when they come close (more so when they run or ride at people).
     if (dP < 4.5 && this.lookT[i] <= 0 && (pSpeed > 1.8 || dP < 2.2) && this.timer[i] <= 0) {

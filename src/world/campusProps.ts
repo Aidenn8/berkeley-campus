@@ -84,9 +84,10 @@ export function bikeParked(rack: number, slot: number, hours: number): boolean {
 
 export type PropKind =
   | 'bin' | 'binTrio' | 'bike' | 'clubA' | 'clubB' | 'clubC' | 'cafeRound' | 'cafeUmbrella' | 'cafeSquare'
-  | 'kiosk' | 'newsBoxes' | 'artStack' | 'artRing' | 'artTwist' | 'artOrb' | 'artBear' | 'artLantern';
+  | 'kiosk' | 'newsBoxes' | 'artStack' | 'artRing' | 'artTwist' | 'artOrb' | 'artBear' | 'artLantern'
+  | 'vendorA' | 'vendorB' | 'banner';
 
-export type PropRule = 'always' | 'club' | 'bike';
+export type PropRule = 'always' | 'club' | 'bike' | 'vendor';
 
 export interface PropItem {
   kind: PropKind;
@@ -133,6 +134,27 @@ export const BIN_COLORS = [0x2f4a35, 0x26302b, 0x37403a];
 export const BIKE_COLORS = [0x1d1f22, 0x1d1f22, 0xe8e6e0, 0xa7adb3, 0xb3261e, 0x2952a3, 0x1f7a7a, 0x3f7a35, 0xe0b53a, 0xd8662a, 0x23345e, 0x6b6d45, 0x8c2f5a];
 export const BANNER_COLORS = [0x1d4f91, 0xc8102e, 0x2e8540, 0xf2b705, 0x6a2c91, 0xe36c0a, 0x00838f, 0xd63384, 0x111111, 0x4a7f2c];
 export const UMBRELLA_COLORS = [0xe9e1cc, 0x2f5d3a, 0x8f2d2a];
+/** Telegraph street-vendor umbrellas: faded market colours (no names or logos). */
+export const VENDOR_COLORS = [0x2f6db0, 0xc8402e, 0xe0b53a, 0x2e8a6a, 0x7a3d8f, 0xe8e2d0, 0xd8662a];
+/** Lamp-post banner colours: Berkeley blue and gold, alternating by post (plain cloth, no lettering). */
+export const LAMP_BANNER_COLORS = [0x23407a, 0xe0a91c];
+
+/**
+ * Telegraph Avenue's east sidewalk, Bancroft to Dwight: the shop front line (OSM building edge) the vendor
+ * stalls stand off, kerb side. Point a and the unit direction along it, normal toward the street.
+ */
+export const TELEGRAPH_VENDORS = { ax: -105.95, az: 380.58, dx: 0.1688, dz: 0.9856, nx: -0.9856, nz: 0.1692, s0: 6, s1: 150, step: 6.5, out: 3.4 } as const;
+
+/** Is a street vendor out? Daytime most days (set up ~10:00 to 11:00, packed away ~17:30 to 19:00), fewer on Mondays. */
+export function vendorOut(weekday: number, hours: number, h: number): boolean {
+  if (weekday === 1 && h > 0.6) return false;
+  return hours >= 10 + h && hours < 17.5 + 1.5 * hash1(Math.floor(h * 1e6) + 3);
+}
+
+/** Lamps that carry banners: on campus (not the city streets), every other post or so. */
+export function bannerLamp(x: number, z: number, i: number): boolean {
+  return x > -420 && x < 560 && z > -330 && z < 300 && hash1(i * 613 + 7) < 0.55;
+}
 export const ART_COLORS: Record<ArtKind, number[]> = {
   artBear: [0x6e5232, 0x5f4a30],
   artLantern: [0xffffff],
@@ -238,7 +260,8 @@ export function planCampusProps(src: PropSource, env: PropEnv): PropItem[] {
     const y = env.heightAt(x, z);
     items.push({
       kind, x, y, z, yaw, color: BANNER_COLORS[Math.floor(hash1(i * 977 + 19) * BANNER_COLORS.length)], big: true, rule: 'club', h, slot: i,
-      collider: box(x, y, z, yaw, 0.95, 0.39, 0.45, false),
+      // Up to the top of the tri-fold board, so the follow camera never noses into it.
+      collider: box(x, y, z, yaw, 0.95, kind === 'clubB' ? 0.7 : 0.39, 0.45, false),
     });
   });
   for (const [u, v, kind] of [[-46.5, -66, 'kiosk'], [-20.8, -33, 'kiosk'], [-47.5, -77.5, 'newsBoxes']] as const) {
@@ -294,6 +317,36 @@ export function planCampusProps(src: PropSource, env: PropEnv): PropItem[] {
     }
   }
 
+  // ---- Telegraph street vendors: stalls with market umbrellas along the kerb ----------------------------------
+  {
+    const T = TELEGRAPH_VENDORS;
+    for (let s = T.s0, i = 0; s <= T.s1; s += T.step, i++) {
+      const h = hash1(i * 4241 + 77);
+      if (h < 0.3) continue;
+      const x0 = T.ax + T.dx * s + T.nx * T.out, z0 = T.az + T.dz * s + T.nz * T.out;
+      const sp = spot(x0, z0, 1.0, 0.6);
+      if (!sp) continue;
+      const [x, z] = sp;
+      const y = env.heightAt(x, z);
+      // Facing the shop fronts, so shoppers stand between the table and the windows.
+      const yaw = Math.atan2(-T.nx, -T.nz);
+      items.push({
+        kind: hash1(i * 4241 + 79) < 0.5 ? 'vendorA' : 'vendorB', x, y, z, yaw,
+        color: VENDOR_COLORS[Math.floor(hash1(i * 4241 + 81) * VENDOR_COLORS.length)], big: true, rule: 'vendor', h: hash1(i * 4241 + 83), slot: i,
+        collider: box(x, y, z, yaw, 0.95, 0.4, 0.45, false),
+      });
+    }
+  }
+
+  // ---- banners on campus lamp posts ---------------------------------------------------------------------------
+  src.points.lamps.forEach(([x, z], i) => {
+    if (!bannerLamp(x, z, i)) return;
+    items.push({
+      kind: 'banner', x, y: env.heightAt(x, z) - 0.05, z, yaw: hash1(i * 613 + 9) * Math.PI * 2,
+      color: LAMP_BANNER_COLORS[Math.floor(hash1(i * 613 + 11) * 2)], big: true, rule: 'always', h: 0, slot: 0,
+    });
+  });
+
   // ---- public art ----------------------------------------------------------------------------------------------
   // Named animal sculptures (the campus has many bears) get a generic bronze animal; stone lanterns a lantern;
   // everything else a generic abstract piece. None copies a particular work's form.
@@ -327,6 +380,7 @@ export function artKind(name: string | undefined, i: number): ArtKind {
 export function propShown(it: Pick<PropItem, 'rule' | 'h' | 'slot'>, weekday: number, hours: number, day = 0): boolean {
   if (it.rule === 'club') return clubTableOut(weekday, hours, it.h, day);
   if (it.rule === 'bike') return bikeParked(it.h, it.slot, hours);
+  if (it.rule === 'vendor') return vendorOut(weekday, hours, it.h);
   return true;
 }
 
@@ -685,6 +739,71 @@ function lanternModel(): THREE.BufferGeometry {
   return model(parts);
 }
 
+/**
+ * Street-vendor stall: a folding table under a market umbrella (painted), with goods (A: jewellery trays and a
+ * rack of tie-dye shirts; B: stacked prints and stickers on a board), a stool and a crate behind.
+ */
+function vendorModel(variant: 'A' | 'B'): THREE.BufferGeometry {
+  const parts: Part[] = [];
+  const W = 1.8, D = 0.75, H = 0.74;
+  const cloth = variant === 'A' ? 0x2b2b30 : 0x6b2f2a;
+  parts.push([boxAt(W + 0.04, 0.02, D + 0.04, 0, H + 0.01, 0), cloth]);
+  parts.push([boxAt(W + 0.04, H - 0.1, 0.012, 0, (H - 0.1) / 2 + 0.1, D / 2 + 0.02), cloth]);
+  for (const sx of [-1, 1]) parts.push([boxAt(0.03, H, 0.03, sx * (W / 2 - 0.08), H / 2, -D / 2 + 0.06), 0x6a6d70]);
+  const goods = [0xd8662a, 0x2f6db0, 0xe0b53a, 0x2e8a6a, 0xc8402e, 0x7a3d8f, 0xf2efe8, 0x23345e];
+  if (variant === 'A') {
+    // Jewellery trays: dark velvet with bright dots of beads.
+    for (let t = 0; t < 3; t++) {
+      const tx = -0.6 + t * 0.6;
+      parts.push([boxAt(0.5, 0.04, 0.4, tx, H + 0.04, 0.12), 0x1d1f3a]);
+      for (let k = 0; k < 6; k++) parts.push([boxAt(0.05, 0.02, 0.05, tx - 0.18 + (k % 3) * 0.18, H + 0.07, 0.02 + Math.floor(k / 3) * 0.2), goods[(t * 3 + k) % goods.length]]);
+    }
+    // Tie-dye shirts on a rack at the side: hanging panels in bright mixes.
+    const rx = W / 2 + 0.45;
+    for (const sz of [-1, 1]) parts.push([rod([rx, 0, sz * 0.4], [rx, 1.75, sz * 0.4], 0.015, 4), 0x8a8d90]);
+    parts.push([rod([rx, 1.75, -0.42], [rx, 1.75, 0.42], 0.015, 4), 0x8a8d90]);
+    for (let k = 0; k < 5; k++) {
+      const z = -0.32 + k * 0.16;
+      parts.push([boxAt(0.5, 0.62, 0.02, rx, 1.38, z, 0, Math.PI / 2), goods[(k * 3 + 1) % goods.length]]);
+      parts.push([boxAt(0.3, 0.2, 0.022, rx, 1.42, z, 0, Math.PI / 2), goods[(k * 5 + 4) % goods.length]]);
+    }
+  } else {
+    // Prints in a browse bin, a tilted board of stickers and badges.
+    parts.push([boxAt(0.7, 0.22, 0.45, -0.45, H + 0.12, 0.05), 0x8a6a44]);
+    for (let k = 0; k < 5; k++) parts.push([boxAt(0.62, 0.3, 0.01, -0.45, H + 0.2, -0.1 + k * 0.07, -0.25), goods[k % goods.length]]);
+    parts.push([boxAt(0.8, 0.55, 0.03, 0.45, H + 0.3, -0.05, -0.5), 0xe8e4da]);
+    for (let k = 0; k < 12; k++) parts.push([boxAt(0.1, 0.1, 0.01, 0.2 + (k % 4) * 0.17, H + 0.18 + Math.floor(k / 4) * 0.12, 0.0 + Math.floor(k / 4) * 0.055, -0.5), goods[(k * 7) % goods.length]]);
+  }
+  // Umbrella: a pole through the table and a wide eight-panel canopy (painted).
+  parts.push([cylAt(0.025, 0.025, 2.4, -0.1, 0, -0.1, 6, true), 0xd8d4c8]);
+  const canopy = new THREE.ConeGeometry(1.35, 0.5, 8, 1, true);
+  canopy.translate(-0.1, 2.35, -0.1);
+  parts.push([canopy, 0xffffff, 1]);
+  const under = new THREE.ConeGeometry(1.35, 0.5, 8, 1, true);
+  under.scale(-1, 1, 1);
+  under.translate(-0.1, 2.35, -0.1);
+  parts.push([under, 0xc8c8c8, 1]);
+  // Stool and a crate behind the table.
+  parts.push([cylAt(0.17, 0.17, 0.04, 0.3, 0.6, -D / 2 - 0.45, 10), 0x3a3d40]);
+  parts.push([cylAt(0.02, 0.02, 0.6, 0.3, 0, -D / 2 - 0.45, 4, true), 0x8a8d90]);
+  parts.push([boxAt(0.5, 0.32, 0.36, -0.5, 0.16, -D / 2 - 0.4), 0x2a5aa0]);
+  return model(parts);
+}
+
+/** A pair of plain cloth banners on brackets either side of a lamp post (painted Berkeley blue or gold). */
+function bannerModel(): THREE.BufferGeometry {
+  const parts: Part[] = [];
+  const y0 = 2.35, y1 = 3.55;
+  for (const sx of [-1, 1]) {
+    parts.push([rod([sx * 0.06, y1 + 0.05, 0], [sx * 0.62, y1 + 0.05, 0], 0.014, 4), 0x1e2124]);
+    parts.push([rod([sx * 0.06, y0 + 0.05, 0], [sx * 0.62, y0 + 0.05, 0], 0.014, 4), 0x1e2124]);
+    // The cloth, a hair off the brackets, with a pale band near the foot (no lettering).
+    parts.push([boxAt(0.52, y1 - y0, 0.012, sx * 0.36, (y0 + y1) / 2, 0), 0xffffff, 1]);
+    parts.push([boxAt(0.52, 0.07, 0.014, sx * 0.36, y0 + 0.2, 0), 0xf1ece0]);
+  }
+  return model(parts);
+}
+
 export function propModels(): Record<PropKind, THREE.BufferGeometry> {
   return {
     bin: binModel(), binTrio: binTrioModel(), bike: bikeModel(),
@@ -693,6 +812,7 @@ export function propModels(): Record<PropKind, THREE.BufferGeometry> {
     kiosk: kioskModel(), newsBoxes: newsBoxesModel(),
     artStack: artModel('artStack'), artRing: artModel('artRing'), artTwist: artModel('artTwist'), artOrb: artModel('artOrb'),
     artBear: bearModel(), artLantern: lanternModel(),
+    vendorA: vendorModel('A'), vendorB: vendorModel('B'), banner: bannerModel(),
   };
 }
 

@@ -29,8 +29,8 @@ export interface RenderTier {
 
 export const RENDER_TIERS: Record<Quality, RenderTier> = {
   low: { near: 38, far: 260, nearTris: 45000, shadows: false },
-  medium: { near: 65, far: 380, nearTris: 80000, shadows: true },
-  high: { near: 95, far: 520, nearTris: 115000, shadows: true },
+  medium: { near: 65, far: 380, nearTris: 105000, shadows: true },
+  high: { near: 95, far: 520, nearTris: 150000, shadows: true },
 };
 
 const CAP: Record<VehicleKind, number> = { sedan: 90, hatch: 60, suv: 90, pickup: 40, van: 40, truck: 16, bus: 8, bus18: 6 };
@@ -42,6 +42,10 @@ export interface VehicleUniforms {
   uBrake: { value: number };
   uInd: { value: number };
   uSignGlow: { value: number };
+  /** Daylight seen through the glass. */
+  uSee: { value: number };
+  /** Bus cabin lights. */
+  uCabin: { value: number };
 }
 
 const VERT_PARS = /* glsl */ `
@@ -49,11 +53,16 @@ attribute vec4 aPart;
 attribute float aHubX;
 attribute vec3 aPaint;
 attribute vec4 aState;
+attribute vec2 aUv;
 uniform float uJointZ;
 flat varying float vPart;
 flat varying vec4 vState;
+// Glass interiors: the point and the camera in the vehicle's own frame, and the interior tag.
+varying vec3 vVehL;
+flat varying vec3 vVehCam;
+flat varying vec3 vVehInt;
+flat varying vec2 vVehBC;
 #ifdef VEH_SIGN
-attribute vec2 aUv;
 attribute float aRow;
 varying vec2 vSignUv;
 flat varying float vRow;
@@ -89,6 +98,158 @@ void vehBend(inout vec3 p, bool isN) {
 }
 `;
 
+/**
+ * Simple interiors seen through the glass, traced analytically per glass fragment in the vehicle's frame: the
+ * cabin shell (headliner, floor, door panels, and the windows on the far side showing daylight), seats with
+ * headrests, a driver in moving vehicles, some passengers (picked per vehicle), and on buses rows of seats both
+ * sides, yellow handrails and stanchions. Interior tag (from the model): x = code * 10 + cabin half width
+ * (code 1 car with two rows, 4 one row, 2 bus unit with the driver, 3 bus unit without), y = front-row z (bus:
+ * first seat row z), z = head height (bus: last seat row z); bc = belt and ceiling heights.
+ */
+const INTERIOR = /* glsl */ `
+float vhSph(vec3 ro, vec3 rd, vec3 c, float r) {
+  vec3 oc = ro - c;
+  float b = dot(oc, rd);
+  float h = b * b - dot(oc, oc) + r * r;
+  if (h < 0.0) return 1e4;
+  float t = -b - sqrt(h);
+  return t > 0.0 ? t : 1e4;
+}
+float vhBox(vec3 ro, vec3 rd, vec3 c, vec3 hs) {
+  vec3 m = 1.0 / rd;
+  vec3 n = m * (ro - c);
+  vec3 k = abs(m) * hs;
+  vec3 t1 = -n - k, t2 = -n + k;
+  float tn = max(max(t1.x, t1.y), t1.z), tf = min(min(t2.x, t2.y), t2.z);
+  return (tn > tf || tn < 0.0) ? 1e4 : tn;
+}
+/** Vertical (axis y) or lengthwise (axis z) bar of radius r through c. */
+float vhBarY(vec3 ro, vec3 rd, vec2 c, float r) {
+  vec2 o = ro.xz - c, d = rd.xz;
+  float a = dot(d, d), b = dot(o, d), h = b * b - a * (dot(o, o) - r * r);
+  if (h < 0.0) return 1e4;
+  float t = (-b - sqrt(h)) / a;
+  return t > 0.0 ? t : 1e4;
+}
+float vhBarZ(vec3 ro, vec3 rd, vec2 c, float r) {
+  vec2 o = ro.xy - c, d = rd.xy;
+  float a = dot(d, d), b = dot(o, d), h = b * b - a * (dot(o, o) - r * r);
+  if (h < 0.0) return 1e4;
+  float t = (-b - sqrt(h)) / a;
+  return t > 0.0 ? t : 1e4;
+}
+float vhH(float n) { return fract(sin(n * 91.713 + 1.37) * 43758.5453); }
+vec3 vhShirt(float h) {
+  if (h < 0.18) return vec3(0.015, 0.02, 0.06);
+  if (h < 0.3) return vec3(0.3, 0.025, 0.02);
+  if (h < 0.44) return vec3(0.5, 0.5, 0.48);
+  if (h < 0.55) return vec3(0.03, 0.1, 0.04);
+  if (h < 0.7) return vec3(0.012);
+  if (h < 0.8) return vec3(0.5, 0.3, 0.04);
+  if (h < 0.9) return vec3(0.08, 0.16, 0.35);
+  return vec3(0.18, 0.06, 0.2);
+}
+vec3 vhSkin(float h) { return mix(vec3(0.6, 0.38, 0.26), vec3(0.08, 0.04, 0.022), h); }
+void vhPerson(vec3 ro, vec3 rd, vec3 head, float id, inout float t, inout vec3 col, inout float see) {
+  float th = vhSph(ro, rd, head, 0.105);
+  if (th < t) {
+    t = th; see = 0.0;
+    vec3 p = ro + rd * th - head;
+    // Hair over the top and back of the head.
+    col = (p.y > 0.03 || p.z > 0.04) ? vec3(0.012, 0.008, 0.006) + vec3(0.12, 0.07, 0.02) * step(0.8, vhH(id + 5.3)) : vhSkin(vhH(id + 3.1));
+  }
+  float tb = vhSph(ro, rd, head + vec3(0.0, -0.3, 0.05), 0.19);
+  if (tb < t) { t = tb; see = 0.0; col = vhShirt(vhH(id + 7.7)); }
+}
+void vhObj(float tt, vec3 c, inout float t, inout vec3 col, inout float see) {
+  if (tt < t) { t = tt; col = c; see = 0.0; }
+}
+void vehInterior(vec3 ro, vec3 rd, vec3 tag, vec2 bc, float seed, bool occ, out vec3 col, out float see) {
+  float code = floor(tag.x / 10.0 + 0.001);
+  float hw = tag.x - code * 10.0;
+  float z0 = tag.y, zy = tag.z;
+  float belt = bc.x, ceilY = bc.y;
+  bool bus = code > 1.5 && code < 3.5;
+  rd += vec3(1e-5);
+  float t = 1e4;
+  col = vec3(0.02);
+  see = 0.0;
+  float floorY = bus ? 0.42 : zy - 0.8;
+  // Shell: far side wall (its windows show daylight), headliner and floor, front and back.
+  float tx = ((rd.x > 0.0 ? hw : -hw) - ro.x) / rd.x;
+  if (tx > 0.0) {
+    t = tx;
+    float y = ro.y + rd.y * tx;
+    see = step(belt + 0.04, y) * step(y, ceilY - 0.07);
+    col = vec3(0.03, 0.03, 0.035) * (1.0 - see);
+  }
+  float ty = ((rd.y > 0.0 ? ceilY : floorY) - ro.y) / rd.y;
+  if (ty > 0.0 && ty < t) { t = ty; see = 0.0; col = rd.y > 0.0 ? (bus ? vec3(0.45, 0.45, 0.43) : vec3(0.12, 0.115, 0.11)) : vec3(0.012); }
+  float zF = bus ? (code < 2.5 ? z0 - 2.8 : z0 - 0.4) : z0 - 0.8;
+  float zB = bus ? zy + 0.55 : z0 + (code > 3.5 ? 0.42 : 1.3);
+  float tz = ((rd.z > 0.0 ? zB : zF) - ro.z) / rd.z;
+  if (tz > 0.0 && tz < t) {
+    t = tz;
+    float y = ro.y + rd.y * tz;
+    float open = bus ? (rd.z < 0.0 && code < 2.5 ? step(1.15, y) : 0.0) : step(belt + 0.06, y) * step(y, ceilY - 0.08);
+    see = open;
+    col = (bus ? vec3(0.12, 0.12, 0.13) : vec3(0.012)) * (1.0 - open);
+  }
+  if (!bus) {
+    float sx = hw * 0.5;
+    vec3 seatCol = mix(vec3(0.018, 0.018, 0.02), vec3(0.25, 0.18, 0.11), step(0.72, vhH(seed * 3.7)));
+    for (int r = 0; r < 2; r++) {
+      if (r == 1 && code > 3.5) break;
+      float zr = z0 + float(r) * 0.86;
+      for (int s = 0; s < 2; s++) {
+        float x = s == 0 ? -sx : sx;
+        vhObj(vhBox(ro, rd, vec3(x, zy - 0.32, zr + 0.2), vec3(0.23, 0.3, 0.07)), seatCol, t, col, see);
+        vhObj(vhBox(ro, rd, vec3(x, zy + 0.03, zr + 0.22), vec3(0.12, 0.08, 0.05)), seatCol, t, col, see);
+        float id = seed * 17.0 + float(r * 2 + s);
+        bool sit = occ && ((r == 0 && s == 0) || vhH(id) > (r == 0 ? 0.55 : 0.8));
+        if (sit) vhPerson(ro, rd, vec3(x, zy, zr), id, t, col, see);
+      }
+    }
+    // Steering wheel and dashboard top.
+    vhObj(vhBox(ro, rd, vec3(-sx, zy - 0.3, z0 - 0.42), vec3(0.17, 0.17, 0.025)), vec3(0.01), t, col, see);
+    vhObj(vhBox(ro, rd, vec3(0.0, belt - 0.02, z0 - 0.68), vec3(hw, 0.08, 0.14)), vec3(0.015), t, col, see);
+  } else {
+    float pitch = 0.8;
+    vec3 seatCol = vec3(0.025, 0.04, 0.11);
+    vec3 yel = vec3(0.6, 0.38, 0.015);
+    for (int si = 0; si < 2; si++) {
+      float sgn = si == 0 ? -1.0 : 1.0;
+      float xs = sgn * (hw - 0.48);
+      float tp = (xs - ro.x) / rd.x;
+      float zc = ro.z + rd.z * max(tp, 0.0);
+      float i0 = floor((zc - z0) / pitch);
+      for (int k = -1; k <= 1; k++) {
+        float i = i0 + float(k);
+        float zr = z0 + (i + 0.5) * pitch;
+        if (zr < z0 || zr > zy) continue;
+        vhObj(vhBox(ro, rd, vec3(xs, 1.13, zr + 0.24), vec3(0.44, 0.3, 0.05)), seatCol, t, col, see);
+        for (int sl = 0; sl < 2; sl++) {
+          float id = seed * 31.0 + i * 2.0 + float(sl) + sgn * 101.0;
+          if (vhH(id) > 0.55) vhPerson(ro, rd, vec3(xs + (sl == 0 ? -0.22 : 0.22), 1.8, zr - 0.04), id, t, col, see);
+        }
+        if (mod(i, 3.0) < 0.5) {
+          float tb = vhBarY(ro, rd, vec2(sgn * (hw - 1.0), zr + 0.32), 0.022);
+          float yb = ro.y + rd.y * tb;
+          if (yb > floorY && yb < ceilY) vhObj(tb, yel, t, col, see);
+        }
+      }
+      vhObj(vhBarZ(ro, rd, vec2(sgn * (hw - 0.62), ceilY - 0.2), 0.02), yel, t, col, see);
+    }
+    if (code < 2.5) {
+      vhObj(vhBox(ro, rd, vec3(0.0, 0.98, zF + 0.32), vec3(hw, 0.14, 0.28)), vec3(0.018), t, col, see);
+      vec3 dh = vec3(-(hw - 0.62), 1.92, z0 - 1.95);
+      vhObj(vhBox(ro, rd, dh + vec3(0.0, -0.4, 0.24), vec3(0.26, 0.34, 0.06)), vec3(0.02), t, col, see);
+      if (occ) vhPerson(ro, rd, dh, seed * 13.0 + 0.5, t, col, see);
+    }
+  }
+}
+`;
+
 const FRAG_PARS = /* glsl */ `
 uniform float uHead;
 uniform float uTail;
@@ -96,14 +257,21 @@ uniform float uBrake;
 uniform float uInd;
 uniform float uVehTime;
 uniform float uSignGlow;
+uniform float uSee;
+uniform float uCabin;
 flat varying float vPart;
 flat varying vec4 vState;
+varying vec3 vVehL;
+flat varying vec3 vVehCam;
+flat varying vec3 vVehInt;
+flat varying vec2 vVehBC;
 #ifdef VEH_SIGN
 uniform sampler2D uSign;
 uniform float uRows;
 varying vec2 vSignUv;
 flat varying float vRow;
 #endif
+${INTERIOR}
 `;
 
 const EMIT = /* glsl */ `
@@ -118,6 +286,14 @@ const EMIT = /* glsl */ `
     float side = vp == 5 ? -1.0 : 1.0;
     float blink = step(0.5, fract(uVehTime * 1.4 + fract(vState.y) * 2.3));
     totalEmissiveRadiance += vec3(1.0, 0.42, 0.03) * (abs(ind - side) < 0.5 ? 1.0 : 0.0) * blink * uInd;
+  }
+  else if (vp == 2) {
+    // Glass: daylight through the far windows, a soft sky sheen that grows at grazing angles, and lit bus
+    // cabins at night.
+    float fres = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 3.0);
+    totalEmissiveRadiance += vehSee * vec3(0.06, 0.075, 0.09) * uSee;
+    totalEmissiveRadiance += vec3(0.3, 0.37, 0.46) * (0.035 + 0.12 * fres) * uSee * vehGlass;
+    totalEmissiveRadiance += vehAlb * vehBusCab * uCabin;
   }
 #ifdef VEH_SIGN
   else if (vp == 8) {
@@ -138,10 +314,28 @@ function vehicleMaterial(engine: Engine, u: VehicleUniforms, jointZ: number, sig
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\n${VERT_PARS}`)
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvehBend(objectNormal, true);')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvehBend(transformed, false);')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vVehL = transformed;
+        vehBend(transformed, false);
+        {
+          // The camera in the vehicle's frame (instances are rigid, far shapes scaled).
+          mat4 vm = modelMatrix * instanceMatrix;
+          vec3 d = cameraPosition - vm[3].xyz;
+          vec3 c = vec3(dot(d, vm[0].xyz) / dot(vm[0].xyz, vm[0].xyz), dot(d, vm[1].xyz) / dot(vm[1].xyz, vm[1].xyz), dot(d, vm[2].xyz) / dot(vm[2].xyz, vm[2].xyz));
+          if (aPart.y > 2.5) {
+            // Articulated rear unit: undo its turn about the joint for the camera instead.
+            float a = -aState.w;
+            float cc = cos(a), sn = sin(a);
+            vec2 q = c.xz - vec2(0.0, uJointZ);
+            c.xz = vec2(cc * q.x + sn * q.y, -sn * q.x + cc * q.y) + vec2(0.0, uJointZ);
+          }
+          vVehCam = c;
+        }`)
       .replace('#include <color_vertex>', `#include <color_vertex>
         vPart = aPart.x;
         vState = aState;
+        vVehInt = vec3(aPart.z, aPart.w, aHubX);
+        vVehBC = aUv;
         if (aPart.x < 0.5) vColor.rgb = aPaint;
         #ifdef VEH_SIGN
         vSignUv = aUv;
@@ -149,44 +343,75 @@ function vehicleMaterial(engine: Engine, u: VehicleUniforms, jointZ: number, sig
         #endif`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG_PARS}`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\nint vp = int(vPart + 0.5);')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        int vp = int(vPart + 0.5);
+        float vehSee = 0.0, vehBusCab = 0.0, vehGlass = 0.0;
+        vec3 vehAlb = vec3(0.0);
+        if (vp == 2) {
+          vehGlass = 1.0;
+          float code = floor(vVehInt.x / 10.0 + 0.001);
+          if (code > 0.5) {
+            vehInterior(vVehL, normalize(vVehL - vVehCam), vVehInt, vVehBC, fract(vState.y) * 7.31 + 0.17, vState.x > -0.5, vehAlb, vehSee);
+            // Tinted glass over the interior.
+            diffuseColor.rgb = vehAlb * vec3(0.42, 0.46, 0.48);
+            vehBusCab = (code > 1.5 && code < 3.5) ? 1.0 : 0.0;
+          }
+        }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         if (vp == 0) roughnessFactor = 0.36;
-        else if (vp == 2) roughnessFactor = 0.07;
+        else if (vp == 2) roughnessFactor = 0.08;
         else if (vp == 7) roughnessFactor = 0.85;
         else if (vp >= 3) roughnessFactor = 0.5;`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
-        metalnessFactor = vp == 0 ? 0.12 : vp == 2 ? 0.65 : 0.04;`)
+        metalnessFactor = vp == 0 ? 0.12 : vp == 2 ? (vVehInt.x > 5.0 ? 0.0 : 0.5) : 0.04;`)
       .replace('#include <emissivemap_fragment>', EMIT);
   };
-  m.customProgramCacheKey = () => (sign ? 'veh-bus-1' : 'veh-1');
+  m.customProgramCacheKey = () => (sign ? 'veh-bus-2' : 'veh-2');
   return m;
 }
 
-/** Amber LED route numbers, one row per route, on black. */
-function signTexture(refs: string[]): { tex: THREE.Texture; rows: number; row: Map<string, number> } {
-  const rows = Math.max(1, refs.length);
-  const w = 256, h = 48;
+/** Short destination for a sign from a stop name: "Shattuck Avenue & Dwight Way" → "SHATTUCK". */
+export function signDestination(stop: string | undefined): string {
+  if (!stop) return 'BERKELEY';
+  const first = stop.split('&')[0].trim();
+  const words = first.split(/\s+/).filter((w) => !/^(street|st|avenue|ave|way|road|rd|drive|dr|boulevard|blvd)$/i.test(w));
+  const out = (words.length ? words : first.split(/\s+/)).join(' ').toUpperCase();
+  return out.length > 14 ? out.slice(0, 14).trim() : out;
+}
+
+/** Amber LED destination signs, one row per route (number, then where it is going), on black. */
+function signTexture(routes: { ref: string; dest: string }[]): { tex: THREE.Texture; rows: number } {
+  const rows = Math.max(1, routes.length);
+  const w = 512, h = 64;
   const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-  const row = new Map<string, number>();
-  refs.forEach((r, i) => row.set(r, i));
-  if (!canvas) return { tex: new THREE.Texture(), rows, row };
+  if (!canvas) return { tex: new THREE.Texture(), rows };
   canvas.width = w;
   canvas.height = h * rows;
   const g = canvas.getContext('2d')!;
   g.fillStyle = '#000';
   g.fillRect(0, 0, w, h * rows);
-  refs.forEach((r, i) => {
+  routes.forEach(({ ref, dest }, i) => {
+    const y = h * i + h * 0.54;
     g.fillStyle = '#ffb22e';
-    g.font = `bold ${Math.round(h * 0.78)}px "Source Sans 3 Variable", "Arial Narrow", sans-serif`;
-    g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(r, w / 2, h * i + h * 0.54);
+    g.textAlign = 'left';
+    g.font = `bold ${Math.round(h * 0.78)}px "Source Sans 3 Variable", "Arial Narrow", sans-serif`;
+    g.fillText(ref, 14, y);
+    const numW = Math.max(g.measureText(ref).width, h * 0.9) + 34;
+    g.font = `600 ${Math.round(h * 0.56)}px "Source Sans 3 Variable", "Arial Narrow", sans-serif`;
+    g.textAlign = 'center';
+    const room = w - numW - 10;
+    const dw = g.measureText(dest).width;
+    g.save();
+    g.translate(numW + room / 2, y);
+    if (dw > room) g.scale(room / dw, 1);
+    g.fillText(dest, 0, 0);
+    g.restore();
   });
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
-  return { tex, rows, row };
+  return { tex, rows };
 }
 
 interface Pool {
@@ -239,9 +464,9 @@ export interface VehicleRenderer {
 
 export function createVehicleRenderer(engine: Engine, sim: VehicleSim, group: THREE.Group): VehicleRenderer {
   const models = buildModels();
-  const u: VehicleUniforms = { uHead: { value: 0.35 }, uTail: { value: 0 }, uBrake: { value: 3 }, uInd: { value: 3 }, uSignGlow: { value: 1 } };
-  const refs = [...new Set(sim.traffic.busRoutes.map((r) => r.ref))];
-  const sign = signTexture(refs);
+  const u: VehicleUniforms = { uHead: { value: 0.35 }, uTail: { value: 0 }, uBrake: { value: 3 }, uInd: { value: 3 }, uSignGlow: { value: 1 }, uSee: { value: 1 }, uCabin: { value: 0 } };
+  const tr = sim.traffic;
+  const sign = signTexture(tr.busRoutes.map((r) => ({ ref: r.ref, dest: signDestination(r.stops.length ? tr.busStops[r.stops[r.stops.length - 1]]?.name : undefined) })));
   const carMat = vehicleMaterial(engine, u, models.jointZ);
   const busMat = vehicleMaterial(engine, u, models.jointZ, { tex: sign.tex, rows: sign.rows });
   const near = {} as Record<VehicleKind, Pool>;
@@ -258,12 +483,19 @@ export function createVehicleRenderer(engine: Engine, sim: VehicleSim, group: TH
   const beams = headlightBeams(engine);
   group.add(beams.mesh);
 
-  // Paint colours in linear space.
+  // Paint colours in linear space (0.62 linear is about 0.81 sRGB).
+  const PAINT_MAX = 0.62;
   const lin = new Map<number, [number, number, number]>();
   const c = new THREE.Color();
   const linear = (hex: number) => {
     let v = lin.get(hex);
-    if (!v) { c.setHex(hex); v = [c.r, c.g, c.b]; lin.set(hex, v); }
+    if (!v) {
+      c.setHex(hex);
+      // White paint at albedo 1 blows out next to the camera: cap the brightest channel near 0.8 (sRGB).
+      const k = Math.min(1, PAINT_MAX / Math.max(c.r, c.g, c.b, 1e-6));
+      v = [c.r * k, c.g * k, c.b * k];
+      lin.set(hex, v);
+    }
     return v;
   };
 
@@ -288,7 +520,7 @@ export function createVehicleRenderer(engine: Engine, sim: VehicleSim, group: TH
   let tier = RENDER_TIERS.high;
   let shadowsOn: boolean | null = null;
 
-  const pushNear = (k: VehicleKind, m: Float32Array, mo: number, paint: number, s0: number, s1: number, s2: number, s3: number, route: string | null): boolean => {
+  const pushNear = (k: VehicleKind, m: Float32Array, mo: number, paint: number, s0: number, s1: number, s2: number, s3: number, route: number | null): boolean => {
     const pool = near[k];
     if (pool.n >= CAP[k] || nearTris + pool.tris > tier.nearTris) return false;
     const i = pool.n++;
@@ -298,7 +530,7 @@ export function createVehicleRenderer(engine: Engine, sim: VehicleSim, group: TH
     const pa = pool.paint.array as Float32Array, st = pool.state.array as Float32Array;
     pa[i * 3] = r; pa[i * 3 + 1] = g; pa[i * 3 + 2] = b;
     st[i * 4] = s0; st[i * 4 + 1] = s1; st[i * 4 + 2] = s2; st[i * 4 + 3] = s3;
-    if (pool.row) (pool.row.array as Float32Array)[i] = route !== null ? sign.row.get(route) ?? 0 : 0;
+    if (pool.row) (pool.row.array as Float32Array)[i] = route ?? 0;
     nearTris += pool.tris;
     return true;
   };
@@ -328,7 +560,7 @@ export function createVehicleRenderer(engine: Engine, sim: VehicleSim, group: TH
     const s1 = v.ind + v.seed * 0.4;
     if (d < tier.near) {
       writeMatrix(vm, 0, v.x, v.y, v.z, v.yaw, v.pitch);
-      const route = v.bus ? sim.traffic.busRoutes[v.bus.route].ref : null;
+      const route = v.bus ? v.bus.route : null;
       if (pushNear(v.kind, vm, 0, v.paint, v.brake, s1, v.wheel, v.steer, route)) return;
     }
     if (!seen) return;
@@ -366,6 +598,8 @@ export function createVehicleRenderer(engine: Engine, sim: VehicleSim, group: TH
       u.uBrake.value = 3.2 + 2.2 * n;
       u.uInd.value = 3.2 + 1.0 * n;
       u.uSignGlow.value = 1.1 + 1.2 * n;
+      u.uSee.value = 1 - 0.9 * n;
+      u.uCabin.value = 1.1 * n;
 
       camera.getWorldPosition(camPos);
       camera.getWorldDirection(fwd);
@@ -470,17 +704,24 @@ function headlightBeams(engine: Engine) {
     uniforms: { uBeam: { value: 0 } },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
+      varying float vDepth;
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vDepth = -mv.z;
+        gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */ `
       uniform float uBeam;
       varying vec2 vUv;
+      varying float vDepth;
       void main() {
-        float along = smoothstep(0.0, 0.12, vUv.y) * (1.0 - smoothstep(0.35, 1.0, vUv.y));
-        float across = 1.0 - smoothstep(0.35, 1.0, abs(vUv.x));
-        gl_FragColor = vec4(vec3(1.0, 0.88, 0.7) * uBeam * along * across, 1.0);
+        // Soft everywhere: a slow rise from the bumper, a long tail, a bell across; and faded out right in front
+        // of the camera, where the flat fan would otherwise read as a hard bright bar on the road.
+        float along = smoothstep(0.0, 0.4, vUv.y) * (1.0 - smoothstep(0.25, 1.0, vUv.y));
+        float across = exp(-3.0 * vUv.x * vUv.x) * (1.0 - smoothstep(0.7, 1.0, abs(vUv.x)));
+        float nearCam = smoothstep(2.0, 9.0, vDepth);
+        gl_FragColor = vec4(vec3(1.0, 0.86, 0.66) * uBeam * along * across * nearCam, 1.0);
       }`,
     transparent: true,
     depthWrite: false,
@@ -502,7 +743,7 @@ function headlightBeams(engine: Engine) {
     mesh,
     begin(night: number) {
       n = 0;
-      mat.uniforms.uBeam.value = 0.32 * night;
+      mat.uniforms.uBeam.value = 0.26 * night;
       mesh.visible = night > 0.02;
     },
     push(v: Vehicle) {

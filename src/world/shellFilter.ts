@@ -11,8 +11,11 @@ export interface ShellSplit {
   dropped: number;
 }
 
-/** Drops triangles of buildings with `landmark` set; collects pitched-roof triangles of the rest. */
-export function splitShell(buildings: readonly Building[], chunk: MeshChunk): ShellSplit {
+/**
+ * Drops triangles of buildings with `landmark` set, and the roof and parapet triangles of buildings flagged in
+ * `roofless` (houses.ts gives them a roof of its own); collects pitched-roof triangles of the rest.
+ */
+export function splitShell(buildings: readonly Building[], chunk: MeshChunk, roofless?: ArrayLike<number>): ShellSplit {
   const idx = chunk.index;
   const keep = new Uint32Array(idx.length);
   const roofs: number[] = [];
@@ -21,6 +24,7 @@ export function splitShell(buildings: readonly Building[], chunk: MeshChunk): Sh
     const a = idx[t], b = idx[t + 1], c = idx[t + 2];
     const bld = buildings[chunk.bid[a]];
     if (bld?.landmark) { dropped++; continue; }
+    if (roofless && roofless[chunk.bid[a]] && chunk.part[a] !== PART.wall) { dropped++; continue; }
     keep[k++] = a; keep[k++] = b; keep[k++] = c;
     if (chunk.part[a] === PART.roof && bld && bld.roof !== ROOF.flat) roofs.push(a, b, c);
   }

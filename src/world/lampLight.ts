@@ -50,6 +50,53 @@ export function splatLamps(buf: Float32Array, w: number, h: number, rect: Rect,
   });
 }
 
+/**
+ * Stored R value for a splatted pool sum. Soft saturation so overlapping pools don't clip to a flat plateau, then
+ * a square root with a gain below 1: the shaders square the sample, so what they light with is
+ * POOL_GAIN x saturation, which keeps the pool's soft shoulder and long tail instead of sharpening it into a
+ * hard-edged disc.
+ */
+export const POOL_GAIN = 0.75;
+export function encodePool(v: number): number {
+  return Math.sqrt(POOL_GAIN * (1 - Math.exp(-1.6 * Math.max(0, v))));
+}
+
+/** Blur radius (pixels) that softens the pool edges into long tails, so lit streets read as soft runs of light. */
+export const POOL_SOFTEN_PX = 3;
+
+/**
+ * out = in, blurred by two box passes in each direction (close to a Gaussian, edges clamped), kept at the same
+ * total; then mixed 50/50 with the sharp splat so a pool still peaks under its lamp. Running sums: O(w x h).
+ */
+export function softenPools(src: Float32Array, out: Float32Array, w: number, h: number, r: number): void {
+  if (r < 1) { out.set(src); return; }
+  const a = new Float32Array(src), b = new Float32Array(w * h);
+  const n = 2 * r + 1;
+  const passX = (from: Float32Array, to: Float32Array) => {
+    for (let j = 0; j < h; j++) {
+      const row = j * w;
+      let s = 0;
+      for (let k = -r; k <= r; k++) s += from[row + Math.min(w - 1, Math.max(0, k))];
+      for (let i = 0; i < w; i++) {
+        to[row + i] = s / n;
+        s += from[row + Math.min(w - 1, i + r + 1)] - from[row + Math.max(0, i - r)];
+      }
+    }
+  };
+  const passZ = (from: Float32Array, to: Float32Array) => {
+    for (let i = 0; i < w; i++) {
+      let s = 0;
+      for (let k = -r; k <= r; k++) s += from[Math.min(h - 1, Math.max(0, k)) * w + i];
+      for (let j = 0; j < h; j++) {
+        to[j * w + i] = s / n;
+        s += from[Math.min(h - 1, j + r + 1) * w + i] - from[Math.max(0, j - r) * w + i];
+      }
+    }
+  };
+  passX(a, b); passX(b, a); passZ(a, b); passZ(b, a);
+  for (let k = 0; k < out.length; k++) out[k] = 0.5 * src[k] + 0.5 * a[k];
+}
+
 export function createLampMap(rect: Rect, metresPerPixel = 1.25, heightAt: (x: number, z: number) => number = () => 0,
   range: [number, number] = [0, 512]): LampMap {
   const w = Math.max(4, Math.round((rect.maxX - rect.minX) / metresPerPixel));
@@ -65,15 +112,17 @@ export function createLampMap(rect: Rect, metresPerPixel = 1.25, heightAt: (x: n
   texture.generateMipmaps = true;
   texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.name = 'lamp pools';
+  const soft = new Float32Array(w * h), softY = new Float32Array(w * h);
   // Row 0 of the buffer is the north edge; the shaders use v = 1 - (z - z0) / depth, so flip rows on upload.
   const upload = () => {
+    softenPools(acc, soft, w, h, POOL_SOFTEN_PX);
+    softenPools(yw, softY, w, h, POOL_SOFTEN_PX);
     for (let j = 0; j < h; j++) {
       const src = j * w, dst = (h - 1 - j) * w;
       for (let i = 0; i < w; i++) {
-        const v = acc[src + i];
-        // Soft saturation so overlapping pools don't clip to a flat plateau.
-        bytes[(dst + i) * 2] = Math.round(255 * (1 - Math.exp(-1.6 * v)));
-        const y = v > 1e-6 ? yw[src + i] / v : range[0];
+        const v = soft[src + i];
+        bytes[(dst + i) * 2] = Math.round(255 * encodePool(v));
+        const y = v > 1e-6 ? softY[src + i] / v : range[0];
         bytes[(dst + i) * 2 + 1] = Math.round(255 * Math.min(1, Math.max(0, (y - range[0]) / (range[1] - range[0]))));
       }
     }

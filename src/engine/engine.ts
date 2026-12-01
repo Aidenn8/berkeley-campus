@@ -27,8 +27,11 @@ export interface EngineInternals {
   readonly cameraRig: CameraRigImpl;
   /** Pixel ratio the scene renders at right now (adaptive resolution moves it inside the tier's range). */
   readonly pixelRatio: number;
-  /** Adaptive resolution on (default) or off: off renders at the tier's cap, for fixed-size benches. */
-  setAdaptiveResolution(on: boolean): void;
+  /**
+   * Adaptive resolution on (default) or off: off renders at the tier's cap, or at `fixedDpr` when given, for
+   * fixed-size benches.
+   */
+  setAdaptiveResolution(on: boolean, fixedDpr?: number): void;
 }
 
 const LOWER: Record<Quality, Quality> = { high: 'medium', medium: 'low', low: 'low' };
@@ -77,6 +80,8 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
   let post: Post | null = null;
   let width = 1, height = 1;
   let paused = false;
+  /** Hit-stop: seconds of near-frozen simulation left (a game impact beat). */
+  let stopLeft = 0;
   let sensitivity = 1;
   let invertY = false;
   let running = false;
@@ -89,6 +94,7 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
   let updateList: ((dt: number, t: number) => void)[] = [];
   let updateDirty = false;
   let adaptiveOn = true;
+  let fixedDpr = 0;
   let deviceDpr = win.devicePixelRatio || 1;
   const makeRes = () => new ResolutionController(dprRange(quality, deviceDpr));
   let res = makeRes();
@@ -104,7 +110,7 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
   input.onPause(() => setPaused(true));
 
   /** Pixel ratio to render at: the adaptive controller's pick, or the tier's cap when adaptivity is off. */
-  const targetDpr = () => (adaptiveOn ? res.value : dprFor(quality, deviceDpr));
+  const targetDpr = () => (adaptiveOn ? res.value : fixedDpr > 0 ? fixedDpr : dprFor(quality, deviceDpr));
 
   /**
    * A new render pixel ratio. With the post chain only its targets change size: the canvas keeps the tier's
@@ -240,9 +246,12 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
 
   function frame(nowMs: number) {
     if (disposed) return;
-    const dt = lastMs < 0 ? 1 / 60 : clampDt((nowMs - lastMs) / 1000);
+    const realDt = lastMs < 0 ? 1 / 60 : clampDt((nowMs - lastMs) / 1000);
     if (lastMs >= 0) adapt(nowMs - lastMs, nowMs);
     lastMs = nowMs;
+    // A hit-stop slows the world to a crawl for a few frames (never to zero: physics divides by dt).
+    const dt = stopLeft > 0 && !paused ? realDt * 0.04 : realDt;
+    if (stopLeft > 0) stopLeft -= realDt;
     engineTime += dt;
 
     if (!paused) simulate(dt, nowMs);
@@ -357,13 +366,16 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
     },
     get paused() { return paused; },
     setPaused,
+    hitStop(seconds: number) { stopLeft = Math.max(stopLeft, Math.min(0.15, seconds)); },
     stats() { return { ...stats }; },
     device,
     envUniforms: envSys.uniforms,
     get pixelRatio() { return renderDpr; },
-    setAdaptiveResolution(on: boolean) {
-      if (adaptiveOn === on) return;
+    setAdaptiveResolution(on: boolean, fixed?: number) {
+      const nextFixed = !on && fixed !== undefined && fixed > 0 ? Math.min(fixed, dprFor(quality, deviceDpr)) : 0;
+      if (adaptiveOn === on && fixedDpr === nextFixed) return;
       adaptiveOn = on;
+      fixedDpr = nextFixed;
       res = makeRes();
       applyDpr(targetDpr());
       res.reset();

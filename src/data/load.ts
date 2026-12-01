@@ -8,8 +8,9 @@
  */
 import type {
   Building, BusStop, Creek, Crossing, Details, Entrance, GroundTile, HeightGrid, LoadWorld, MeshChunk, PathLine, Place,
-  Points, Pond, RoadControl, RoadEdge, RoadNode, Traffic, Trees, World, WorldMeta, XZ, MatId, RoofId,
+  Points, Pond, RoadControl, RoadEdge, RoadNode, ShopCategory, Shops, Traffic, Trees, World, WorldMeta, XZ, MatId, RoofId,
 } from './types';
+import { fillPits } from './pits';
 
 type ArrayType = 'u8' | 'i8' | 'u16' | 'i16' | 'u32' | 'f32';
 export interface ArrayDesc { type: ArrayType; offset: number; length: number }
@@ -47,6 +48,38 @@ export interface TrafficJson {
    */
   approaches?: [number, number, 'stop' | 'yield'][];
 }
+/** world.json "shops" (pipeline/bake/shops.py). */
+export interface ShopsJson {
+  fronts: { b: number; a: XZ; c: XZ; n: XZ; street: string }[];
+  list: {
+    name: string; cat: ShopCategory; f: number; s0: number; s1: number; bg: number; fg: number; key: number;
+    aw?: number; brand?: 1; hours?: ([number, number] | 0)[]; seats?: 1;
+  }[];
+}
+
+/** Decodes world.json "shops"; fronts on buildings that are not in the table are dropped with their shops. */
+export function decodeShops(j: ShopsJson, buildingCount: number): Shops {
+  const remap = new Int32Array(j.fronts.length).fill(-1);
+  const fronts: Shops['fronts'] = [];
+  j.fronts.forEach((f, i) => {
+    if (!(f.b >= 0 && f.b < buildingCount)) return;
+    remap[i] = fronts.length;
+    fronts.push({ building: f.b, a: f.a, c: f.c, n: f.n, street: f.street });
+  });
+  const list: Shops['list'] = [];
+  for (const s of j.list) {
+    const front = remap[s.f] ?? -1;
+    if (front < 0 || !(s.s1 > s.s0)) continue;
+    list.push({
+      name: s.name, cat: s.cat, front, s0: s.s0, s1: s.s1, bg: s.bg, fg: s.fg, key: s.key, brand: s.brand === 1,
+      seats: s.seats === 1,
+      ...(s.aw !== undefined ? { awning: s.aw } : {}),
+      ...(s.hours ? { hours: s.hours.map((h) => (h === 0 ? null : h)) } : {}),
+    });
+  }
+  return { fronts, list };
+}
+
 export interface WorldFile {
   format: number;
   meta: WorldMeta;
@@ -63,6 +96,7 @@ export interface WorldFile {
   places: Place[];
   traffic?: TrafficJson;
   details?: Details;
+  shops?: ShopsJson;
   packs: Record<string, PackDesc>;
   files: { path: string; bytes: number }[];
 }
@@ -269,6 +303,8 @@ export function resolveUrl(base: string, path: string): string {
 export function decodeWorld(json: WorldFile, packs: Record<string, ArrayBuffer>, base = ''): World {
   if (json.format !== 1) throw new Error(`world data: unsupported format ${json.format}`);
   const terrain = grid(packs, json, json.terrain);
+  // Lidar pits (vaults, light wells) drew as dark square holes in paths.
+  fillPits(terrain.data, terrain.nx, terrain.nz);
   const outer = grid(packs, json, json.outer);
   const buildings: Building[] = json.buildings.map((b) => ({
     index: b.index, id: b.id, ...(b.name ? { name: b.name } : {}),
@@ -292,6 +328,7 @@ export function decodeWorld(json: WorldFile, packs: Record<string, ArrayBuffer>,
     places: json.places,
     ...(json.traffic ? { traffic: traffic(packs, json, json.traffic) } : {}),
     ...(json.details ? { details: json.details } : {}),
+    ...(json.shops ? { shops: decodeShops(json.shops, buildings.length) } : {}),
     heightAt(x: number, z: number): number {
       const h = sampleHeight(terrain, x, z);
       if (!Number.isNaN(h)) return h;

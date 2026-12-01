@@ -26,6 +26,7 @@ import { buildLaneGraph } from '../traffic/lanes';
 import { planSignals } from '../traffic/signals';
 import { makeRenderHeights } from './heights';
 import { NOISE_GLSL } from './glsl';
+import { noiseLatticeTexture, TEX_NOISE_SWAP_GLSL } from './noiseTex';
 import { LAMP_EMIT } from './plants';
 import { createSharedUniforms, type SharedUniforms } from './uniforms';
 import { prepareBatched, uploadBatched } from './batched';
@@ -676,6 +677,7 @@ varying float vCover;
 varying vec3 vWPosS;
 varying vec2 vRunDir;
 ${NOISE_GLSL}
+${TEX_NOISE_SWAP_GLSL}
 `;
 
 const GROUND_COLOR = /* glsl */ `
@@ -692,6 +694,16 @@ if (surf == 0) {
   diffuseColor.rgb *= 0.9 + 0.16 * big + (speck - 0.5) * 0.16 * gNear;
   float repair = smoothstep(0.74, 0.77, wNoise(gp * 0.07 + 3.7));
   diffuseColor.rgb *= 1.0 - 0.13 * repair;
+  // Oil drips down the middle of the lanes, a few rectangular trench patches, and a crack network that fades
+  // out before it can shimmer.
+  float oil = smoothstep(0.75, 0.95, wNoise(gp * 0.55 + 21.0));
+  diffuseColor.rgb *= 1.0 - 0.2 * oil;
+  float trench = step(0.86, wHash12(floor(gp / vec2(3.0, 7.0)) + 4.0));
+  diffuseColor.rgb *= 1.0 - 0.1 * trench;
+  float cn = wNoise(gp * 1.3 + vec2(wNoise(gp * 3.1), wNoise(gp * 3.1 + 7.0)) * 0.45);
+  float cpx = length(fwidth(gp));
+  float crack = (1.0 - smoothstep(0.003, 0.003 + cpx * 2.0, abs(cn - 0.5))) * smoothstep(0.55, 0.75, wNoise(gp * 0.13 + 3.0)) * smoothstep(0.3, 0.6, wNoise(gp * 0.8 + 9.0));
+  diffuseColor.rgb *= 1.0 - 0.25 * crack * (1.0 - smoothstep(0.02, 0.06, cpx));
 } else if (surf == 2) {
   // Paint: worn by tyres, faded with distance into the asphalt under it.
   float wear = smoothstep(0.35, 0.8, wNoise(gp * 1.9) * 0.65 + wNoise(gp * 9.0) * 0.35);
@@ -712,6 +724,11 @@ if (surf == 0) {
     diffuseColor.rgb *= 1.0 - 0.28 * joint * (1.0 - smoothstep(0.08, 0.3, jw));
   }
   diffuseColor.rgb *= 0.9 + 0.14 * wNoise(gp * 0.6) + (wNoise(gp * 11.0) - 0.5) * 0.08 * gNear;
+  // Broad grime and damp stains, gum spots near the camera.
+  float stain = smoothstep(0.6, 0.9, wNoise(gp * 0.37 + 9.0));
+  diffuseColor.rgb *= (1.0 - 0.13 * stain) * (0.92 + 0.14 * wNoise(gp * 0.09 + 2.0));
+  float gum = step(0.975, wHash12(floor(gp / 0.4) + 2.0)) * (1.0 - smoothstep(0.02, 0.045, length(fract(gp / 0.4) - 0.5) * 0.4));
+  diffuseColor.rgb *= 1.0 - 0.3 * gum * (1.0 - smoothstep(8.0, 22.0, gDist));
   gRough = 0.88;
 } else if (surf == 4) {
   // Planter strips: patchy grass, mulch and bare soil.
@@ -749,7 +766,7 @@ if (uNightS > 0.01) {
   vec2 lUv = vec2((vWPosS.x - uLampRectS.x) / uLampRectS.z, 1.0 - (vWPosS.z - uLampRectS.y) / uLampRectS.w);
   float lamp = texture2D(uLampMapS, lUv).r;
   vec3 lit = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))), diffuseColor.rgb, 0.6);
-  totalEmissiveRadiance += lit * vec3(1.0, 0.7, 0.4) * lamp * lamp * 2.0 * uNightS;
+  totalEmissiveRadiance += lit * vec3(1.0, 0.63, 0.32) * lamp * lamp * 2.0 * uNightS;
 }
 `;
 
@@ -766,6 +783,7 @@ function groundMaterial(shared: SharedUniforms, u: StreetUniforms): THREE.MeshSt
   m.onBeforeCompile = (s) => {
     s.uniforms.uPixelK = u.uPixelK;
     s.uniforms.uPaintFar = u.uPaintFar;
+    s.uniforms.uNoiseLat = { value: noiseLatticeTexture() };
     s.uniforms.uLampMapS = shared.uLampMap;
     s.uniforms.uLampRectS = shared.uLampRect;
     s.uniforms.uNightS = shared.env.uNight;
@@ -779,7 +797,7 @@ function groundMaterial(shared: SharedUniforms, u: StreetUniforms): THREE.MeshSt
       .replace('#include <roughnessmap_fragment>', GROUND_ROUGH)
       .replace('#include <emissivemap_fragment>', GROUND_EMIT);
   };
-  m.customProgramCacheKey = () => 'street-ground-v1';
+  m.customProgramCacheKey = () => 'street-ground-v3';
   return m;
 }
 
@@ -866,6 +884,22 @@ ${LAMP_EMIT('T', 'vWPosT')}
   }
 }
 `;
+
+/**
+ * Shadow depth for the props without the overhead wires: their thin tubes only drew dotted, dashed lines across
+ * the roads (the shadow map is far too coarse for them). Wire vertices are moved outside the clip volume.
+ */
+function wirelessDepthMaterial(): THREE.MeshDepthMaterial {
+  const m = new THREE.MeshDepthMaterial();
+  m.name = 'street props depth (no wires)';
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 aWire;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nif (aWire.w > 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);');
+  };
+  m.customProgramCacheKey = () => 'street-props-depth-nowire';
+  return m;
+}
 
 function propMaterial(shared: SharedUniforms, u: StreetUniforms, atlas: SignAtlas): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15, map: atlas.texture });
@@ -1003,6 +1037,7 @@ export function createStreets(engine: Engine, world: World, signals: () => Signa
   props.name = 'street props';
   props.castShadow = true;
   props.receiveShadow = true;
+  props.customDepthMaterial = wirelessDepthMaterial();
   prepareBatched(props);
   const propSlots: Slot[] = [];
   for (const p of propGeos) {

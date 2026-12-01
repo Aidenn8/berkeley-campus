@@ -17,9 +17,11 @@
  * at the edge of the radius so nothing pops.
  */
 import * as THREE from 'three';
+import { injectNearFade } from '../engine/nearFade';
 import type { Building, Details, GroundTile, PathLine, Trees, XZ } from '../data/types';
 import type { Collider, Physics } from '../engine/types';
 import { hash1, linearRGB, NOISE_GLSL } from './glsl';
+import { CARD_ALPHA_GLSL, cellRect, LEAF_CELL, leafTexture } from './treeShapes';
 import { distToPolygonEdge, pointInPolygon } from './grove';
 import { frustumHalfAngle, makeCone, setCone, sphereInCone } from './cull';
 import type { SharedUniforms } from './uniforms';
@@ -469,8 +471,11 @@ export function createPlantPlanner(src: PlantSource) {
             const r = 0.7 + hash1(id + 4) * 1.1;
             if (free(x, z, r)) addShrub(x, z, r, scrubColor(), { flat: 0.7 + hash1(id + 5) * 0.3 });
           }
-        } else if (c === 'dryGrass' && gi % 4 === 0 && gj % 4 === 0) {
-          if (h0 < 0.3) {
+        } else if (c === 'dryGrass' && gi % 2 === 0 && gj % 2 === 0) {
+          // Coyote brush grows in drifts on the grass hills, not dotted evenly: dense in some 14 m patches,
+          // a stray bush elsewhere.
+          const drift = hash1(Math.floor(x / 14) * 15731 ^ Math.floor(z / 14) * 789221 ^ 0x5eed);
+          if (h0 < (drift > 0.62 ? 0.22 : 0.02)) {
             const r = 0.6 + hash1(id + 4) * 0.9;
             if (free(x, z, r)) addShrub(x, z, r, scrubColor(), { flat: 0.7 });
           }
@@ -574,7 +579,7 @@ export function createPlantPlanner(src: PlantSource) {
  * Vertex attributes every plant model carries: position, normal, color, aPaint (instance tint share), aSway
  * (0 at the foot, 1 at the top) and aLeaf (1 foliage, 0 blooms).
  */
-function finish(pos: number[], nor: number[], col: number[], paint: number[], sway: number[], leaf?: number[]): THREE.BufferGeometry {
+function finish(pos: number[], nor: number[], col: number[], paint: number[], sway: number[], leaf?: number[], card?: number[]): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
@@ -582,6 +587,7 @@ function finish(pos: number[], nor: number[], col: number[], paint: number[], sw
   g.setAttribute('aPaint', new THREE.Float32BufferAttribute(paint, 1));
   g.setAttribute('aSway', new THREE.Float32BufferAttribute(sway, 1));
   g.setAttribute('aLeaf', new THREE.Float32BufferAttribute(leaf ?? new Array<number>(sway.length).fill(1), 1));
+  g.setAttribute('aCard', new THREE.Float32BufferAttribute(card ?? new Array<number>(sway.length * 4).fill(0), 4));
   g.computeBoundingSphere();
   return g;
 }
@@ -675,8 +681,9 @@ function lumpInto(out: { pos: number[]; nor: number[]; col: number[]; paint: num
   const P = g.getAttribute('position');
   const r = rng(seed);
   const ph = [r() * 6.28, r() * 6.28, r() * 6.28];
-  const bump = (x: number, y: number, z: number) => 1 + 0.2 * Math.sin(3.1 * x + ph[0]) * Math.sin(2.9 * y + ph[1]) * Math.sin(3.3 * z + ph[2])
-    + 0.13 * Math.sin(6.3 * x + 2.1 * z + ph[1]) * Math.sin(5.1 * y - 1.7 * x + ph[2]);
+  // Gentle, broad bumps only (fine relief read as rock).
+  const bump = (x: number, y: number, z: number) => 1 + 0.12 * Math.sin(2.6 * x + ph[0]) * Math.sin(2.4 * y + ph[1]) * Math.sin(2.8 * z + ph[2])
+    + 0.05 * Math.sin(4.3 * x + 2.1 * z + ph[1]) * Math.sin(3.9 * y - 1.7 * x + ph[2]);
   const pts: THREE.Vector3[] = [];
   for (let i = 0; i < P.count; i++) {
     const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
@@ -723,65 +730,115 @@ const shrubShade = (y: number): [number, number, number] => { const a = 0.62 + 0
  */
 export function shrubGeometry(far = false): THREE.BufferGeometry {
   const o = { pos: [] as number[], nor: [] as number[], col: [] as number[], paint: [] as number[], sway: [] as number[] };
-  lumpInto(o, 0, 0.52, 0, 0.92, 0.6, 0.92, far ? 0 : 1, 0x51f1, 0, shrubShade);
-  if (!far) {
-    const r = rng(0x5a7e);
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + r() * 0.9;
-      const up = 0.35 + r() * 0.4;
-      const cx = Math.cos(a) * 0.62, cz = Math.sin(a) * 0.62, cy = 0.52 + up * 0.55;
-      const s = 0.36 + r() * 0.1;
-      lumpInto(o, cx, cy, cz, s, s * 0.85, s, 0, 0x9e00 + i * 77, 0, shrubShade);
+  // Near: a darker inner mass under leaf cards; far: the mass alone, full size.
+  // Far: a smaller core under nine big cards, so the silhouette stays leafy (a bare low-poly ball read as a
+  // faceted rock from the path up the hill).
+  const k = far ? 0.84 : 0.76;
+  const inner = (y: number): [number, number, number] => { const a = shrubShade(y)[0] * (far ? 0.62 : 0.5); return [a, a, a]; };
+  lumpInto(o, 0, 0.52 * k, 0, 0.92 * k, 0.6 * k, 0.92 * k, far ? 0 : 1, 0x51f1, 0, inner);
+  const leaf: number[] = new Array<number>(o.sway.length).fill(1);
+  const card: number[] = new Array<number>(o.sway.length * 4).fill(0);
+  {
+    // Camera-facing leaf cards over the mass (more on top), normals bent outward and up.
+    const r = rng(far ? 0xfa4d : 0xca4d);
+    const n = far ? 9 : 40;
+    const [u0, v0, du, dv] = cellRect(LEAF_CELL.broad);
+    for (let i = 0; i < n; i++) {
+      // Evenly spread (golden-angle spiral, jittered) so no side of the bush is left bare.
+      const z = 0.95 - ((i + 0.2 + r() * 0.6) / n) * 1.6, phi = i * 2.39996 + r() * 0.5, s = Math.sqrt(1 - z * z);
+      const d = 0.94 + r() * 0.12;
+      const x = Math.cos(phi) * s * 0.92 * d, y = 0.52 + z * 0.6 * d, zz = Math.sin(phi) * s * 0.92 * d;
+      const nl = Math.hypot(x, (y - 0.4) * 1.3 + 0.3, zz);
+      const nx = x / nl, ny = ((y - 0.4) * 1.3 + 0.3) / nl, nz = zz / nl;
+      const sh = shrubShade(y)[0] * (0.9 + r() * 0.2);
+      const half = far ? 0.48 + r() * 0.14 : 0.3 + r() * 0.12, rot = r() * Math.PI * 2;
+      const cr = Math.cos(rot), sr = Math.sin(rot);
+      for (const [cx, cy] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+        o.pos.push(x, y, zz); o.nor.push(nx, ny, nz); o.col.push(sh, sh, sh); o.paint.push(1); o.sway.push(Math.max(0, y));
+        leaf.push(2);
+        card.push((cx * cr - cy * sr) * half, (cx * sr + cy * cr) * half, u0 + (cx * 0.5 + 0.5) * du, v0 + (cy * 0.5 + 0.5) * dv);
+      }
     }
+    return unitHeight(finish(o.pos, o.nor, o.col, o.paint, o.sway, leaf, card));
   }
-  return unitHeight(finish(o.pos, o.nor, o.col, o.paint, o.sway));
 }
 
 /**
- * Flower clump: a low mound of leaves (green, unpainted) with blooms on top (painted with the instance colour),
- * about 0.45 m across and 0.3 m tall before instance scale. ~70 triangles.
+ * Flower clump (bedding plants: pansies, violas, cyclamen, salvias): a low tuft of strap leaves over a small
+ * dark leaf mass (green, unpainted), and nine small blooms on thin stems, each a flat five-lobed rosette of
+ * petals (painted with the instance colour, paler at the tips) round a dark eye. About 0.4 m across and 0.3 m
+ * tall before instance scale; ~200 triangles.
  */
 export function flowerGeometry(): THREE.BufferGeometry {
   const o = { pos: [] as number[], nor: [] as number[], col: [] as number[], paint: [] as number[], sway: [] as number[] };
-  const leaf = linearRGB(0x4f6e34);
-  lumpInto(o, 0, 0.08, 0, 0.24, 0.16, 0.24, 0, 0xf10e, 0, (y) => { const a = 0.6 + 0.4 * Math.min(1, y / 0.18); return [leaf[0] * a, leaf[1] * a, leaf[2] * a]; }, 0);
+  const leaf = linearRGB(0x47672f);
+  lumpInto(o, 0, 0.03, 0, 0.12, 0.06, 0.12, 0, 0xf10e, 0, (y) => { const a = 0.45 + 0.4 * Math.min(1, y / 0.1); return [leaf[0] * a, leaf[1] * a, leaf[2] * a]; }, 0);
   const r = rng(0xb100);
-  const blooms = 7;
+  const vtx = (x: number, y: number, z: number, nx: number, ny: number, nz: number, c: [number, number, number], paint: number, sway: number) => {
+    const l = Math.hypot(nx, ny, nz) || 1;
+    o.pos.push(x, y, z); o.nor.push(nx / l, ny / l, nz / l); o.col.push(c[0], c[1], c[2]); o.paint.push(paint); o.sway.push(sway);
+  };
+  // Strap leaves arching out from the crown.
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + r() * 0.6;
+    const len = 0.16 + r() * 0.09, w = 0.035 + r() * 0.015;
+    const ca = Math.cos(a), sa = Math.sin(a), px = -sa * w, pz = ca * w;
+    const mx = ca * len * 0.55, mz = sa * len * 0.55, my = 0.1 + r() * 0.04;
+    const tx = ca * len, tz = sa * len, ty = 0.05 + r() * 0.04;
+    const k = 0.8 + r() * 0.25;
+    const cb: [number, number, number] = [leaf[0] * 0.6 * k, leaf[1] * 0.6 * k, leaf[2] * 0.6 * k];
+    const cm: [number, number, number] = [leaf[0] * k, leaf[1] * k, leaf[2] * k];
+    const ct: [number, number, number] = [leaf[0] * 1.15 * k, leaf[1] * 1.15 * k, leaf[2] * 1.1 * k];
+    vtx(-px * 0.4, 0.03, -pz * 0.4, ca * 0.3, 1, sa * 0.3, cb, 0, 0.2); vtx(mx + px, my, mz + pz, ca * 0.3, 1, sa * 0.3, cm, 0, 0.6); vtx(mx - px, my, mz - pz, ca * 0.3, 1, sa * 0.3, cm, 0, 0.6);
+    vtx(px * 0.4, 0.03, pz * 0.4, ca * 0.3, 1, sa * 0.3, cb, 0, 0.2); vtx(mx + px, my, mz + pz, ca * 0.3, 1, sa * 0.3, cm, 0, 0.6); vtx(mx - px, my, mz - pz, ca * 0.3, 1, sa * 0.3, cm, 0, 0.6);
+    vtx(mx + px, my, mz + pz, ca * 0.5, 1, sa * 0.5, cm, 0, 0.6); vtx(tx, ty, tz, ca * 0.5, 1, sa * 0.5, ct, 0, 0.8); vtx(mx - px, my, mz - pz, ca * 0.5, 1, sa * 0.5, cm, 0, 0.6);
+  }
+  // Blooms on stems.
+  const blooms = 9;
+  const eye: [number, number, number] = [0.09, 0.07, 0.03];
   for (let i = 0; i < blooms; i++) {
     const a = (i / blooms) * Math.PI * 2 + r() * 0.7;
-    const d = i === 0 ? 0 : 0.07 + r() * 0.12;
+    const d = i === 0 ? 0.01 : 0.05 + r() * 0.11;
     const x = Math.cos(a) * d, z = Math.sin(a) * d;
-    const y = 0.2 + r() * 0.1 - d * 0.4;
-    const s = 0.045 + r() * 0.02;
-    const g = new THREE.OctahedronGeometry(1, 0);
-    const P = g.getAttribute('position'), N = g.getAttribute('normal');
-    const k = 0.85 + r() * 0.3;
-    for (let v = 0; v < P.count; v++) {
-      o.pos.push(x + P.getX(v) * s, y + P.getY(v) * s * 0.6, z + P.getZ(v) * s);
-      const nx = N.getX(v), ny = N.getY(v) + 1.2, nz = N.getZ(v), nl = Math.hypot(nx, ny, nz);
-      o.nor.push(nx / nl, ny / nl, nz / nl);
-      o.col.push(k, k, k);
-      o.paint.push(1);
-      o.sway.push(1);
+    const y = 0.17 + r() * 0.14 - d * 0.35;
+    // Stem: a thin sliver from the crown.
+    const sw = 0.006;
+    vtx(x * 0.3 - sw, 0.04, z * 0.3, 0, 1, 0.2, [leaf[0] * 0.8, leaf[1] * 0.8, leaf[2] * 0.8], 0, 0.3);
+    vtx(x * 0.3 + sw, 0.04, z * 0.3, 0, 1, 0.2, [leaf[0] * 0.8, leaf[1] * 0.8, leaf[2] * 0.8], 0, 0.3);
+    vtx(x, y, z, 0, 1, 0.2, [leaf[0], leaf[1], leaf[2]], 0, 1);
+    // Rosette facing up and out (tilted 20-45 degrees toward its side of the clump).
+    const R = 0.032 + r() * 0.016;
+    const tilt = 0.35 + r() * 0.4;
+    const n = new THREE.Vector3(Math.cos(a) * Math.sin(tilt), Math.cos(tilt), Math.sin(a) * Math.sin(tilt));
+    const u = new THREE.Vector3().crossVectors(n, new THREE.Vector3(0, 0, 1)).normalize();
+    const v = new THREE.Vector3().crossVectors(n, u).normalize();
+    const spin = r() * Math.PI * 2;
+    const ring: THREE.Vector3[] = [];
+    const segs = 15;
+    for (let k = 0; k < segs; k++) {
+      const t = spin + (k / segs) * Math.PI * 2;
+      const rr = R * (0.5 + 0.5 * Math.abs(Math.cos(2.5 * (t - spin))));
+      ring.push(new THREE.Vector3(x, y, z).addScaledVector(u, Math.cos(t) * rr).addScaledVector(v, Math.sin(t) * rr));
     }
-    g.dispose();
-  }
-  // A few leaves sticking up between the blooms.
-  for (let i = 0; i < 5; i++) {
-    const a = r() * Math.PI * 2, d = 0.06 + r() * 0.12;
-    const x = Math.cos(a) * d, z = Math.sin(a) * d, w = 0.03;
-    const px = -Math.sin(a) * w, pz = Math.cos(a) * w;
-    const tip = [x + Math.cos(a) * 0.05, 0.26 + r() * 0.06, z + Math.sin(a) * 0.05];
-    for (const [vx, vy, vz] of [[x - px, 0.1, z - pz], [x + px, 0.1, z + pz], tip]) {
-      o.pos.push(vx, vy, vz);
-      o.nor.push(Math.cos(a) * 0.3, 1, Math.sin(a) * 0.3);
-      o.col.push(leaf[0] * 1.1, leaf[1] * 1.1, leaf[2] * 1.1);
-      o.paint.push(0);
-      o.sway.push(vy > 0.2 ? 1 : 0.3);
+    const kk = 0.9 + r() * 0.2;
+    const inner: [number, number, number] = [0.72 * kk, 0.72 * kk, 0.72 * kk];
+    const tip: [number, number, number] = [1.12 * kk, 1.12 * kk, 1.12 * kk];
+    for (let k = 0; k < segs; k++) {
+      const p0 = ring[k], p1 = ring[(k + 1) % segs];
+      vtx(x + n.x * 0.004, y + n.y * 0.004, z + n.z * 0.004, n.x, n.y + 0.6, n.z, inner, 1, 1);
+      vtx(p0.x, p0.y, p0.z, n.x, n.y + 0.6, n.z, tip, 1, 1);
+      vtx(p1.x, p1.y, p1.z, n.x, n.y + 0.6, n.z, tip, 1, 1);
     }
+    // Dark eye: a small triangle at the centre, unpainted.
+    const e = R * 0.22;
+    const c0 = new THREE.Vector3(x, y, z).addScaledVector(n, 0.006);
+    const e0 = c0.clone().addScaledVector(u, e), e1 = c0.clone().addScaledVector(u, -e * 0.5).addScaledVector(v, e * 0.87), e2 = c0.clone().addScaledVector(u, -e * 0.5).addScaledVector(v, -e * 0.87);
+    for (const q of [e0, e1, e2]) vtx(q.x, q.y, q.z, n.x, n.y + 0.6, n.z, eye, 0, 1);
   }
   // Leaves get the leaf-cluster shading, blooms (the painted part) do not.
-  return finish(o.pos, o.nor, o.col, o.paint, o.sway, o.paint.map((v) => 1 - v));
+  const g = finish(o.pos, o.nor, o.col, o.paint, o.sway, o.paint.map((v) => 1 - v));
+  fixWinding(g);
+  return g;
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -795,8 +852,10 @@ uniform float uSwayP;
 attribute float aPaint;
 attribute float aSway;
 attribute float aLeaf;
+attribute vec4 aCard;
 varying vec3 vWPosP;
 varying float vLeafP;
+varying vec2 vUvP;
 `;
 
 /** Paint: the instance colour tints only the painted share of a model (aPaint), the rest keeps its own colour. */
@@ -825,9 +884,18 @@ const VERT = /* glsl */ `
   vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
   // Shrink away toward the edge of the radius (no popping).
   float d = length(ip - cameraPosition);
-  transformed *= 1.0 - smoothstep(uFarP * 0.78, uFarP, d);
-  // Sway in world space, converted to the instance's local frame.
+  float shrinkP = 1.0 - smoothstep(uFarP * 0.78, uFarP, d);
+  transformed *= shrinkP;
   mat3 im = mat3(instanceMatrix);
+  vUvP = aCard.zw;
+  if (aLeaf > 1.5) {
+    // Leaf card: pushed from its centre to its corner along the camera's right/up axes (faces the camera).
+    vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    vec3 camU = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+    vec3 cw = (camR * aCard.x + camU * aCard.y) * length(im[0]) * shrinkP;
+    transformed += vec3(dot(im[0], cw) / dot(im[0], im[0]), dot(im[1], cw) / dot(im[1], im[1]), dot(im[2], cw) / dot(im[2], im[2]));
+  }
+  // Sway in world space, converted to the instance's local frame.
   float ph = dot(ip.xz, vec2(0.37, 0.61));
   float gust = 0.6 + 0.4 * sin(uTimeP * 1.7 + ph) + 0.15 * sin(uTimeP * 4.3 + ph * 2.3);
   vec3 w = vec3(uWindP.x, 0.0, uWindP.y) * aSway * aSway * uSwayP * gust;
@@ -846,9 +914,12 @@ uniform sampler2D uLampMapP;
 uniform vec4 uLampRectP;
 uniform float uNightP;
 uniform float uLeafScaleP;
+uniform sampler2D uLeafTexP;
 varying vec3 vWPosP;
 varying float vLeafP;
+varying vec2 vUvP;
 ${NOISE_GLSL}
+${CARD_ALPHA_GLSL}
 float pNoise3(vec3 p) {
   vec3 i = floor(p), f = fract(p);
   vec3 u = f * f * (3.0 - 2.0 * f);
@@ -856,40 +927,27 @@ float pNoise3(vec3 p) {
   float b = mix(mix(wHash13(i + vec3(0, 0, 1)), wHash13(i + vec3(1, 0, 1)), u.x), mix(wHash13(i + vec3(0, 1, 1)), wHash13(i + vec3(1, 1, 1)), u.x), u.y);
   return mix(a, b, u.z);
 }
-float gLeafHP = 0.0;
-float gLeafFadeP = 0.0;
 `;
 
 const FRAG_COLOR = /* glsl */ `
 #include <color_fragment>
 {
-  float distP = length(cameraPosition - vWPosP);
-  // Coarse variation at any distance, leaf clusters (bright sprays, dark gaps) up close.
-  diffuseColor.rgb *= 0.9 + 0.2 * wNoise(vWPosP.xz * 0.9 + vWPosP.y * 0.7);
-  gLeafFadeP = vLeafP * (1.0 - smoothstep(12.0, 45.0, distP));
-  if (gLeafFadeP > 0.001) {
-    vec3 q = vWPosP * uLeafScaleP;
-    float n1 = pNoise3(q), n2 = pNoise3(q * 2.6 + 11.0);
-    float fine = 1.0 - smoothstep(0.25, 0.7, length(fwidth(q * 2.6)));
-    float h = n1 * 0.55 + (n2 - 0.5) * 0.45 * fine + 0.225 * (1.0 - fine);
-    gLeafHP = smoothstep(0.2, 0.8, h);
-    diffuseColor.rgb *= mix(1.0, mix(0.8, 1.12, gLeafHP), gLeafFadeP);
+  if (vLeafP > 1.5) {
+    vec4 lt = texture2D(uLeafTexP, vUvP);
+    float a = cardAlpha(lt, vUvP);
+    a = clamp((a - 0.5) / max(fwidth(a), 1e-4) + 0.5, 0.0, 1.0);
+    if (a < 0.02) discard;
+    diffuseColor.a = a;
+    diffuseColor.rgb *= 0.5 + 0.62 * lt.r;
   }
-}
-`;
-
-const FRAG_NORMAL = /* glsl */ `
-#include <normal_fragment_maps>
-if (gLeafFadeP > 0.001) {
-  vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
-  vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
-  float det = dot(sx, r1);
-  vec3 grad = sign(det) * (dFdx(gLeafHP) * r1 + dFdy(gLeafHP) * r2);
-  // Tiny triangles (shrinking at the edge of the radius) can give det = 0: keep the plain normal there rather
-  // than normalising a zero vector (a NaN would smear black through the bloom).
-  vec3 nb = abs(det) * normal - grad * 0.28 * gLeafFadeP;
-  float nl = dot(nb, nb);
-  if (nl > 1e-20) normal = nb * inversesqrt(nl);
+  // Broad, gentle variation only (fine noise read as camouflage).
+  diffuseColor.rgb *= 0.92 + 0.16 * wNoise(vWPosP.xz * 0.35 + vWPosP.y * 0.3);
+  // Foliage surfaces: a soft leafy grain close up, fading out with distance (no relief).
+  if (vLeafP > 0.5 && vLeafP < 1.5) {
+    float distP = length(cameraPosition - vWPosP);
+    float g = pNoise3(vWPosP * uLeafScaleP) * 0.6 + pNoise3(vWPosP * uLeafScaleP * 2.3 + 7.0) * 0.4;
+    diffuseColor.rgb *= 1.0 + (g - 0.5) * 0.22 * (1.0 - smoothstep(6.0, 30.0, distP));
+  }
 }
 `;
 
@@ -900,13 +958,16 @@ if (uNight${suffix} > 0.01) {
   vec2 lUv = vec2((${pos}.x - uLampRect${suffix}.x) / uLampRect${suffix}.z, 1.0 - (${pos}.z - uLampRect${suffix}.y) / uLampRect${suffix}.w);
   float lamp = texture2D(uLampMap${suffix}, lUv).r;
   vec3 litC = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))), diffuseColor.rgb, 0.6);
-  totalEmissiveRadiance += litC * vec3(1.0, 0.7, 0.4) * lamp * lamp * 1.3 * uNight${suffix};
+  totalEmissiveRadiance += litC * vec3(1.0, 0.63, 0.32) * lamp * lamp * 1.3 * uNight${suffix};
 }
 `;
 
 export function plantMaterial(shared: SharedUniforms, name: string, far: number, sway: number, leafScale: number): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 });
   mat.name = name;
+  // Shrub leaf cards write their coverage as alpha (soft edges with MSAA).
+  mat.alphaToCoverage = true;
+  const leafTex = leafTexture();
   const uFar = { value: far };
   mat.userData.uFar = uFar;
   mat.onBeforeCompile = (s) => {
@@ -918,6 +979,7 @@ export function plantMaterial(shared: SharedUniforms, name: string, far: number,
     s.uniforms.uLampRectP = shared.uLampRect;
     s.uniforms.uNightP = shared.env.uNight;
     s.uniforms.uLeafScaleP = { value: leafScale };
+    s.uniforms.uLeafTexP = { value: leafTex };
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\n${VERT_PARS}`)
       .replace('#include <color_vertex>', PAINT_COLOR_VERTEX)
@@ -926,11 +988,11 @@ export function plantMaterial(shared: SharedUniforms, name: string, far: number,
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG_PARS}`)
       .replace('#include <color_fragment>', FRAG_COLOR)
-      .replace('#include <normal_fragment_maps>', FRAG_NORMAL)
-      .replace('#include <emissivemap_fragment>', LAMP_EMIT('P', 'vWPosP'));
+            .replace('#include <emissivemap_fragment>', LAMP_EMIT('P', 'vWPosP'));
+    injectNearFade(s);
   };
   // One program for every plant material (the uniforms differ, the code does not).
-  mat.customProgramCacheKey = () => 'plants-v1';
+  mat.customProgramCacheKey = () => 'plants-v2';
   return mat;
 }
 

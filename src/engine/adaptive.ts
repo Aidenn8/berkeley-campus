@@ -5,7 +5,8 @@
  * a new pixel ratio when one is due. Rules that keep it calm on screen:
  *  - it only acts on a full window of frames, and throws the window away after every change;
  *  - going down is quick and sized to the miss (pixels cost roughly with the square of the ratio);
- *  - going up is one small step after a long steady stretch; a step up that has to be taken back soon
+ *  - going up is one small step after a long steady stretch, judged on a short first window and taken straight
+ *    back if it misses (a quarter second of stutter, not a second); a step up that has to be taken back soon
  *    doubles the wait before the next try, so it never flips back and forth;
  *  - ratios are quantised, so tiny changes never resize the targets.
  */
@@ -30,6 +31,8 @@ export interface AdaptiveOptions {
 
 /** Longest wait between steps up after repeated failed tries. */
 const MAX_UP_DELAY = 60_000;
+/** Frames in the first decision window after a step up. */
+const PROBE_WINDOW = 15;
 
 export class ResolutionController {
   readonly min: number;
@@ -49,6 +52,8 @@ export class ResolutionController {
   private lastUpAt = -1;
   /** Consecutive windows that are slow while already at the minimum. */
   private slowAtMin = 0;
+  /** Ratio before a step up still waiting for its first verdict (-1: none). */
+  private probeFrom = -1;
 
   constructor(o: AdaptiveOptions) {
     this.quantum = o.quantum ?? 0.05;
@@ -74,6 +79,7 @@ export class ResolutionController {
     this.skip = skipFrames;
     this.steadySince = -1;
     this.slowAtMin = 0;
+    this.probeFrom = -1;
   }
 
   /**
@@ -84,16 +90,24 @@ export class ResolutionController {
     if (!(frameMs > 0) || frameMs > 250) return null;
     if (this.skip > 0) { this.skip--; return null; }
     this.samples.push(frameMs);
-    if (this.samples.length < this.win) return null;
+    // A fresh step up is judged on a short window: if it doesn't hold, the stutter lasts a quarter second, not
+    // three quarters.
+    if (this.samples.length < (this.probeFrom >= 0 ? PROBE_WINDOW : this.win)) return null;
+    const probeFrom = this.probeFrom;
+    this.probeFrom = -1;
 
     const sorted = this.samples.slice().sort((a, b) => a - b);
     this.samples.length = 0;
     const med = sorted[Math.floor(sorted.length * 0.5)];
     const p80 = sorted[Math.floor(sorted.length * 0.8)];
+    // (On a short probe window one stray frame isn't enough: the second worst counts.)
+    const p94 = sorted[Math.min(sorted.length - (probeFrom >= 0 ? 2 : 1), Math.floor(sorted.length * 0.94))];
     const t = this.targetMs;
 
-    // Too slow: the median misses (under ~58 fps at 60), or one frame in five is late by a fifth or more.
-    const slow = med > t * 1.04 || p80 > t * 1.2;
+    // Too slow: the median misses (under ~58 fps at 60), one frame in five is late by a fifth or more, or more
+    // than one frame in seventeen is a dropped frame (a frame sitting at the vsync edge shows as a stutter in
+    // clips: a 60 median with a 30 fps fifth percentile).
+    const slow = med > t * 1.04 || p80 > t * 1.2 || p94 > t * 1.35;
     if (slow) {
       this.steadySince = -1;
       if (this.ratio <= this.min + 1e-6) {
@@ -106,6 +120,8 @@ export class ResolutionController {
         this.upDelay = Math.min(MAX_UP_DELAY, this.upDelay * 2);
       }
       this.lastUpAt = -1;
+      // Straight back to where it was steady (the short window's miss says little about how far down to go).
+      if (probeFrom >= 0) return this.change(probeFrom);
       // Pixel cost ~ ratio²; aim a little under the target. At least one quantum, at most a quarter down.
       const cost = Math.max(med, p80 / 1.2);
       const want = this.ratio * Math.sqrt((t * 0.92) / cost);
@@ -120,7 +136,8 @@ export class ResolutionController {
       this.upDelay = Math.max(this.baseUpDelay, this.upDelay / 2);
     }
 
-    const steady = med <= t * 1.02 && p80 <= t * 1.08;
+    // Steady also means (almost) no dropped frames: a step up from the vsync edge would only add stutter.
+    const steady = med <= t * 1.02 && p80 <= t * 1.08 && p94 <= t * 1.2;
     if (!steady || this.ratio >= this.max - 1e-6) { this.steadySince = steady ? this.steadySince : -1; return null; }
     if (this.steadySince < 0) { this.steadySince = nowMs; return null; }
     // Plenty of headroom (high-refresh displays show it directly): step up sooner.
@@ -128,7 +145,10 @@ export class ResolutionController {
     if (nowMs - this.steadySince < (headroom ? this.upDelay * 0.4 : this.upDelay)) return null;
     this.steadySince = -1;
     this.lastUpAt = nowMs;
-    return this.change(this.clamp(this.ratio + this.upStep));
+    const from = this.ratio;
+    const r = this.change(this.clamp(this.ratio + this.upStep));
+    if (r !== null) this.probeFrom = from;
+    return r;
   }
 
   private change(next: number): number | null {

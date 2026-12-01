@@ -5,6 +5,7 @@ import { buildBody, SLOT, SLOT_COUNT, type BodyGeometry } from './body';
 import { buildBike, pedalPositions, type BikeModel } from './bike';
 import { Animator, type AnimConfig } from './anim';
 import { sanitizeLook } from './look';
+import { applyCharacterNightLight } from './nightLight';
 
 /** The rig plus a few extras for the engine and the dev page. */
 export interface StudentRig extends CharacterRig {
@@ -126,8 +127,10 @@ export function createStudent(lookIn: CharacterLook): StudentRig {
         reflectedLight.indirectDiffuse *= 1.0 + 0.9 * rimF * rimF * rimF;
       }`,
     );
+    // Night: street-lamp pools and a soft cool rim (nightLight.ts).
+    applyCharacterNightLight(shader);
   };
-  material.customProgramCacheKey = () => 'student-rim-1';
+  material.customProgramCacheKey = () => 'student-rim-2';
   const mesh = new THREE.SkinnedMesh(geo, material);
   mesh.name = 'student-mesh';
   mesh.castShadow = true;

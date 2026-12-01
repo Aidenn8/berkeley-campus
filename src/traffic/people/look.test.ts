@@ -1,21 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { mulberry32 } from './rng';
-import { BIKE_PART, PART, SLOT, buildBikeGeometry, buildCrowdGeometry, triangleCount } from './body';
+import { BIKE_PART, PART, SLOT, VAR, buildBikeGeometry, buildCrowdGeometry, triangleCount, visibleTriangles } from './body';
 import { MODE, POSE, ankleOf, makePoseInput, writePose } from './anim';
-import { STYLE, randomAppearance, unpackRGB } from './appearance';
+import { BAG, STYLE, packStyle, randomAppearance, saturation, unpackRGB, unpackStyle } from './appearance';
 
 describe('crowd body', () => {
   it('fits the triangle budgets', () => {
-    const near = buildCrowdGeometry('near'), far = buildCrowdGeometry('far');
-    expect(triangleCount(near)).toBeGreaterThanOrEqual(300);
-    expect(triangleCount(near)).toBeLessThanOrEqual(600);
+    const near = buildCrowdGeometry('near'), mid = buildCrowdGeometry('mid'), far = buildCrowdGeometry('far');
+    // Drawn for a typical student (short hair, hoodie, backpack): the shared pieces plus their own.
+    const typical = (v: number) => v <= VAR.tuft || v === VAR.hood || v === VAR.backpack;
+    // Every variant at once (the most any one person could need).
+    const busiest = (v: number) => v === VAR.always || v === VAR.hairShell || v === VAR.longHair || v === VAR.cap || v === VAR.hood || v === VAR.backpack || v === VAR.cup;
+    expect(visibleTriangles(near, typical)).toBeGreaterThanOrEqual(1000);
+    expect(visibleTriangles(near, typical)).toBeLessThanOrEqual(1700);
+    expect(visibleTriangles(near, busiest)).toBeLessThanOrEqual(2000);
+    expect(visibleTriangles(mid, typical)).toBeLessThanOrEqual(700);
+    expect(triangleCount(near)).toBeLessThanOrEqual(2700);
+    expect(triangleCount(mid)).toBeLessThanOrEqual(1150);
     expect(triangleCount(far)).toBeLessThanOrEqual(150);
     expect(triangleCount(buildBikeGeometry('near'))).toBeLessThanOrEqual(260);
     expect(triangleCount(buildBikeGeometry('far'))).toBeLessThanOrEqual(70);
   });
 
   it('tags every vertex with a body part and a colour slot', () => {
-    for (const lod of ['near', 'far'] as const) {
+    for (const lod of ['near', 'mid', 'far'] as const) {
       const g = buildCrowdGeometry(lod);
       // aRig: colour slot, body part, joint weight.
       const rig = g.getAttribute('aRig');
@@ -24,7 +32,8 @@ describe('crowd body', () => {
         expect(rig.getY(i)).toBeGreaterThanOrEqual(0);
         expect(rig.getY(i)).toBeLessThan(PART.count);
         expect(rig.getX(i)).toBeGreaterThanOrEqual(0);
-        expect(rig.getX(i)).toBeLessThan(SLOT.count);
+        expect(rig.getX(i) % 32).toBeLessThan(SLOT.count);
+        expect(Math.floor(rig.getX(i) / 32)).toBeLessThanOrEqual(VAR.cup);
         expect(rig.getZ(i)).toBeGreaterThanOrEqual(0);
         expect(rig.getZ(i)).toBeLessThanOrEqual(1);
         parts.add(rig.getY(i));
@@ -117,9 +126,11 @@ describe('appearance', () => {
     for (let i = 0; i < 300; i++) {
       const a = randomAppearance(rnd);
       skins.add(a.skin); tops.add(a.top); styles.add(a.style);
-      if (a.style & STYLE.pack) packs++;
-      expect(a.height).toBeGreaterThan(0.86);
-      expect(a.height).toBeLessThan(1.12);
+      if (unpackStyle(a.style).bag === BAG.backpack) packs++;
+      // Shoes are everyday trainers, never a saturated colour.
+      expect(saturation(a.shoes)).toBeLessThan(0.5);
+      expect(a.height).toBeGreaterThanOrEqual(0.86);
+      expect(a.height).toBeLessThanOrEqual(1.12);
       const [r, g, b] = unpackRGB(a.top);
       expect(Math.max(r, g, b)).toBeLessThanOrEqual(1);
     }
@@ -127,5 +138,12 @@ describe('appearance', () => {
     expect(tops.size).toBeGreaterThanOrEqual(10);
     expect(styles.size).toBeGreaterThanOrEqual(8);
     expect(packs).toBeGreaterThan(100); // students carry backpacks
+  });
+
+  it('packs and unpacks the style word', () => {
+    const s = { hair: 5, hat: 2, top: 3, bottom: 1, bag: 2, phone: true, cup: false };
+    expect(unpackStyle(packStyle(s))).toEqual(s);
+    expect(packStyle(s) & STYLE.phone).toBeTruthy();
+    expect(packStyle({ ...s, phone: false, cup: true }) & STYLE.props).toBe(STYLE.cup);
   });
 });

@@ -18,6 +18,8 @@ export interface SkyUniforms {
   uMoonColor: { value: THREE.Color };
   uCloudLit: { value: THREE.Color };
   uCloudShade: { value: THREE.Color };
+  /** Orange city light-pollution glow low in the sky (and on cloud bellies) at night; black by day. */
+  uCityGlow: { value: THREE.Color };
   uHorizonExp: { value: number };
   uStars: { value: number };
   uMoonVis: { value: number };
@@ -40,7 +42,7 @@ void main() {
 
 const fragment = /* glsl */ `
 uniform vec3 uSunDir, uMoonDir;
-uniform vec3 uZenith, uHorizonSun, uHorizonAway, uGround, uGlow, uSunDisc, uMoonColor, uCloudLit, uCloudShade;
+uniform vec3 uZenith, uHorizonSun, uHorizonAway, uGround, uGlow, uSunDisc, uMoonColor, uCloudLit, uCloudShade, uCityGlow;
 uniform float uHorizonExp, uStars, uMoonVis, uSunVis, uCloudCover, uTime, uDither;
 uniform vec2 uCloudOffset;
 uniform mat3 uStarRot;
@@ -140,6 +142,15 @@ void main() {
   vec3 horizon = gmix(uHorizonAway, uHorizonSun, az * az * (3.0 - 2.0 * az) * az);
   float hw = pow(1.0 - up, uHorizonExp);
   vec3 col = gmix(uZenith, horizon, hw);
+  // Low sun: the half of the sky away from the sun loses its saturation (dusty blue above, pale pink-lavender
+  // toward the horizon) instead of staying the same cobalt in every direction.
+  float lowA = smoothstep(0.30, 0.04, s.y) * smoothstep(-0.2, -0.02, s.y);
+  float anti = lowA * (1.0 - az) * (1.0 - az);
+  vec3 dusty = vec3(dot(col, vec3(0.3, 0.5, 0.2))) * mix(vec3(0.98, 0.99, 1.06), vec3(1.08, 0.97, 1.02), pow(1.0 - up, 4.0));
+  col = gmix(col, dusty, clamp(anti * (0.12 + 0.3 * pow(1.0 - up, 3.0)), 0.0, 0.42));
+  // City light pollution: an orange-brown glow hugging the horizon at night, strongest over the flats (west).
+  float cityK = clamp(uCityGlow.r * 18.0, 0.0, 1.0) * (0.75 + 0.25 * clamp(-v.x, -1.0, 1.0));
+  col = gmix(col, uCityGlow * 3.2, clamp(cityK * 0.85 * pow(1.0 - up, 6.0), 0.0, 0.85));
   // Below the horizon: a short fade into ground haze (normally hidden by terrain).
   col = gmix(col, uGround, smoothstep(0.0, -0.25, v.y));
 
@@ -164,9 +175,9 @@ void main() {
   if (uStars > 0.001) {
     vec3 sd = uStarRot * v;
     vec3 t1, t2;
-    float st = starLayer(sd, 46.0, 0.05, 0.0032, t1);
-    float st2 = starLayer(sd, 110.0, 0.05, 0.0019, t2);
-    col += (t1 * st * 1.5 + t2 * st2 * 0.45) * uStars * smoothstep(0.04, 0.55, v.y);
+    float st = starLayer(sd, 46.0, 0.016, 0.0032, t1);
+    float st2 = starLayer(sd, 110.0, 0.006, 0.0019, t2);
+    col += (t1 * st * 1.3 + t2 * st2 * 0.4) * uStars * smoothstep(0.12, 0.7, v.y);
   }
 
   // Moon with its phase lit from the real sun direction.
@@ -192,21 +203,46 @@ void main() {
   float disc = smoothstep(0.99985, 0.99992, dot(v, s)) * smoothstep(-0.004, 0.006, v.y);
   col = mix(col, uSunDisc, disc * uSunVis);
 
-  // Clouds: rounded puffs on a plane above the campus. Bright rims, soft blue-grey bellies, lit from the
-  // sun side; flattened toward the horizon by the projection, then faded into the haze.
+  // High cirrus: thin streaks well above the cumulus, drawn first so the puffs pass in front. They catch the
+  // low sun first (pink-orange at golden hour) and vanish at night.
+  if (v.y > 0.0) {
+    vec2 pc = v.xz / (v.y + 0.06) * 0.55 + uCloudOffset * 0.35;
+    vec2 ps = mat2(0.94, 0.34, -0.34, 0.94) * pc;
+    float ci = fbm(ps * vec2(0.6, 4.2) + 3.7) * vnoise(ps * 0.35 + 11.0);
+    // Only in scattered patches, never a sky-wide fan of streaks.
+    ci *= smoothstep(0.62, 0.9, vnoise(pc * 0.45 + 5.0));
+    float ca = smoothstep(0.26, 0.48, ci) * smoothstep(0.02, 0.22, v.y) * smoothstep(0.15, 0.45, uCloudCover);
+    if (ca > 0.001) {
+      vec3 cirr = mix(uCloudLit, uGlow * 1.25 + uCloudLit * 0.25, low * 0.85) + uGlow * 0.5 * pow(cs, 4.0) * uSunVis;
+      col = mix(col, cirr, ca * 0.22);
+    }
+  }
+
+  // Clouds: rounded puffs on a plane above the campus, seen from below. Thin edges are translucent and glow
+  // toward the sun; thick middles are grey-lilac bellies, underlit pink-orange when the sun is low; faces turned
+  // toward the sun are brighter. At night only a faint orange city glow from below shows them.
   if (v.y > 0.0) {
     vec2 p = v.xz / (v.y + 0.18) * 1.7 + uCloudOffset;
     float dens = cloudCoverAt(p);
-    float a = smoothstep(0.42, 0.52, dens);
+    float a = smoothstep(0.44, 0.6, dens);
     if (a > 0.001) {
       float thick = smoothstep(0.46, 1.4, dens);
       float toward = cloudDensity(p + sh * 0.14);
-      float sunlit = clamp(0.5 + (dens - toward) * 2.2, 0.0, 1.0);
-      float shade = clamp(thick * (1.15 - 0.7 * sunlit), 0.0, 1.0);
-      vec3 cc = gmix(uCloudLit, uCloudShade, shade);
+      float sunlit = clamp(0.5 + (dens - toward) * 2.6, 0.0, 1.0);
+      float belly = clamp(thick * (1.25 - 0.85 * sunlit), 0.0, 1.0);
+      // Shaded middles: the palette's shade, a little greyer the thicker the cloud (no saturated lilac pools).
+      vec3 shadeC = mix(uCloudShade, vec3(dot(uCloudShade, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.0, 0.99, 1.02), 0.45 * thick);
+      vec3 cc = gmix(uCloudLit, shadeC, belly * 0.9);
+      // Golden hour: the shaded underside takes warm light bounced from the horizon glow, but only toward the
+      // cloud's edges (a soft peach band); the thick core stays grey-lilac instead of turning into a pink blotch.
+      float warmBand = belly * (1.0 - smoothstep(0.3, 0.75, thick));
+      cc = gmix(cc, uGlow * vec3(1.0, 0.88, 0.8) * 0.9 + uCloudShade * 0.35, clamp(low * low * warmBand * 0.55, 0.0, 0.45) * uSunVis);
+      // Silver lining: thin edges in front of the sun glow.
+      cc += uCloudLit * (1.0 - thick) * 0.55 * pow(cs, 8.0) * uSunVis;
       cc += uGlow * (1.0 - thick) * (0.6 * pow(cs, 6.0) * (0.25 + 0.75 * low) + 0.12 * low) * uSunVis;
+      cc += uCityGlow * 1.4 * (0.4 + 0.6 * thick);
       float fade = smoothstep(0.0, 0.16, v.y);
-      col = mix(col, cc, a * fade * 0.96);
+      col = mix(col, cc, a * (0.78 + 0.2 * smoothstep(0.0, 0.5, thick)) * fade);
     }
   }
 
@@ -239,6 +275,7 @@ export function createSky(): Sky {
     uMoonColor: { value: new THREE.Color() },
     uCloudLit: { value: new THREE.Color() },
     uCloudShade: { value: new THREE.Color() },
+    uCityGlow: { value: new THREE.Color() },
     uHorizonExp: { value: 4 },
     uStars: { value: 0 },
     uMoonVis: { value: 0 },

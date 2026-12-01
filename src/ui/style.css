@@ -269,9 +269,11 @@
 .bk-hud.is-off { opacity: 0; }
 .bk-hud.is-off * { pointer-events: none !important; }
 #ui.bk-menu-open .bk-caption, #ui.bk-menu-open .bk-hint, #ui.bk-menu-open .bk-touchhint, #ui.bk-menu-open .bk-look { opacity: 0; transition: opacity 0.3s ease; }
+/* Clean HUD (H): nothing on screen but the world and the world-anchored chaos pop-ups (and the end card). */
+#ui.bk-clean .bk-hud > :not(.bk-chaos), #ui.bk-clean .bk-chaos > :not(.bk-chaos-floats):not(.bk-chaos-fx):not(.bk-chaos-card) { opacity: 0 !important; visibility: hidden; }
 
 .bk-caption {
-  position: absolute; left: 50%; top: calc(var(--bk-st) + 12vh); transform: translate(-50%, 6px);
+  position: absolute; left: 50%; top: calc(var(--bk-st) + 6vh); transform: translate(-50%, 6px);
   width: min(760px, calc(100% - 32px)); text-align: center; color: var(--bk-paper);
   opacity: 0; transition: opacity 1.3s ease, transform 1.6s ease;
   text-shadow: 0 1px 2px rgb(6 10 18 / 0.45), 0 0 26px rgb(6 10 18 / 0.5);
@@ -281,9 +283,9 @@
   background: radial-gradient(closest-side, rgb(var(--bk-night) / 0.34), rgb(var(--bk-night) / 0) 100%); z-index: -1;
 }
 .bk-caption.is-on { opacity: 1; transform: translate(-50%, 0); transition: opacity 0.9s ease, transform 1.4s ease; }
-.bk-caption-name { font: 600 48px/1.02 var(--bk-serif); margin: 0; letter-spacing: -0.005em; }
+.bk-caption-name { font: 600 42px/1.02 var(--bk-serif); margin: 0; letter-spacing: -0.005em; }
 .bk-caption-rule { width: 56px; height: 1px; background: var(--bk-gold-2); margin: 13px auto 10px; box-shadow: 0 0 8px rgb(6 10 18 / 0.35); }
-.bk-caption-fact { margin: 0; font-size: 19px; }
+.bk-caption-fact { margin: 0; font-size: 17px; }
 .bk-caption-new { margin: 10px 0 0; font: 500 13px/1.3 var(--bk-sans); letter-spacing: 0.02em; opacity: 0.88; }
 
 .bk-minimap {

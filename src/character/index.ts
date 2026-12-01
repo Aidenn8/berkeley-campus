@@ -7,6 +7,7 @@ export type { AnimConfig } from './anim';
 export { DEFAULT_ANIM_CONFIG } from './anim';
 export { DEFAULT_LOOK, loadLook, saveLook, sanitizeLook, randomLook } from './look';
 export { mountCustomizer } from './customizer';
+export { bindCharacterNightLight } from './nightLight';
 
 /**
  * The player character: root at the feet, facing -z at rotation.y = 0. Call update(dt, state) every frame.

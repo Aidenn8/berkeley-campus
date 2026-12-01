@@ -12,16 +12,28 @@ export interface TierSettings {
   post: boolean;
   /** Bloom resolution scale (0 = no bloom). */
   bloomScale: number;
-  /** MSAA samples for the post render target. */
+  /**
+   * MSAA samples for the post render target. High uses 2 like medium: side by side with 4 at the adaptive render
+   * scales (1.15-1.6 on a 2x screen, upscaled by the final pass) roof lines and leaf cards look the same, and 4 cost
+   * ~1.5-2 ms more in foliage-heavy views.
+   */
   msaa: number;
   /** fbm octaves in the cloud layer. */
   cloudOctaves: number;
+  /** Screen-space ambient occlusion in the post chain (needs post). */
+  ao: boolean;
+  /**
+   * Far shadow cascade: map size (0 = none) and side of its box, metres. Re-rendered only when the view moves far
+   * or the sun turns, so long views and aerials keep building and hill shadows beyond the near box.
+   */
+  farShadowMapSize: number;
+  farShadowExtent: number;
 }
 
 export const TIERS: Record<Quality, TierSettings> = {
-  low: { dprCap: 1, shadows: false, shadowMapSize: 0, shadowExtent: 0, post: false, bloomScale: 0, msaa: 0, cloudOctaves: 3 },
-  medium: { dprCap: 1.5, shadows: true, shadowMapSize: 2048, shadowExtent: 130, post: true, bloomScale: 0.5, msaa: 2, cloudOctaves: 4 },
-  high: { dprCap: 2, shadows: true, shadowMapSize: 4096, shadowExtent: 180, post: true, bloomScale: 1, msaa: 4, cloudOctaves: 5 },
+  low: { dprCap: 1, shadows: false, shadowMapSize: 0, shadowExtent: 0, post: false, bloomScale: 0, msaa: 0, cloudOctaves: 3, ao: false, farShadowMapSize: 0, farShadowExtent: 0 },
+  medium: { dprCap: 1.5, shadows: true, shadowMapSize: 2048, shadowExtent: 130, post: true, bloomScale: 0.5, msaa: 2, cloudOctaves: 4, ao: false, farShadowMapSize: 0, farShadowExtent: 0 },
+  high: { dprCap: 2, shadows: true, shadowMapSize: 4096, shadowExtent: 180, post: true, bloomScale: 1, msaa: 2, cloudOctaves: 5, ao: true, farShadowMapSize: 2048, farShadowExtent: 1800 },
 };
 
 /** Device pixel ratio to render at for a tier: low 1, medium ≤ 1.5, high min(2, dpr). */
@@ -31,8 +43,9 @@ export function dprFor(q: Quality, deviceDpr: number): number {
 }
 
 /**
- * Range for adaptive resolution: the tier's cap at most, and never softer than 65% of the screen's own pixel
- * ratio (1.3 on a 2x screen: below that close leaf relief turns blocky), with a floor of 1. `start` is where a
+ * Range for adaptive resolution: the tier's cap at most, and never softer than 57.5% of the screen's own pixel
+ * ratio (1.15 on a 2x screen: a little softer leaf edges, still MSAA-clean; it's only reached in the heaviest views,
+ * where a steady 60 matters more than the last bit of sharpness), with a floor of 1. `start` is where a
  * fresh session begins: high-density screens start at 1.5 on high, not at the cap. Low has no post pass to
  * scale the picture up, so changing it would mean resizing the canvas (a visible stall): it stays at its cap.
  */
@@ -40,7 +53,7 @@ export function dprRange(q: Quality, deviceDpr: number): { min: number; max: num
   const d = Number.isFinite(deviceDpr) && deviceDpr > 0 ? deviceDpr : 1;
   const max = dprFor(q, d);
   if (!TIERS[q].post) return { min: max, max, start: max };
-  const min = Math.min(max, Math.max(1, d * 0.65));
+  const min = Math.min(max, Math.max(1, d * 0.575));
   const start = q === 'high' ? Math.min(max, Math.max(min, 1.5)) : max;
   return { min, max, start };
 }

@@ -91,7 +91,7 @@ export function buildHall(ctx: LandmarkCtx): HallParts {
     const pw = (w - gap * (cols + 1)) / cols, ph = (h - gap * (rows + 1)) / rows;
     for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
       const ta = -w / 2 + gap + c * (pw + gap), ya = y0 + gap + r * (ph + gap);
-      pane(lit ? 'glass' : 'dark', f, uc, vc, ya, ya + ph, ta, ta + pw, 0.056);
+      pane(lit ? 'glass' : 'glassUnlit', f, uc, vc, ya, ya + ph, ta, ta + pw, 0.056);
     }
   };
   /** n evenly spaced window bays along a face between t0 and t1 (t = v for W/E faces, u for N/S faces). */

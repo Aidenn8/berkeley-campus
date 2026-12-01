@@ -309,12 +309,62 @@ export interface Details {
   artwork: { x: number; z: number; name?: string }[];
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Shops (optional: the stub and older packs may not have them).
+
+export type ShopCategory =
+  | 'cafe' | 'tea' | 'restaurant' | 'fastfood' | 'bar' | 'sweets' | 'bank' | 'pharmacy' | 'books' | 'music'
+  | 'clothes' | 'grocery' | 'beauty' | 'phone' | 'gift' | 'service' | 'cinema';
+
+/** A run of ground-floor shop fronts along one straight building wall. */
+export interface ShopFront {
+  /** Index into World.buildings. */
+  building: number;
+  /** Ends of the front along the wall (on the footprint line); s along the front is metres from `a`. */
+  a: XZ;
+  c: XZ;
+  /** Outward unit normal of the wall (toward the street). */
+  n: XZ;
+  /** Street the front faces. */
+  street: string;
+}
+
+/** A named business (OSM shop / amenity) on a shop front. Names are drawn as plain text: no logos. */
+export interface Shop {
+  name: string;
+  cat: ShopCategory;
+  /** Index into Shops.fronts, and the shop's span along it (metres from the front's `a`). */
+  front: number;
+  s0: number;
+  s1: number;
+  /** Sign background and lettering, 0xRRGGBB (a chain's signature colour, or a category palette pick). */
+  bg: number;
+  fg: number;
+  /** Awning fabric colour, when the category takes awnings. */
+  awning?: number;
+  /** The colours are a chain's signature colours. */
+  brand: boolean;
+  /** Stable per-shop number for seeded variation. */
+  key: number;
+  /** Mo..Su: [open, close] in hours (close may pass 24), or null when closed; absent when unknown. */
+  hours?: ([number, number] | null)[];
+  /** OSM says it has outdoor seating. */
+  seats: boolean;
+}
+
+export interface Shops {
+  fronts: ShopFront[];
+  list: Shop[];
+}
+
 export interface World {
   meta: WorldMeta;
   /** Road network, walking network and doors for the traffic simulation. */
   traffic?: Traffic;
   /** Hedges, planting beds, signs, bins and art. */
   details?: Details;
+  /** Ground-floor shops on the commercial streets. */
+  shops?: Shops;
   /** ~1 m lidar ground model of the playable area. */
   terrain: HeightGrid;
   /** Coarse outer ring (~30 m) for the horizon and the Bay; sea level is y = 0. */

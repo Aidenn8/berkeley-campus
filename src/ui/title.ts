@@ -11,6 +11,8 @@ export interface TitleHandlers {
   character(): void;
   settings(): void;
   credits(): void;
+  /** Scooter Chaos (the row is shown when given). */
+  chaos?(): void;
 }
 
 export interface TitleScreen {
@@ -30,7 +32,7 @@ export function createTitle(root: HTMLElement, hd: TitleHandlers): TitleScreen {
       h('h1', { class: 'bk-wordmark', text: 'Berkeley' }),
       h('p', { class: 'bk-tagline', text: 'A walkable campus, true to scale.' }),
       play,
-      h('ul', { class: 'bk-menu' }, row('Character', hd.character), row('Settings', hd.settings), row('Credits', hd.credits)),
+      h('ul', { class: 'bk-menu' }, hd.chaos ? row('Scooter Chaos', hd.chaos) : null, row('Character', hd.character), row('Settings', hd.settings), row('Credits', hd.credits)),
       h('p', { class: 'bk-disclaimer', text: 'Unofficial fan project, not affiliated with UC Berkeley.' }),
     ));
 

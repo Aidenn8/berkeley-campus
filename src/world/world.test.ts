@@ -447,10 +447,17 @@ describe('suburbs', () => {
     expect(a.houses.some((h) => Math.abs(h.z) > 400 && Math.abs(h.z) < 560 && Math.abs(h.x) < 560)).toBe(true);
   });
 
-  it('builds one quad per wall, gables and a roof per house', () => {
+  it('builds one quad per wall, gables and a roof per house, eaves with soffits, porches and chimneys', () => {
     const { houses } = generateSuburbs(ground, map, 400, core);
-    const g = suburbGeometry(houses.slice(0, 10));
-    const pitched = houses.slice(0, 10).filter((h) => h.rise > 0).length;
-    expect(g.getAttribute('position').count).toBe((10 * 8 + pitched * 6 + (10 - pitched) * 2) * 3);
+    const some = houses.slice(0, 10);
+    const g = suburbGeometry(some);
+    let tris = 0;
+    for (const h of some) {
+      tris += 8 + (h.rise > 0 ? 6 + ((h.overhang ?? 0) > 0 ? 4 : 0) : 2);
+      if (h.porch) tris += 4 * 10; // deck, roof slab, two posts
+      if (h.chimney && h.rise > 0) tris += 10;
+    }
+    expect(g.getAttribute('position').count).toBe(tris * 3);
+    expect(houses.some((h) => h.porch)).toBe(true);
   });
 });

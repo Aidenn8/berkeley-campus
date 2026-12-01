@@ -205,13 +205,84 @@
       }
     }
   },
+  "shops": {
+    "skipped": {
+      "noStreetFace": 10,
+      "noBuilding": 3,
+      "upperFloor": 1,
+      "deepInside": 14,
+      "campusBuilding": 33,
+      "duplicate": 2,
+      "crowded": 22,
+      "hoursUnread": 10
+    },
+    "plainFronts": {
+      "Telegraph Avenue": 18,
+      "Bancroft Way": 14,
+      "Durant Avenue": 13,
+      "Shattuck Avenue": 12,
+      "University Avenue": 6,
+      "Kala Bagai Way": 6,
+      "Euclid Avenue": 5,
+      "Center Street": 2
+    },
+    "count": 371,
+    "fronts": 322,
+    "withHours": 160,
+    "signature": 37,
+    "perStreet": {
+      "Shattuck Avenue": 125,
+      "Telegraph Avenue": 61,
+      "Durant Avenue": 34,
+      "University Avenue": 27,
+      "Bancroft Way": 23,
+      "Euclid Avenue": 15,
+      "Center Street": 14,
+      "Channing Way": 11,
+      "Kala Bagai Way": 11,
+      "Dwight Way": 8,
+      "Addison Street": 6,
+      "Kittredge Street": 6,
+      "Allston Way": 6,
+      "Oxford Street": 5,
+      "Bowditch Street": 4,
+      "Cedar Street": 3,
+      "Fulton Street": 3,
+      "Hearst Avenue": 2,
+      "College Avenue": 2,
+      "Henry Street": 1,
+      "Milvia Street": 1,
+      "Blake Street": 1,
+      "Haste Street": 1,
+      "Prospect Street": 1
+    },
+    "categories": {
+      "restaurant": 101,
+      "cafe": 44,
+      "fastfood": 44,
+      "beauty": 27,
+      "service": 27,
+      "gift": 25,
+      "clothes": 18,
+      "tea": 15,
+      "bar": 15,
+      "sweets": 13,
+      "grocery": 13,
+      "bank": 12,
+      "books": 6,
+      "phone": 6,
+      "pharmacy": 2,
+      "music": 2,
+      "cinema": 1
+    }
+  },
   "shells": {
     "chunks": 81,
     "vertices": 319380,
     "triangles": 203288
   },
   "files": {
-    "world.json": 1481572,
+    "world.json": 1573139,
     "terrain.bin.gz": 2517409,
     "shells.bin.gz": 1945032,
     "trees.bin.gz": 105318,
@@ -237,7 +308,7 @@
     "ground/ground_3_3.webp": 74342,
     "ground/ground_4_3.webp": 48556
   },
-  "totalBytes": 7757719,
+  "totalBytes": 7849286,
   "spawn": {
     "x": -150.0,
     "z": 227.1,

@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { DIM } from '../../character/skeleton';
 import type { SharedUniforms } from '../../world/uniforms';
 import { BIKE } from './anim';
-import { HAIR_SCALE, HEAD_CENTER } from './body';
+import { HEAD_CENTER } from './body';
 
 const f = (x: number) => x.toFixed(4);
 
@@ -46,17 +46,108 @@ const float NECK_Y = 1.42;
 const vec3 HEAD_C = vec3(${f(HEAD_CENTER[0])}, ${f(HEAD_CENTER[1])}, ${f(HEAD_CENTER[2])});
 const vec3 HEAD_R = vec3(${f(DIM.headR[0])}, ${f(DIM.headR[1])}, ${f(DIM.headR[2])});
 
+// Style word (appearance.ts): bits 0-2 hair, 3-4 hat, 5-6 top, 7-8 bottoms, 9-10 bag, 11 phone, 12 cup.
+int cStyle() { return int(iCol1.z + 0.5); }
+
+// Which optional pieces (VAR in body.ts) this person has.
+bool crowdShown(int v, int st) {
+  if (v <= 1) return true;
+  int hair = st & 7, hat = (st >> 3) & 3, top = (st >> 5) & 3, bag = (st >> 9) & 3;
+  if (v == 2) return hair == 0 && hat == 0;
+  if (v == 3) return hair == 2;
+  if (v == 4) return hair == 3 && hat != 2;
+  if (v == 5) return hair == 5 && hat != 2;
+  if (v == 6) return hat == 1;
+  if (v == 7) return hat == 2;
+  if (v == 9) return top == 2;
+  if (v == 10) return top == 3;
+  if (v == 11) return bag == 1;
+  if (v == 12) return bag == 2;
+  if (v == 13) return (st & 2048) != 0;
+  if (v == 14) return (st & 4096) != 0;
+  return false;
+}
+
+// Hair shell per style, as the player's hairShell (src/character/body.ts): a = scale, front, side, back
+// hairline heights; b = bumps, bump frequency, fringe (sign = parting side), extra height on top.
+void hairParams(int hair, out vec4 a, out vec4 b) {
+  if (hair == 1) { a = vec4(1.028, 0.5, 0.05, -0.45); b = vec4(0.0); }
+  else if (hair == 2) { a = vec4(1.09, 0.5, -0.25, -0.75); b = vec4(0.0, 1.0, -0.16, 0.05); }
+  else if (hair == 3) { a = vec4(1.05, 0.55, 0.0, -0.5); b = vec4(0.0, 1.0, 0.0, 0.04); }
+  else if (hair == 4) { a = vec4(1.15, 0.48, -0.1, -0.55); b = vec4(0.06, 10.0, 0.0, 0.1); }
+  else if (hair == 5) { a = vec4(1.06, 0.55, -0.05, -0.55); b = vec4(0.0, 1.0, 0.0, 0.04); }
+  else { a = vec4(1.085, 0.42, 0.0, -0.5); b = vec4(0.018, 11.0, 0.24, 0.06); }
+}
+// Under a hat the hair is squashed a little and the hat grows a little, per style.
+vec2 hatFit(int hair) {
+  if (hair == 1) return vec2(0.98, 1.0);
+  if (hair == 2 || hair == 5) return vec2(1.01, 0.97);
+  if (hair == 3) return vec2(1.0, 0.98);
+  if (hair == 4) return vec2(1.05, 0.92);
+  return vec2(1.0, 0.96);
+}
+// How far below the hairline a unit direction on the head is (> 0: face and neck, < 0: under the hair).
+float hairBelow(vec3 d, vec4 a, vec4 b) {
+  float hz = max(1e-6, length(d.xz));
+  float fr = max(0.0, -d.z) / hz, bk = max(0.0, d.z) / hz;
+  float line = a.z + (a.y - a.z) * fr * sqrt(fr) + (a.w - a.z) * bk;
+  if (b.z != 0.0 && d.z < 0.0) {
+    float ang = atan(d.x, -d.z);
+    float sweep = 0.5 + 0.5 * tanh((ang - 0.25) * -3.0 * sign(b.z));
+    float tips = 0.75 + 0.25 * abs(sin(ang * 8.0));
+    line -= abs(b.z) * fr * (0.25 + 0.75 * sweep) * tips;
+  }
+  return line - d.y;
+}
+vec3 hairShape(vec3 u, int hair, int hat) {
+  vec4 a; vec4 b;
+  hairParams(hair, a, b);
+  vec3 d = normalize(u);
+  float k = a.x + b.x * sin(b.y * d.x + 1.3) * sin(b.y * d.y + 0.7) * sin(b.y * d.z + 2.1);
+  vec3 q = u;
+  if (d.y > 0.0) q.y *= 1.0 + b.w * d.y;
+  float below = hairBelow(d, a, b);
+  if (below > 0.0) k = 0.9 + (k - 0.9) * max(0.0, 1.0 - below / 0.12);
+  q *= k;
+  if (hat != 0) { float f = hatFit(hair).y; if (f < 1.0) q *= vec3(f, f * 0.96, f); }
+  return q;
+}
+// The skull under the hair sits a little smaller, so its corners never poke through the low-poly shell.
+vec3 skullUnderHair(vec3 u, int hair) {
+  vec4 a; vec4 b;
+  hairParams(hair, a, b);
+  float below = hairBelow(normalize(u), a, b);
+  return u * (1.0 - 0.09 * clamp(-below / 0.1, 0.0, 1.0));
+}
+
 void crowdPose(inout vec3 p, inout vec3 n) {
   int part = int(aRig.y + 0.5);
-  int slot = int(aRig.x + 0.5);
-  int style = int(iCol1.z + 0.5);
+  int code = int(aRig.x + 0.5);
+  int v = code / 32;
+  int slot = code - v * 32;
+  int st = cStyle();
   // Pieces this person doesn't have fold away to a point inside the body.
-  bool hide = (slot == 10 && (style & 4) == 0) || (slot == 11 && (style & 8) == 0)
-    || ((slot == 12 || part == 13) && (style & 16) == 0) || (slot == 14 && (style & 32) == 0);
-  if (hide) { p = vec3(0.0, 1.1, 0.0); return; }
-  // Buzz cuts: the hair shell sits tight on the skull.
-  if (part == 2 && (slot == 1 || slot == 13) && (style & 64) != 0 && length((p - HEAD_C) / HEAD_R) > ${f((1 + HAIR_SCALE) / 2)}) {
-    p = HEAD_C + (p - HEAD_C) * 0.957;
+  if (!crowdShown(v, st)) { p = vec3(0.0, 1.1, 0.0); return; }
+  int hair = st & 7, hat = (st >> 3) & 3, top = (st >> 5) & 3, bot = (st >> 7) & 3;
+  if (v == 1) p = HEAD_C + hairShape((p - HEAD_C) / HEAD_R, hair, hat) * HEAD_R;
+  else if (v == 0 && part == 2 && slot == 0 && p.y > HEAD_C.y - 0.12) {
+    vec3 u = (p - HEAD_C) / HEAD_R;
+    if (abs(length(u) - 1.0) < 0.03) p = HEAD_C + skullUnderHair(u, hair) * HEAD_R;
+  }
+  else if (v == 6 || v == 7) p = HEAD_C + (p - HEAD_C) * hatFit(hair).x;
+  else if (v == 4 && hat == 1) p += vec3(0.0, -0.105, 0.05);
+  // Garments from one shape: hoodies and jackets puff out, tees bare the forearm, shorts bare the shin.
+  if (top >= 2) {
+    if (part <= 1 && (slot == 2 || slot == 28 || slot == 29)) p += n * 0.012;
+    else if (part >= 3 && part <= 6 && (slot == 2 || slot == 8 || slot == 27)) p += n * 0.004;
+  } else if (top == 0 && (slot == 8 || slot == 27)) {
+    vec2 ax = vec2(p.x < 0.0 ? -ARM_X : ARM_X, 0.0);
+    p.xz = ax + (p.xz - ax) * 0.78;
+  }
+  if (part >= 7 && part <= 12 && (slot == 9 || slot == 11)) {
+    float f = bot == 1 ? (slot == 9 ? 0.72 : 0.6) : (bot == 2 && slot == 11 ? 0.72 : 1.0);
+    vec2 ax = vec2(p.x < 0.0 ? -HIP_X : HIP_X, 0.0);
+    p.xz = ax + (p.xz - ax) * f;
   }
   float w = aRig.z;
   if (part >= 7 && part <= 12) {
@@ -75,7 +166,12 @@ void crowdPose(inout vec3 p, inout vec3 n) {
     float el = left ? iB.y : iB.w;
     float sx = left ? -ARM_X : ARM_X;
     vec3 sp = vec3(sx, SH_Y, 0.0), ep = vec3(sx, EL_Y, 0.0);
-    if (part == 4 || part == 6) { mat3 R = cRotX(el * w); p = R * (p - ep) + ep; n = R * n; }
+    if (part == 4 || part == 6) {
+      mat3 R = cRotX(el * w); p = R * (p - ep) + ep; n = R * n;
+      // A phone (right) or a cup (left) is held in front of the body: the upper arm turns in.
+      float tw = part == 6 ? ((st & 2048) != 0 ? 0.55 : 0.0) : ((st & 4096) != 0 ? -0.3 : 0.0);
+      if (tw != 0.0) { mat3 T = cRotY(tw * w); p = T * (p - ep) + ep; n = T * n; }
+    }
     mat3 R = cRotX(sh) * cRotZ(left ? -iD.z : iD.z);
     p = R * (p - sp) + sp; n = R * n;
   }
@@ -96,24 +192,51 @@ void crowdPose(inout vec3 p, inout vec3 n) {
   p = Rr * p; n = Rr * n;
 }
 
+float cLum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+// Darker shade of a light colour, lighter of a dark one (as the player's accent colours).
+vec3 cShade(vec3 c, float a) { return cLum(c) > 0.07 ? c * (1.0 - 2.4 * a) : c * (1.0 + 4.0 * a) + 0.08 * a; }
+
 vec3 crowdColor() {
-  int slot = int(aRig.x + 0.5);
-  int style = int(iCol1.z + 0.5);
+  int code = int(aRig.x + 0.5);
+  int slot = code - (code / 32) * 32;
+  int st = cStyle();
+  int top = (st >> 5) & 3, bot = (st >> 7) & 3;
   vec3 skin = cUnpack(iCol0.x);
+  const vec3 WHITE = vec3(0.9, 0.88, 0.82);
   if (slot == 0) return skin;
-  if (slot == 1 || slot == 10 || slot == 11) return cUnpack(iCol0.y);
-  if (slot == 2) return cUnpack(iCol0.z);
-  if (slot == 3) return cUnpack(iCol0.w);
-  if (slot == 4) return cUnpack(iCol1.x);
+  if (slot == 1) return cUnpack(iCol0.y);
+  vec3 topC = cUnpack(iCol0.z);
+  if (slot == 2 || slot == 30) return topC;
+  vec3 botC = cUnpack(iCol0.w);
+  if (slot == 3) return botC;
+  vec3 shoe = cUnpack(iCol1.x);
+  if (slot == 4) return shoe;
   if (slot == 5) return cUnpack(iCol1.y);
-  if (slot == 6) return vec3(0.018, 0.014, 0.013);
-  if (slot == 7) return vec3(0.82, 0.8, 0.76);
-  if (slot == 8) return (style & 1) != 0 ? cUnpack(iCol0.z) : skin;
-  if (slot == 9) return (style & 2) != 0 ? cUnpack(iCol0.w) : skin;
-  if (slot == 12) return cUnpack(iCol1.y) * 0.55;
-  if (slot == 13) return (style & 32) != 0 ? cUnpack(iCol1.w) : cUnpack(iCol0.y);
-  if (slot == 14) return cUnpack(iCol1.w) * 0.8;
-  if (slot == 15) return skin * vec3(0.55, 0.3, 0.28);
+  if (slot == 6) return vec3(0.017, 0.011, 0.009);
+  if (slot == 7) return cLum(shoe) > 0.55 ? vec3(0.72, 0.68, 0.6) : vec3(0.88, 0.85, 0.79);
+  if (slot == 8) return top >= 1 ? topC : skin;
+  if (slot == 9) return bot == 1 ? skin : botC;
+  if (slot == 10) return cShade(topC, 0.1);
+  if (slot == 11) return bot == 1 ? WHITE : bot == 2 ? cShade(botC, 0.1) : botC;
+  if (slot == 12) return cShade(cUnpack(iCol1.y), 0.13);
+  if (slot == 13) return cUnpack(iCol1.w);
+  if (slot == 14) return cShade(cUnpack(iCol1.w), 0.1);
+  if (slot == 15) return mix(skin, vec3(0.067, 0.012, 0.012), 0.72);
+  if (slot == 16) return vec3(1.0);
+  if (slot == 17) return cShade(cUnpack(iCol0.y), 0.1);
+  if (slot == 18) return mix(skin, vec3(1.0, 0.147, 0.147), 0.3);
+  if (slot == 19) return bot == 1 ? WHITE : botC;
+  if (slot == 20) return cLum(topC) > 0.5 ? vec3(0.32, 0.33, 0.35) : WHITE;
+  if (slot == 21) return cLum(topC) > 0.5 ? vec3(0.025, 0.027, 0.034) : vec3(0.5, 0.49, 0.46);
+  if (slot == 22) return vec3(0.012, 0.012, 0.014);
+  if (slot == 23) return vec3(0.12, 0.19, 0.32);
+  if (slot == 24) return vec3(0.83, 0.79, 0.7);
+  if (slot == 25) return vec3(0.03, 0.028, 0.028);
+  if (slot == 26) return cLum(shoe) > 0.55 ? cShade(shoe, 0.08) : mix(shoe, WHITE, 0.4);
+  if (slot == 27) return top >= 1 ? cShade(topC, 0.1) : skin;
+  if (slot == 28) return top == 2 ? cShade(topC, 0.1) : topC;
+  if (slot == 29) return top <= 1 ? cShade(topC, 0.1) : topC;
+  if (slot == 31) return cShade(topC, 0.2);
   return skin;
 }
 `;
@@ -164,7 +287,10 @@ const FRAG_EMIT = /* glsl */ `
 if (uCrowdNight > 0.01) {
   vec2 lUv = vec2((vCrowdW.x - uCrowdLampRect.x) / uCrowdLampRect.z, 1.0 - (vCrowdW.z - uCrowdLampRect.y) / uCrowdLampRect.w);
   float lamp = texture2D(uCrowdLampMap, lUv).r;
-  totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.7, 0.4) * lamp * lamp * 1.45 * uCrowdNight;
+  // The lamp is overhead: tops of heads and shoulders catch it, fronts get some, undersides little.
+  float lampUp = dot(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
+  float lampShade = 0.3 + 0.7 * clamp(0.55 + 0.6 * lampUp, 0.0, 1.0);
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.7, 0.4) * lamp * lamp * 1.45 * lampShade * uCrowdNight;
 }
 `;
 const FRAG_RIM = /* glsl */ `
@@ -172,6 +298,13 @@ const FRAG_RIM = /* glsl */ `
 {
   float rimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
   reflectedLight.indirectDiffuse *= 1.0 + 0.9 * rimF * rimF * rimF;
+  // Night (as the player, src/character/nightLight.ts): a soft cool rim and a small lift, so people between lamp
+  // pools read as shapes rather than black cut-outs.
+  if (uCrowdNight > 0.01) {
+    float nr = rimF * rimF * (0.35 + 0.65 * rimF);
+    vec3 edge = diffuseColor.rgb * 0.55 + vec3(0.045, 0.06, 0.09);
+    totalEmissiveRadiance += (edge * vec3(0.55, 0.68, 1.0) * nr * 0.32 + diffuseColor.rgb * vec3(0.05, 0.058, 0.075)) * uCrowdNight;
+  }
 }
 `;
 const WORLD_POS = /* glsl */ `
@@ -205,7 +338,7 @@ export function crowdMaterial(shared: SharedUniforms): THREE.MeshStandardMateria
       .replace('#include <emissivemap_fragment>', FRAG_EMIT)
       .replace('#include <lights_fragment_end>', FRAG_RIM);
   };
-  m.customProgramCacheKey = () => 'crowd-1';
+  m.customProgramCacheKey = () => 'crowd-2';
   return m;
 }
 
@@ -216,9 +349,9 @@ export function crowdDepthMaterial(): THREE.MeshDepthMaterial {
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\n${POSE_GLSL}`)
-      .replace('#include <begin_vertex>', 'vec3 transformed = vec3(position);\n{ vec3 nn = vec3(0.0, 1.0, 0.0); crowdPose(transformed, nn); }');
+      .replace('#include <begin_vertex>', 'vec3 transformed = vec3(position);\n{ vec3 nn = vec3(normal); crowdPose(transformed, nn); }');
   };
-  m.customProgramCacheKey = () => 'crowd-depth-1';
+  m.customProgramCacheKey = () => 'crowd-depth-2';
   return m;
 }
 

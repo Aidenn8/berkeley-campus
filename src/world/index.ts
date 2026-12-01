@@ -23,10 +23,12 @@ import { createProps } from './props';
 import { createWater } from './water';
 import { createHorizon } from './horizon';
 import { createSuburbs, type SuburbTree } from './suburbs';
+import { planHouses } from './houses';
 import { bayFogAmount, createFogBank } from './fogbank';
 import { pointsOutsideLandmarks, registerColliders, type ColliderCounts } from './colliders';
 import { gridRect } from './heights';
-import { DETAIL_TIERS, WORLD_TIERS, type WorldTier } from './settings';
+import { DETAIL_TIERS, SHOP_TIERS, WORLD_TIERS, type WorldTier } from './settings';
+import { createShopfronts, frontLines, type ShopfrontsStats } from './shopfronts';
 import { fillGrove, GROVE_PLACE_ID, pointInPolygon, polygonMask } from './grove';
 import { createGrass } from './grass';
 import type { LandmarkCover } from './landmarkCover';
@@ -55,6 +57,8 @@ export interface WorldStats {
   buildingTriangles: number;
   /** Close-up building detail (src/world/buildingDetail.ts). */
   buildingDetail: BuildingDetailStats;
+  /** Shop fronts on the commercial streets (src/world/shopfronts.ts). */
+  shopfronts: ShopfrontsStats;
   suburbHouses: number;
   colliders: ColliderCounts;
 }
@@ -159,12 +163,22 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
   shared.uLampRect.value.copy(lampMap.rect);
   shared.uLampRange.value.copy(lampMap.range);
 
-  const buildings = createBuildings(world, shared, { rooftops: true });
+  // Shop fronts on the commercial streets: their walls lose the painted ground-floor windows and detail.
+  const shopLines = world.shops ? frontLines(world.shops, world.buildings, terrain.heights.at) : [];
+  // Residential houses and apartment blocks (houses.ts): styles, fitted roofs, porches. Re-clads the houses.
+  const houses = planHouses(world, { shops: new Set(shopLines.map((l) => l.building)), heightAt: terrain.heights.at });
+  const buildings = createBuildings(world, shared, { rooftops: true, shopFronts: shopLines, houses });
   if (buildings.rooftops) buildings.rooftops.visible = tier.rooftops;
   group.add(buildings.group);
   // Close-up building detail (window frames, sills, ledges, cornices, doors), built lazily round the camera.
-  const detail = createBuildingDetail({ world, shared, heightAt: terrain.heights.at, seed: buildings.seed, wallColor: buildings.wallColor });
+  const detail = createBuildingDetail({ world, shared, heightAt: terrain.heights.at, seed: buildings.seed, wallColor: buildings.wallColor, shopFronts: shopLines, houses: houses.plans });
   group.add(detail.group);
+  const shopfronts = createShopfronts({
+    world, shared, heightAt: terrain.heights.at, wallColor: buildings.wallColor, lines: shopLines,
+    addCollider: engine.physics.addCollider.bind(engine.physics), removeCollider: engine.physics.removeCollider.bind(engine.physics),
+  });
+  group.add(shopfronts.group);
+  lampMap.add(shopfronts.lightPools());
 
   // Generated suburbs around the core (houses + trees), so the city continues past the data.
   const suburbs = createSuburbs(terrain.heights.at, terrain.coreRect, core, 1300, buildings.material, world.paths as { width: number; points: [number, number][] }[]);
@@ -243,6 +257,7 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
   // Colliders.
   const { handles, counts } = registerColliders(world, engine.physics, points);
   for (const c of treeColliders(grove)) handles.push(engine.physics.addCollider(c));
+  for (const c of houses.colliders) handles.push(engine.physics.addCollider(c));
   for (const rm of buildings.roofMeshes) {
     rm.updateMatrixWorld(true);
     engine.physics.addWalkable(rm);
@@ -279,6 +294,7 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
     grass.update(engine.camera, tier.detail);
     props.update(engine.camera, tier, engine.env.night);
     detail.update(engine.camera, DETAIL_TIERS[quality]);
+    shopfronts.update(engine.camera, SHOP_TIERS[quality], hours, berkeleyToday().weekday, engine.env.night);
     // Props first: their colliders (bins, tables) are then there for the plants to keep clear of.
     const today = berkeleyToday();
     campusProps.update(engine.camera, tier, hours, today.weekday, today.day);
@@ -320,6 +336,7 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
         campusProps: campusProps.stats(),
         buildingTriangles: buildings.triangles,
         buildingDetail: detail.stats(),
+        shopfronts: shopfronts.stats(),
         suburbHouses: suburbs.houses,
         colliders: counts,
       };
@@ -333,6 +350,7 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
       if (shared.uLitterMap.value.name === 'grove litter') shared.uLitterMap.value.dispose();
       buildings.dispose();
       detail.dispose();
+      shopfronts.dispose();
       suburbs.dispose();
       trees.dispose();
       grass.dispose();

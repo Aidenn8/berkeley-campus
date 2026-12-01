@@ -71,6 +71,8 @@ export interface PoseInput {
   talk: number;
   /** Looking at a phone, 0..1. */
   phone: number;
+  /** Holding a coffee cup in the left hand, 0..1. */
+  cup: number;
   /** Seconds, for idle motion. */
   t: number;
   /** Per person, 0..1. */
@@ -88,7 +90,7 @@ export interface PoseInput {
 
 export function makePoseInput(): PoseInput {
   return {
-    mode: MODE.stand, phase: 0, speed: 0, walk: 0, sit: 0, bike: 0, crank: 0, talk: 0, phone: 0, t: 0, seed: 0.5,
+    mode: MODE.stand, phase: 0, speed: 0, walk: 0, sit: 0, bike: 0, crank: 0, talk: 0, phone: 0, cup: 0, t: 0, seed: 0.5,
     headYaw: 0, headPitch: 0, stagger: 0, lean: 0, scale: 1,
   };
 }
@@ -164,11 +166,19 @@ function standPose(o: Float32Array, inp: PoseInput): void {
 
 function phonePose(o: Float32Array, k: number): void {
   if (k <= 0) return;
-  // Phone held in front of the chest in the right hand, head down.
-  o[P.shR] = lerp(o[P.shR], 0.42, k);
-  o[P.elR] = lerp(o[P.elR], 1.75, k);
+  // Phone held in front of the chest in the right hand, forearm level (PHONE_ARM in body.ts), head down.
+  o[P.shR] = lerp(o[P.shR], 0.3, k);
+  o[P.elR] = lerp(o[P.elR], 1.4, k);
   o[P.headPitch] = lerp(o[P.headPitch], 0.42, k);
   o[P.headYaw] *= 1 - k;
+}
+
+/** Coffee in the left hand: forearm level and steady (CUP_ARM in body.ts), only a little swing left. */
+function cupPose(o: Float32Array, k: number): void {
+  if (k <= 0) return;
+  const sh = 0.12 + 0.15 * clamp(o[P.shL], -0.6, 0.6);
+  o[P.shL] = lerp(o[P.shL], sh, k);
+  o[P.elL] = lerp(o[P.elL], 1.5 - sh, k);
 }
 
 function walkPose(o: Float32Array, inp: PoseInput): void {
@@ -283,9 +293,11 @@ export function writePose(out: Float32Array, o: number, inp: PoseInput): void {
     if (inp.walk > 0) { walkPose(tmp, inp); blend(acc, tmp, inp.walk); }
   }
   phonePose(acc, inp.phone * (1 - inp.bike) * (1 - inp.sit * 0.4));
+  cupPose(acc, inp.cup * (1 - inp.bike));
   if (inp.sit > 0) {
     sitPose(tmp, inp);
     phonePose(tmp, inp.phone);
+    cupPose(tmp, inp.cup);
     blend(acc, tmp, inp.sit);
   }
   if (inp.bike > 0) { bikePose(tmp, inp); blend(acc, tmp, inp.bike); }

@@ -94,6 +94,8 @@ export interface PauseHandlers {
   credits(): void;
   /** Berkeley Time row: its label ("Berkeley Time", or "Skip this class" during one) and key. */
   berkeleyTime?: { label: string; key?: string; run(): void };
+  /** Scooter Chaos rows: start it, or (during a run) ride again and leave. */
+  chaos?: { label: string; key?: string; run(): void }[];
 }
 
 export function pausePage(hd: PauseHandlers): Page {
@@ -107,6 +109,7 @@ export function pausePage(hd: PauseHandlers): Page {
     h('div', { attrs: { style: 'margin-top:22px' } }, resume),
     h('ul', { class: 'bk-menu' },
       row('Campus map', hd.map, 'M'),
+      ...(hd.chaos ?? []).map((c) => row(c.label, c.run, c.key)),
       hd.berkeleyTime ? row(hd.berkeleyTime.label, hd.berkeleyTime.run, hd.berkeleyTime.key) : null,
       row('Photo mode', hd.photo, 'P'),
       row('Character', hd.character),
@@ -249,6 +252,7 @@ export function helpPage(touch: boolean): Page {
       [word('Scroll'), 'Move the camera in or out'],
       [K('M'), 'Campus map and travel'],
       [K('P'), 'Photo mode'],
+      [K('H'), 'Hide or show the HUD (for recording)'],
       [K('T'), 'Berkeley Time: a class starts in 10 minutes. Get there before the bell.'],
       [K('Esc'), 'Pause'],
     ]),

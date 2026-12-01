@@ -17,13 +17,14 @@
 import * as THREE from 'three';
 import type { Landmark, LandmarkCtx } from '../types';
 import { Mesher, WalkBuilder, ringArea, type P2, type V3 } from '../memorial-stadium/kit';
+import { hashXZ } from '../../world/glsl';
 
 const NODE: P2 = [720.26, -285.28];
 const H = 18.3; // along the slope
 const WID = 7.9;
 const SPINE = 1.6;
 const BAR = 3.4;
-const THICK = 0.32;
+const THICK = 0.45;
 
 /** The letter in (a across, b along the slope), centred; b = +H/2 is the uphill end. */
 export function letterOutline(): P2[] {
@@ -34,6 +35,33 @@ export function letterOutline(): P2[] {
     [a1, b0], [a1, b0 + BAR], [a0 + SPINE + ia, b0 + BAR], [a0 + SPINE, b0 + BAR + ib], [a0 + SPINE, b1 - BAR - ib],
     [a0 + SPINE + ia, b1 - BAR], [a1, b1 - BAR], [a1, b1], [a0 + ca, b1], [a0, b1 - cb], [a0, b0 + cb], [a0 + ca, b0],
   ];
+}
+
+/** Ground-hugging strips of worn earth with per-vertex alpha (fading into the grass). */
+class Apron {
+  pos: number[] = [];
+  nor: number[] = [];
+  col: number[] = [];
+  /** Quad strip between two edges a = [a0, a1] and b = [b0, b1] (plan), alpha aA along a and aB along b. */
+  strip(a: [P2, P2], b: [P2, P2], aA: number, aB: number, h: (x: number, z: number) => number): void {
+    const soil = [0.36, 0.3, 0.21];
+    // Normals from the ground slope, so the soil takes the same light as the hillside under it.
+    const v = (p: P2, al: number) => {
+      const e = 1.5, nx = -(h(p[0] + e, p[1]) - h(p[0] - e, p[1])) / (2 * e), nz = -(h(p[0], p[1] + e) - h(p[0], p[1] - e)) / (2 * e);
+      const l = Math.hypot(nx, 1, nz);
+      this.pos.push(p[0], h(p[0], p[1]) + 0.05, p[1]); this.nor.push(nx / l, 1 / l, nz / l); this.col.push(soil[0], soil[1], soil[2], al);
+    };
+    v(a[0], aA); v(b[0], aB); v(b[1], aB);
+    v(a[0], aA); v(b[1], aB); v(a[1], aA);
+  }
+  geometry(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 4));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.computeBoundingSphere();
+    return g;
+  }
 }
 
 function buildC(ctx: LandmarkCtx): THREE.Object3D {
@@ -57,7 +85,15 @@ function buildC(ctx: LandmarkCtx): THREE.Object3D {
   const ccw = ringArea(outline) > 0;
   const m = new Mesher();
   const walk = new WalkBuilder();
-  const GOLD = 0xffffff; // tinted by the material
+  // Vertex colours are multipliers on the material's gold.
+  // Weathered paint on the top: broad patches a shade duller or chalkier, a few scuffed darker ones.
+  const TOP = [0xffffff, 0xf6f1e4, 0xece2cc, 0xd8c8a8];
+  const topTint = (x: number, z: number) => {
+    const n = hashXZ(Math.floor(x / 2.6) * 2.6, Math.floor(z / 2.6) * 2.6) * 0.7 + hashXZ(Math.floor(x / 1.1), Math.floor(z / 1.1)) * 0.3;
+    return TOP[n < 0.45 ? 0 : n < 0.72 ? 1 : n < 0.9 ? 2 : 3];
+  };
+  // Sides: the edge of the slab, duller and browner than the top, with soil splashed up its foot.
+  const SIDE = 0x9c8462, SIDE_FOOT = 0x5f4c35;
   // Top: triangulate in letter space, subdivide so the slab hugs the ground.
   const tris = THREE.ShapeUtils.triangulateShape(outline.map(([a, b]) => new THREE.Vector2(a, b)), []);
   const top = (p: P2): V3 => { const w = toWorld(p); return [w[0], h(w[0], w[1]) + THICK, w[1]]; };
@@ -69,11 +105,11 @@ function buildC(ctx: LandmarkCtx): THREE.Object3D {
     for (let si = 0; si < n; si++) {
       for (let ti = 0; ti < n - si; ti++) {
         const p0 = top(P(si / n, ti / n)), p1 = top(P((si + 1) / n, ti / n)), p2 = top(P(si / n, (ti + 1) / n));
-        m.tri(p0, p1, p2, [0, 1, 0], GOLD);
+        m.tri(p0, p1, p2, [0, 1, 0], topTint((p0[0] + p1[0] + p2[0]) / 3, (p0[2] + p1[2] + p2[2]) / 3));
         walk.tri(p0, p1, p2);
         if (ti + si + 1 < n) {
           const p3 = top(P((si + 1) / n, (ti + 1) / n));
-          m.tri(p1, p3, p2, [0, 1, 0], GOLD);
+          m.tri(p1, p3, p2, [0, 1, 0], topTint((p1[0] + p3[0] + p2[0]) / 3, (p1[2] + p3[2] + p2[2]) / 3));
           walk.tri(p1, p3, p2);
         }
       }
@@ -93,11 +129,88 @@ function buildC(ctx: LandmarkCtx): THREE.Object3D {
       const p = toWorld([A[0] + (B[0] - A[0]) * (k / n), A[1] + (B[1] - A[1]) * (k / n)]);
       const q = toWorld([A[0] + (B[0] - A[0]) * ((k + 1) / n), A[1] + (B[1] - A[1]) * ((k + 1) / n)]);
       const hp = h(p[0], p[1]), hq = h(q[0], q[1]);
-      m.quad([p[0], hp - 0.25, p[1]], [q[0], hq - 0.25, q[1]], [q[0], hq + THICK, q[1]], [p[0], hp + THICK, p[1]], hint, GOLD);
+      // A narrow painted lip, then the weathered face, then a soil-stained foot.
+      const lip = THICK - 0.07, foot = 0.1;
+      m.quad([p[0], hp + lip, p[1]], [q[0], hq + lip, q[1]], [q[0], hq + THICK, q[1]], [p[0], hp + THICK, p[1]], hint, 0xd9c79c);
+      m.quad([p[0], hp + foot, p[1]], [q[0], hq + foot, q[1]], [q[0], hq + lip, q[1]], [p[0], hp + lip, p[1]], hint, SIDE);
+      m.quad([p[0], hp - 0.25, p[1]], [q[0], hq - 0.25, q[1]], [q[0], hq + foot, q[1]], [p[0], hp + foot, p[1]], hint, SIDE_FOOT);
     }
   }
+  // Worn earth round the letter: people stand and sit on its edge, so the grass is trodden to bare soil in a
+  // ragged apron 1.2-2.4 m wide, darkest at the concrete and fading into the straw (vertex alpha); plus the
+  // short spur trodden up to the foot of the C from the trail that passes below it.
+  const apron = new Apron();
+  const wobble = (x: number, z: number) => 1.2 + 1.2 * hashXZ(Math.round(x / 1.7) * 1.7, Math.round(z / 1.7) * 1.7);
+  {
+    // Outline resampled every ~1 m, each point pushed out along the mitred outward normal.
+    const ring: { p: P2; o: P2 }[] = [];
+    const nrm = (A: P2, B: P2): P2 => { const l = Math.hypot(B[0] - A[0], B[1] - A[1]); const ea = (B[0] - A[0]) / l, eb = (B[1] - A[1]) / l; return ccw ? [eb, -ea] : [-eb, ea]; };
+    for (let i = 0; i < outline.length; i++) {
+      const Pv = outline[(i + outline.length - 1) % outline.length], A = outline[i], B = outline[(i + 1) % outline.length];
+      const n0 = nrm(Pv, A), n1 = nrm(A, B);
+      let mx = n0[0] + n1[0], mz = n0[1] + n1[1];
+      const ml = Math.hypot(mx, mz) || 1;
+      mx /= ml; mz /= ml;
+      const k = 1 / Math.max(0.5, mx * n1[0] + mz * n1[1]);
+      ring.push({ p: A, o: [mx * k, mz * k] });
+      const len = Math.hypot(B[0] - A[0], B[1] - A[1]);
+      const n = Math.max(1, Math.ceil(len / 1.0));
+      for (let s2 = 1; s2 < n; s2++) ring.push({ p: [A[0] + (B[0] - A[0]) * (s2 / n), A[1] + (B[1] - A[1]) * (s2 / n)], o: n1 });
+    }
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      const aw = toWorld(a.p), bw = toWorld(b.p);
+      const wa = wobble(aw[0], aw[1]), wb = wobble(bw[0], bw[1]);
+      const ai = toWorld([a.p[0] - a.o[0] * 0.05, a.p[1] - a.o[1] * 0.05]), bi = toWorld([b.p[0] - b.o[0] * 0.05, b.p[1] - b.o[1] * 0.05]);
+      const am = toWorld([a.p[0] + a.o[0] * wa * 0.45, a.p[1] + a.o[1] * wa * 0.45]), bm = toWorld([b.p[0] + b.o[0] * wb * 0.45, b.p[1] + b.o[1] * wb * 0.45]);
+      const ao = toWorld([a.p[0] + a.o[0] * wa, a.p[1] + a.o[1] * wa]), bo = toWorld([b.p[0] + b.o[0] * wb, b.p[1] + b.o[1] * wb]);
+      apron.strip([ai, bi], [am, bm], 0.95, 0.8, h);
+      apron.strip([am, bm], [ao, bo], 0.8, 0, h);
+    }
+  }
+  {
+    // The spur: from the nearest point of the trail below to the middle of the bottom bar.
+    const footC = toWorld([WID / 2 - BAR / 2 - 0.5, -H / 2 - 0.6]);
+    let best: P2 | null = null, bd = 45;
+    for (const pth of ctx.world.paths) {
+      if (pth.kind !== 'path' && pth.kind !== 'footway') continue;
+      for (let i = 0; i + 1 < pth.points.length; i++) {
+        const [ax, az] = pth.points[i], [bx, bz] = pth.points[i + 1];
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+        const t = Math.max(0, Math.min(1, ((footC[0] - ax) * dx + (footC[1] - az) * dz) / l2));
+        const qx = ax + dx * t, qz = az + dz * t;
+        const d = Math.hypot(qx - footC[0], qz - footC[1]);
+        if (d < bd && d > 2) { bd = d; best = [qx, qz]; }
+      }
+    }
+    if (best) {
+      const n = Math.max(2, Math.ceil(bd / 1.0));
+      const dx = (footC[0] - best[0]) / bd, dz = (footC[1] - best[1]) / bd;
+      const side: P2 = [-dz, dx];
+      let prevL: P2 | null = null, prevR: P2 | null = null, prevLo: P2 | null = null, prevRo: P2 | null = null;
+      for (let i = 0; i <= n; i++) {
+        const t = i / n;
+        const bend = Math.sin(t * Math.PI) * 1.2;
+        const cx = best[0] + (footC[0] - best[0]) * t + side[0] * bend, cz = best[1] + (footC[1] - best[1]) * t + side[1] * bend;
+        const w = 0.6 + 0.2 * hashXZ(cx, cz);
+        const L: P2 = [cx + side[0] * w, cz + side[1] * w], R: P2 = [cx - side[0] * w, cz - side[1] * w];
+        const Lo: P2 = [cx + side[0] * (w + 0.5), cz + side[1] * (w + 0.5)], Ro: P2 = [cx - side[0] * (w + 0.5), cz - side[1] * (w + 0.5)];
+        if (prevL && prevR && prevLo && prevRo) {
+          apron.strip([prevL, L], [prevR, R], 0.85, 0.85, h);
+          apron.strip([prevL, L], [prevLo, Lo], 0.85, 0, h);
+          apron.strip([prevR, R], [prevRo, Ro], 0.85, 0, h);
+        }
+        prevL = L; prevR = R; prevLo = Lo; prevRo = Ro;
+      }
+    }
+  }
+  const rimGeo = apron.geometry();
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, transparent: true, depthWrite: false, roughness: 1, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const rimMesh = new THREE.Mesh(rimGeo, rimMat);
+  rimMesh.name = 'big C worn earth';
+  rimMesh.receiveShadow = true;
+
   const geo = m.geometry();
-  geo.deleteAttribute('color');
   // Smooth shading on the top: the ground's own normal, so the 1 m lidar bumps don't facet the paint.
   const pos = geo.getAttribute('position'), nor = geo.getAttribute('normal');
   const nv = new THREE.Vector3();
@@ -110,13 +223,19 @@ function buildC(ctx: LandmarkCtx): THREE.Object3D {
   // Painted concrete: the shared gold, less metallic so it reads as paint in low sun.
   const shared = ctx.mats.gold as THREE.MeshStandardMaterial;
   const mat = shared.clone();
-  mat.metalness = 0.15;
-  mat.roughness = 0.55;
+  // Brighter, matte paint (a shiny gold took the sky's blue and went dull from campus), with a touch of its own
+  // light so it stays legible on the hill in shade.
+  mat.color.set(0xf4c21c);
+  mat.vertexColors = true;
+  mat.metalness = 0;
+  mat.roughness = 0.75;
+  mat.emissive = new THREE.Color(0xf4c21c);
+  mat.emissiveIntensity = 0.05;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'big C';
   const group = new THREE.Group();
   group.name = 'big-c';
-  group.add(mesh);
+  group.add(mesh, rimMesh);
   const wm = walk.mesh();
   group.add(wm);
   ctx.addWalkable(wm);

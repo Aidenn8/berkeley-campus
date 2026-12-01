@@ -27,12 +27,13 @@ describe('big-c on the real world data', () => {
     expect(b.visible.length).toBeLessThanOrEqual(12);
     expect(b.colliders.length + b.walkables.length).toBeGreaterThan(0);
     const cx = (b.box.min.x + b.box.max.x) / 2, cz = (b.box.min.z + b.box.max.z) / 2;
-    expect(Math.hypot(cx - 720.26, cz + 285.28)).toBeLessThan(3);
-    // On a slope: the top surface follows the ground everywhere (0.32 m slab).
+    // (the box also holds the worn-earth spur down to the trail, so its centre sits a few metres downhill)
+    expect(Math.hypot(cx - 720.26, cz + 285.28)).toBeLessThan(8);
+    // On a slope: the top surface follows the ground everywhere (0.45 m slab).
     for (const [x, z] of [[720.26, -285.28], [714, -282.5], [726, -291]]) {
       const y = walkHeight(b.walkables, x, z);
       if (y === null) continue;
-      expect(Math.abs(y - (w.heightAt(x, z) + 0.32))).toBeLessThan(0.25);
+      expect(Math.abs(y - (w.heightAt(x, z) + 0.45))).toBeLessThan(0.25);
     }
     expect(b.box.max.y - b.box.min.y).toBeGreaterThan(5); // spans the hillside, not a flat decal
   });

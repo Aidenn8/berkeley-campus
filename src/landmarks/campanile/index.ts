@@ -246,7 +246,7 @@ const campanile: Landmark = {
     add(parts.hedge, hedgeMat, 'campanile-hedge');
     add(parts.copper, ctx.mats.copper, 'campanile-lincoln');
     add(plaza, stoneMat, 'campanile-plaza');
-    add(brick, ctx.mats.brick, 'campanile-steps');
+    add(brick, ctx.mats.granite, 'campanile-steps');
     const hands = createHands(metalMat, [0, 1, 2, 3]);
     group.add(hands.mesh);
 

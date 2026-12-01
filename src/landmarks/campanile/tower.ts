@@ -272,6 +272,8 @@ function upperShaft(s: MeshBuilder, o: TowerOptions): void {
 // ---------------------------------------------------------------------------------------------- belfry
 
 const OPEN_C = [-B.bay, 0, B.bay];
+/** Inside the belfry: warm granite (daylight bounced off the floor). */
+const INNER_STONE = 0xc9b49a;
 const ARCH_SEG = 10;
 
 function belfry(p: Parts, o: TowerOptions): void {
@@ -305,9 +307,10 @@ function belfry(p: Parts, o: TowerOptions): void {
     s.quad(F(k, -B.pierInner, H.arcadeTop, B.pierHw), F(k, B.pierInner, H.arcadeTop, B.pierHw), F(k, B.pierInner, H.arcadeTop, B.arcadeHw), F(k, -B.pierInner, H.arcadeTop, B.arcadeHw));
     grilles(p.metal, k);
     // interior face of the walls
-    s.glow = 0.22;
-    arcadeWall(s, k, B.innerHw, H.parapetTop, H.ceiling, -B.innerHw, B.innerHw, true, o.stone, 0.17);
-    s.color(o.stone, 0.17);
+    // inside: lit by daylight bouncing off the floor and walls (warm), not a black box
+    s.glow = 0.3;
+    arcadeWall(s, k, B.innerHw, H.parapetTop, H.ceiling, -B.innerHw, B.innerHw, true, INNER_STONE, 0.62);
+    s.color(INNER_STONE, 0.55);
     s.faceRect(k, -B.innerHw, B.innerHw, H.deck, H.parapetTop, B.innerHw, true);
     // reveals and arch soffits through the 1.2 m wall
     for (const c of OPEN_C) archReveal(s, k, c, o.stone);
@@ -318,11 +321,11 @@ function belfry(p: Parts, o: TowerOptions): void {
     balustrade(s, k, o.stone);
   }
   // deck floor and ceiling
-  s.glow = 0.2;
-  s.color(o.stone, 0.22);
+  s.glow = 0.28;
+  s.color(INNER_STONE, 0.6);
   const i = B.innerHw;
   s.quad([-i, H.deck, i], [i, H.deck, i], [i, H.deck, -i], [-i, H.deck, -i]);
-  s.color(o.stone, 0.12);
+  s.color(INNER_STONE, 0.42);
   s.quad([-i, H.ceiling, -i], [i, H.ceiling, -i], [i, H.ceiling, i], [-i, H.ceiling, i]);
   s.glow = floodGlow;
 }
@@ -364,21 +367,32 @@ function archReveal(s: MeshBuilder, k: number, c: number, stone: number): void {
 }
 
 /**
- * The bronze bars in the arch heads (the real openings are barred top to bottom; here the lower part above
- * the parapet is left open so the deck stays a place you can climb in and out of).
+ * Bronze lunette grilles in the arch heads: a transom at the springing, bars up to the curve and an arched rib
+ * just inside it, so from the deck the openings read as arches (the shafts below stay open, so the deck is a
+ * place you can climb in and out of, and no bars hang in mid-air).
  */
 function grilles(m: MeshBuilder, k: number): void {
   m.color(0x2a302c, 1);
-  const o = B.openHalf, d = B.arcadeHw - 0.25, y0 = 63.35, n = 7;
+  const o = B.openHalf, d = B.arcadeHw - 0.25, y0 = H.springing, n = 7;
+  const curve = (u: number, c: number, r: number) => H.springing + Math.sqrt(Math.max(0, r * r - (u - c) * (u - c)));
   for (const c of OPEN_C) {
     for (let i = 1; i < n; i++) {
       const u = c - o + (2 * o * i) / n;
-      const top = H.springing + Math.sqrt(Math.max(0, o * o - (u - c) * (u - c))) - 0.02;
-      m.faceBox(k, u - 0.022, u + 0.022, y0, top, d - 0.022, d + 0.022);
-      m.faceRect(k, u - 0.022, u + 0.022, y0, top, d - 0.022, true);
+      const top = curve(u, c, o) - 0.02;
+      m.faceBox(k, u - 0.02, u + 0.02, y0, top, d - 0.02, d + 0.02);
+      m.faceRect(k, u - 0.02, u + 0.02, y0, top, d - 0.02, true);
     }
-    m.faceBox(k, c - o, c + o, y0 - 0.05, y0 + 0.03, d - 0.03, d + 0.03);
-    m.faceBox(k, c - o, c + o, H.springing - 0.03, H.springing + 0.03, d - 0.025, d + 0.025);
+    // transom
+    m.faceBox(k, c - o, c + o, y0 - 0.05, y0 + 0.04, d - 0.035, d + 0.035);
+    m.faceRect(k, c - o, c + o, y0 - 0.05, y0 + 0.04, d - 0.035, true);
+    // arched rib, in short straight pieces just inside the stone curve
+    const r = o - 0.07, seg = 10;
+    for (let i = 0; i < seg; i++) {
+      const a0 = Math.PI - (i / seg) * Math.PI, a1 = Math.PI - ((i + 1) / seg) * Math.PI;
+      const ua = c + r * Math.cos(a0), ub = c + r * Math.cos(a1);
+      const ya = H.springing + r * Math.sin(a0), yb = H.springing + r * Math.sin(a1);
+      m.faceBox(k, Math.min(ua, ub) - 0.02, Math.max(ua, ub) + 0.02, Math.min(ya, yb) - 0.02, Math.max(ya, yb) + 0.02, d - 0.03, d + 0.03);
+    }
   }
 }
 

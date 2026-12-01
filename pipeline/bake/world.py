@@ -113,7 +113,7 @@ def pack_traffic(traffic: dict, pk: Pack) -> dict:
 
 
 def write_world(out, *, frame, bounds, grid, dtm, og, outer, tiles, kept, chunks, tree_arrays, pts, creek_list,
-                pond_list, plist, places, spawn, clip, version=None, traffic=None, details=None) -> dict:
+                pond_list, plist, places, spawn, clip, version=None, traffic=None, details=None, shops=None) -> dict:
     """Returns {"files": {path: bytes}, "shells": {...}} and writes everything under `out`."""
     report = {}
     tx, tz, ty, th, tr, tsp = tree_arrays
@@ -223,6 +223,8 @@ def write_world(out, *, frame, bounds, grid, dtm, og, outer, tiles, kept, chunks
         world["packs"]["traffic"] = {"file": "traffic.bin.gz", "bytes": xp.write(out / "traffic.bin.gz"), "arrays": xp.arrays}
     if details is not None:
         world["details"] = details
+    if shops is not None:
+        world["shops"] = shops
     files = [{"path": v["file"], "bytes": v["bytes"]} for v in world["packs"].values()]
     files += [{"path": g["url"], "bytes": (out / g["url"]).stat().st_size} for g in world["ground"]]
     world["files"] = files

@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { SPECIES } from '../data/types';
 import { hash1, linearRGB } from './glsl';
 import type { Rect } from './heights';
+import { COMP_ROOFS, CRAFTSMAN_WALLS, SHINGLE_WALLS, STUCCO_WALLS, TILE_ROOFS, TRIMS, VICTORIAN_WALLS } from './houses';
 
 export const BLOCK_X = 115;
 export const BLOCK_Z = 95;
@@ -20,6 +21,19 @@ export interface House {
   /** Ridge runs along x when true, else along z. */
   ridgeX: boolean;
   wall: number; roof: number; mat: number; seed: number;
+  /** House kit, cheaper (houses.ts): trim colour, eave overhang, a porch on the street side (+1 / -1 along z, 0 =
+   * none), a chimney. */
+  trim?: number; overhang?: number; porch?: number; chimney?: boolean;
+}
+
+/** A Berkeley house look for a generated house (same palettes as the real houses). */
+export function suburbLook(s: number, wood: boolean): Pick<House, 'wall' | 'roof' | 'trim' | 'mat'> {
+  const q = hash1(s + 21);
+  const pick = (a: readonly number[], k: number) => a[Math.min(a.length - 1, Math.floor(hash1(s + k) * a.length))];
+  if (wood || q < 0.3) return { wall: pick(SHINGLE_WALLS, 22), roof: pick(COMP_ROOFS, 23), trim: pick(TRIMS.shingle, 24), mat: 5 };
+  if (q < 0.6) return { wall: pick(CRAFTSMAN_WALLS, 22), roof: pick(COMP_ROOFS, 23), trim: pick(TRIMS.craftsman, 24), mat: 5 };
+  if (q < 0.82) return { wall: pick(VICTORIAN_WALLS, 22), roof: pick(COMP_ROOFS, 23), trim: pick(TRIMS.victorian, 24), mat: 5 };
+  return { wall: pick(STUCCO_WALLS, 22), roof: pick(TILE_ROOFS, 23), trim: 0xf2ece0, mat: 3 };
 }
 
 export interface SuburbTree { x: number; z: number; y: number; h: number; r: number; species: number }
@@ -127,10 +141,16 @@ export function generateSuburbs(heightAt: (x: number, z: number) => number, mapR
           const storeys = apt ? 3 + Math.floor(hash1(s + 6) * 2.5) : 1 + Math.floor(hash1(s + 6) * 2.2);
           const eave = (hi - lo) + storeys * 3.0 + 0.4;
           const wood = !apt && hash1(s + 7) < 0.2;
+          // Near the core the houses get the kit (porch, chimney); far out only the look and the eaves.
+          const near = distToRect(hx, hz, core) < 450;
           houses.push({
             x: hx, z: hz, base: lo - 0.4, w, d, eave, rise: apt ? 0 : 2.2 + 1.6 * hash1(s + 8),
             ridgeX: hash1(s + 9) < 0.25, wall: wood ? WALLS[11 + Math.floor(hash1(s + 10) * 2)] : WALLS[Math.floor(hash1(s + 10) * 11)],
             roof: ROOFS[Math.floor(hash1(s + 11) * ROOFS.length)], mat: wood ? 5 : 3, seed: hash1(s + 12),
+            ...(apt ? {} : {
+              ...suburbLook(s, wood), overhang: 0.45,
+              porch: near && hash1(s + 13) < 0.65 ? side : 0, chimney: near && hash1(s + 14) < 0.5,
+            }),
           });
         }
       }
@@ -186,27 +206,72 @@ export function suburbGeometry(houses: readonly House[]): THREE.BufferGeometry {
       u += len;
     }
     const rc: V3 = [h.x, y1 - 50, h.z]; // roof normals face up
+    const trimC = h.trim !== undefined ? linearRGB(h.trim) : wallC;
+    const trimInf: [number, number, number, number] = [3.0, h.eave, h.mat + 16, h.seed];
+    // An axis-aligned box: the given faces (top and the four sides; never the bottom).
+    const box = (bx0: number, bx1: number, by0: number, by1: number, bz0: number, bz1: number, c: [number, number, number], inf: [number, number, number, number], sides = true) => {
+      const cc: V3 = [(bx0 + bx1) / 2, (by0 + by1) / 2, (bz0 + bz1) / 2];
+      const q = (a: V3, b: V3, c2: V3, d2: V3) => { push(a, b, c2, [0, 0], [0, 0], [0, 0], c, inf, cc); push(a, c2, d2, [0, 0], [0, 0], [0, 0], c, inf, cc); };
+      q([bx0, by1, bz0], [bx1, by1, bz0], [bx1, by1, bz1], [bx0, by1, bz1]);
+      if (!sides) return;
+      q([bx0, by0, bz0], [bx1, by0, bz0], [bx1, by1, bz0], [bx0, by1, bz0]);
+      q([bx0, by0, bz1], [bx1, by0, bz1], [bx1, by1, bz1], [bx0, by1, bz1]);
+      q([bx0, by0, bz0], [bx0, by0, bz1], [bx0, by1, bz1], [bx0, by1, bz0]);
+      q([bx1, by0, bz0], [bx1, by0, bz1], [bx1, by1, bz1], [bx1, by1, bz0]);
+    };
+    if (h.porch) {
+      // Porch on the street side: deck, roof slab, two posts.
+      const fz = h.porch > 0 ? z1 : z0, sg = h.porch, pw = Math.min(h.w - 1, 4.2), pd = 2.2;
+      const px = h.x + (hash1(Math.floor(h.seed * 1e6)) < 0.5 ? -1 : 1) * (h.w - pw) / 2 * 0.8;
+      const za = Math.min(fz, fz + sg * pd), zb = Math.max(fz, fz + sg * pd);
+      box(px - pw / 2, px + pw / 2, y0, y0 + 0.9, za, zb, trimC, trimInf);
+      box(px - pw / 2 - 0.15, px + pw / 2 + 0.15, y0 + 3.3, y0 + 3.55, sg < 0 ? za - 0.25 : za, sg > 0 ? zb + 0.25 : zb, trimC, trimInf);
+      for (const ex of [px - pw / 2 + 0.2, px + pw / 2 - 0.2]) {
+        const zc = fz + sg * (pd - 0.2);
+        box(ex - 0.13, ex + 0.13, y0 + 0.9, y0 + 3.3, zc - 0.13, zc + 0.13, trimC, trimInf);
+      }
+    }
+    if (h.chimney && h.rise > 0) {
+      const cx = h.ridgeX ? (hash1(Math.floor(h.seed * 1e6) + 3) < 0.5 ? x0 + 0.9 : x1 - 0.9) : h.x + h.w * 0.22;
+      const cz = h.ridgeX ? h.z + h.d * 0.18 : (hash1(Math.floor(h.seed * 1e6) + 3) < 0.5 ? z0 + 0.9 : z1 - 0.9);
+      box(cx - 0.4, cx + 0.4, y1, yr + 0.8, cz - 0.3, cz + 0.3, linearRGB(0x8a4a3a), trimInf);
+    }
     if (h.rise <= 0) {
       push([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [0, 0], [0, 0], [0, 0], roofC, roof, rc);
       push([x0, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 0], [0, 0], [0, 0], roofC, roof, rc);
       continue;
     }
+    // Eaves overhang the walls (and the gable ends), with a soffit under them.
+    const oh = h.overhang ?? 0, sl = h.rise / (h.ridgeX ? h.d / 2 : h.w / 2), yo = y1 - oh * sl;
+    const soffit: [number, number, number] = [trimC[0] * 0.5, trimC[1] * 0.5, trimC[2] * 0.5];
+    const under = (a: V3, b: V3, c: V3, d2: V3) => {
+      const cc: V3 = [(a[0] + c[0]) / 2, a[1] + 5, (a[2] + c[2]) / 2];
+      push(a, b, c, [0, 100], [0, 100], [0, 100], soffit, trimInf, cc); push(a, c, d2, [0, 100], [0, 100], [0, 100], soffit, trimInf, cc);
+    };
     if (h.ridgeX) {
-      const r0: V3 = [x0, yr, h.z], r1: V3 = [x1, yr, h.z];
-      push([x0, y1, z0], [x1, y1, z0], r1, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
-      push([x0, y1, z0], r1, r0, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
-      push([x0, y1, z1], [x1, y1, z1], r1, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
-      push([x0, y1, z1], r1, r0, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
-      push([x0, y1, z0], [x0, y1, z1], r0, [0, h.eave], [h.d, h.eave], [h.d / 2, h.eave + h.rise], wallC, wall, centre);
-      push([x1, y1, z0], [x1, y1, z1], r1, [0, h.eave], [h.d, h.eave], [h.d / 2, h.eave + h.rise], wallC, wall, centre);
+      const r0: V3 = [x0 - oh, yr, h.z], r1: V3 = [x1 + oh, yr, h.z];
+      push([x0 - oh, yo, z0 - oh], [x1 + oh, yo, z0 - oh], r1, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
+      push([x0 - oh, yo, z0 - oh], r1, r0, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
+      push([x0 - oh, yo, z1 + oh], [x1 + oh, yo, z1 + oh], r1, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
+      push([x0 - oh, yo, z1 + oh], r1, r0, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
+      if (oh > 0) {
+        under([x0 - oh, yo - 0.05, z0 - oh], [x1 + oh, yo - 0.05, z0 - oh], [x1 + oh, y1 - 0.05, z0], [x0 - oh, y1 - 0.05, z0]);
+        under([x0 - oh, yo - 0.05, z1 + oh], [x1 + oh, yo - 0.05, z1 + oh], [x1 + oh, y1 - 0.05, z1], [x0 - oh, y1 - 0.05, z1]);
+      }
+      push([x0, y1, z0], [x0, y1, z1], [x0, yr, h.z], [0, h.eave], [h.d, h.eave], [h.d / 2, h.eave + h.rise], wallC, wall, centre);
+      push([x1, y1, z0], [x1, y1, z1], [x1, yr, h.z], [0, h.eave], [h.d, h.eave], [h.d / 2, h.eave + h.rise], wallC, wall, centre);
     } else {
-      const r0: V3 = [h.x, yr, z0], r1: V3 = [h.x, yr, z1];
-      push([x0, y1, z0], [x0, y1, z1], r1, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
-      push([x0, y1, z0], r1, r0, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
-      push([x1, y1, z0], [x1, y1, z1], r1, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
-      push([x1, y1, z0], r1, r0, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
-      push([x0, y1, z0], [x1, y1, z0], r0, [0, h.eave], [h.w, h.eave], [h.w / 2, h.eave + h.rise], wallC, wall, centre);
-      push([x0, y1, z1], [x1, y1, z1], r1, [0, h.eave], [h.w, h.eave], [h.w / 2, h.eave + h.rise], wallC, wall, centre);
+      const r0: V3 = [h.x, yr, z0 - oh], r1: V3 = [h.x, yr, z1 + oh];
+      push([x0 - oh, yo, z0 - oh], [x0 - oh, yo, z1 + oh], r1, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
+      push([x0 - oh, yo, z0 - oh], r1, r0, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
+      push([x1 + oh, yo, z0 - oh], [x1 + oh, yo, z1 + oh], r1, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
+      push([x1 + oh, yo, z0 - oh], r1, r0, [0, 0], [0, 0], [0, 0], roofC, roof, rc);
+      if (oh > 0) {
+        under([x0 - oh, yo - 0.05, z0 - oh], [x0 - oh, yo - 0.05, z1 + oh], [x0, y1 - 0.05, z1 + oh], [x0, y1 - 0.05, z0 - oh]);
+        under([x1 + oh, yo - 0.05, z0 - oh], [x1 + oh, yo - 0.05, z1 + oh], [x1, y1 - 0.05, z1 + oh], [x1, y1 - 0.05, z0 - oh]);
+      }
+      push([x0, y1, z0], [x1, y1, z0], [h.x, yr, z0], [0, h.eave], [h.w, h.eave], [h.w / 2, h.eave + h.rise], wallC, wall, centre);
+      push([x0, y1, z1], [x1, y1, z1], [h.x, yr, z1], [0, h.eave], [h.w, h.eave], [h.w / 2, h.eave + h.rise], wallC, wall, centre);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -239,12 +304,22 @@ export function createSuburbs(heightAt: (x: number, z: number) => number, mapRec
     if (!list) { list = []; sectors.set(key, list); }
     list.push(h);
   }
-  // Merge small sectors into fewer meshes: at most ~16 draw calls.
+  // Merge small sectors into fewer meshes: at most ~16 draw calls. Each small sector joins the nearest big one, so
+  // every mesh stays compact and the view and shadow cameras can still cull it (one catch-all mesh spanning the
+  // whole map was drawn in every view and every shadow pass).
+  const centre = (l: House[]) => {
+    let x = 0, z = 0;
+    for (const h of l) { x += h.x; z += h.z; }
+    return [x / l.length, z / l.length];
+  };
   const lists = [...sectors.values()].sort((a, b) => b.length - a.length);
-  const merged: House[][] = [];
-  for (const l of lists) {
-    if (merged.length < 16) merged.push([...l]);
-    else merged[merged.length - 1].push(...l);
+  const merged: House[][] = lists.slice(0, 16).map((l) => [...l]);
+  const anchors = merged.map(centre);
+  for (const l of lists.slice(16)) {
+    const [x, z] = centre(l);
+    let best = 0, bestD = Infinity;
+    anchors.forEach(([ax, az], i) => { const d = (ax - x) ** 2 + (az - z) ** 2; if (d < bestD) { bestD = d; best = i; } });
+    merged[best].push(...l);
   }
   const geos: THREE.BufferGeometry[] = [];
   for (const list of merged) {

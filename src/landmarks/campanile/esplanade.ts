@@ -1,6 +1,6 @@
 /**
  * The Campanile Esplanade around the tower: the granite balustrade along the raised terrace's west edge,
- * the red-brick steps down to Campanile Way between their cheek walls, and the low walls at the east corners.
+ * the granite steps down to Campanile Way between their cheek walls, and the low walls at the east corners.
  * Lines are the OSM barrier=wall ways 235955411/413/414/415/416/418 and the steps way (world metres, same
  * projection as the baked world); heights come from the lidar ground at build time.
  */
@@ -152,10 +152,12 @@ export function buildEsplanade(stone: MeshBuilder, brick: MeshBuilder, env: Espl
     prev = y;
     surface.push(y);
     const tone = 0.9 + hash(k, 17) * 0.18;
-    brick.color(0x9a4f3c, 0.68 * tone); // risers in shade
-    obox(brick, env, st, s0, s1, ground0, y, tLo, tHi, k > 0 ? 'ns' : '', () => brick.color(0x9a4f3c, tone));
-    // darker nosing along the front edge of each tread
-    brick.color(0x7d3f31, 1);
+    // Granite steps: risers well in shade, treads light, a pale worn nosing on each edge, so the flight reads as
+    // steps from across the Glade (red treads read as a carpet).
+    // (vertex colours tint the granite material)
+    brick.color(0xe4e0d8, 0.6 * tone); // risers in shade
+    obox(brick, env, st, s0, s1, ground0, y, tLo, tHi, k > 0 ? 'ns' : '', () => brick.color(0xf2efe9, tone));
+    brick.color(0xffffff, 1);
     obox(brick, env, st, s1 - 0.06, s1 + 0.02, y - 0.04, y + 0.01, tLo, tHi, 'pt nt');
     cols.push(boxCollider(st, s0, s1, ground0, y, tLo, tHi, { climbable: false, walkableTop: true }));
   }

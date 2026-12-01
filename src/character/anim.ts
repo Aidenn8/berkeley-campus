@@ -175,6 +175,31 @@ function footQuat(yaw: number, pitch: number, out: THREE.Quaternion): THREE.Quat
   return out.setFromAxisAngle(Y, yaw).multiply(fqTmp.setFromAxisAngle(X, pitch));
 }
 
+/** Body roll into a turn (positive = leaning left, the way a left turn's positive turn rate goes), radians. */
+export function turnRoll(speed: number, turnRate: number): number {
+  const v = Math.max(0, speed);
+  return 0.24 * Math.tanh((v * turnRate) / 22) * lerp(0.5, 1, ramp(v, 3, 7));
+}
+
+/** A foot held where it landed (world space) while it bears weight. */
+interface FootLock {
+  on: boolean;
+  /** World position of the ball of the foot and the foot's world yaw. */
+  wx: number;
+  wz: number;
+  wyaw: number;
+  /** Root-space offset from the procedural foot, carried into the swing and eased out there. */
+  ox: number;
+  oz: number;
+  oyaw: number;
+}
+const newLock = (): FootLock => ({ on: false, wx: 0, wz: 0, wyaw: 0, ox: 0, oz: 0, oyaw: 0 });
+/** A held foot this far (m) from where the stride puts it is let go (teleport, mode change). */
+const LOCK_MAX = 0.35;
+const wrapA = (a: number) => a - TAU * Math.round(a / TAU);
+/** Seconds for both feet to step round when turning on the spot. */
+const IDLE_STEP_TIME = 0.32;
+
 export class Animator {
   readonly out = new Pose();
   readonly weights: Record<MoveMode, number> = { idle: 1, walk: 0, run: 0, jump: 0, fall: 0, climb: 0, mantle: 0, swim: 0, bike: 0 };
@@ -186,6 +211,8 @@ export class Animator {
   accel = 0;
   turnS = 0;
   leanS = 0;
+  /** Smoothed body roll into turns (see turnRoll). */
+  roll = 0;
   vy = 0;
   climbSpeed = 0;
   gait: Gait = gaitFor(0);
@@ -223,6 +250,19 @@ export class Animator {
   private prevVy = 0;
   private prevHipsY = DIM.hipsY;
   private prevSpeed = 0;
+  // Foot planting: stance feet stay where they landed while the root turns and moves.
+  readonly locks: [FootLock, FootLock] = [newLock(), newLock()];
+  private frame = 0;
+  private locoFrame = -10;
+  private readonly prevRootPos = new THREE.Vector3();
+  private rootInit = false;
+  private rootSpeedS = 0;
+  /** True when the root really travels at the reported speed (the game), false on a turntable bench. */
+  lockable = false;
+  /** This frame's clamped dt. */
+  private dt = 0;
+  // Idle: each foot's planted world yaw and the step-turn in progress.
+  readonly idleFeet = { yaw: [0, 0], from: [0, 0], stepT: -1, lead: -1 as Side, frame: -10 };
 
   private readonly rng = new Rng(20261129);
   private readonly poses: Record<MoveMode, Pose> = {
@@ -245,6 +285,20 @@ export class Animator {
     this.rootY = this.rootPos.y;
     this.rootYaw = fin(root.rotation.y);
     this.t += dt;
+    this.dt = dt;
+    this.frame++;
+    if (dt > 0) {
+      const moved = this.rootInit ? Math.hypot(this.rootPos.x - this.prevRootPos.x, this.rootPos.z - this.prevRootPos.z) : 0;
+      if (moved > 2) {
+        // Teleported: let go of everything planted.
+        this.locks[0].on = this.locks[1].on = false;
+        this.idleFeet.frame = -10;
+        this.rootSpeedS = speed;
+      } else this.rootSpeedS += (moved / dt - this.rootSpeedS) * (1 - Math.exp(-dt / 0.1));
+      this.prevRootPos.copy(this.rootPos);
+      this.rootInit = true;
+      this.lockable = Math.abs(this.rootSpeedS - speed) < 0.6 + 0.15 * speed;
+    }
 
     if (mode !== this.mode) {
       this.blendTime = Math.max(BLEND_IN[mode], BLEND_OUT[this.mode]);
@@ -269,7 +323,8 @@ export class Animator {
     const a = dt > 0 ? (this.speedS - this.prevSpeed) / dt : 0;
     this.prevSpeed = this.speedS;
     this.accel += (clamp(a, -20, 20) - this.accel) * (1 - Math.exp(-dt / 0.2));
-    this.turnS += (clamp(fin(s.turnRate), -4, 4) - this.turnS) * (1 - Math.exp(-dt / 0.15));
+    this.turnS += (clamp(fin(s.turnRate), -6, 6) - this.turnS) * (1 - Math.exp(-dt / 0.15));
+    this.roll += (turnRoll(this.speedS, this.turnS) - this.roll) * (1 - Math.exp(-dt / 0.12));
     // Lean only matters on the bike; off it, ease back to upright whatever the input does.
     const leanIn = mode === 'bike' ? clamp(fin(s.lean), -0.8, 0.8) : 0;
     this.leanS += (leanIn - this.leanS) * (1 - Math.exp(-dt / (mode === 'bike' ? 0.08 : 0.3)));
@@ -461,9 +516,12 @@ export class Animator {
     const br = Math.sin(t * 1.6);
     const shift = Math.tanh(2.4 * Math.sin(t * 0.55 + 0.4)) / Math.tanh(2.4);
     const land = this.landCrouch();
+    const rel = this.idleStepTurn();
+    const relMid = (rel[0] + rel[1]) / 2;
     p.hips.set(0.02 * shift, DIM.hipsY - 0.016 - 0.1 * land + 0.002 * br, 0.008 + 0.02 * land);
-    rot(p.q[B.hips], -0.02 - 0.2 * land, 0.05 * shift, 0.04 * shift);
-    rot(p.q[B.spine], 0.01 * br - 0.005 - 0.12 * land, -0.03 * shift, -0.05 * shift);
+    // Turning on the spot: the hips stay between the planted feet, the chest turns with the root.
+    rot(p.q[B.hips], -0.02 - 0.2 * land, 0.05 * shift + 0.45 * relMid, 0.04 * shift);
+    rot(p.q[B.spine], 0.01 * br - 0.005 - 0.12 * land, -0.03 * shift - 0.45 * relMid, -0.05 * shift);
     rot(p.q[B.chest], -0.012 * br - 0.08 * land, -0.02 * shift, -0.015 * shift);
     rot(p.q[B.neck], this.look.pitch * 0.4 + 0.03 + 0.15 * land, this.look.yaw * 0.4, 0.015 * shift);
     rot(p.q[B.head], this.look.pitch * 0.6 + 0.1 * land, this.look.yaw * 0.6, 0.03 * shift, 'YXZ');
@@ -473,10 +531,58 @@ export class Animator {
       rot(p.q[FA[s]], 0.2 + 0.25 * land, -s * 0.3, 0);
       rot(p.q[HD[s]], 0.14, 0, -s * 0.06);
       const z = s < 0 ? -0.025 + 0.03 * Math.max(0, -shift) : 0.02 - 0.03 * Math.max(0, shift);
-      tv.set(s * 0.105, DIM.ankleY, z);
-      this.legIK(p, s, tv, footQuat(-s * 0.13, 0, tq2), true, pole.set(s * 0.2, 0, -1));
+      const fi = s < 0 ? 0 : 1;
+      const r = rel[fi];
+      const cr = Math.cos(r), sr = Math.sin(r);
+      const x0 = s * 0.105;
+      tv.set(x0 * cr + z * sr, DIM.ankleY + this.idleLift[fi], -x0 * sr + z * cr);
+      this.legIK(p, s, tv, footQuat(-s * 0.13 + r, 0, tq2), true, pole.set(s * 0.2, 0, -1));
     }
     return p;
+  }
+
+  private readonly idleRel = [0, 0];
+  private readonly idleLift = [0, 0];
+
+  /**
+   * Turning in place: the feet stay planted (world yaw) while the root turns, and step round to catch up
+   * once they are 20° behind or the turn has finished, the foot on the turn's side first.
+   * Returns each foot's yaw relative to the root.
+   */
+  private idleStepTurn(): number[] {
+    const F = this.idleFeet;
+    const ry = this.rootYaw;
+    if (F.frame !== this.frame - 1 && F.frame !== this.frame) {
+      F.yaw[0] = F.yaw[1] = ry;
+      F.stepT = -1;
+    }
+    F.frame = this.frame;
+    const rel = this.idleRel;
+    rel[0] = wrapA(F.yaw[0] - ry);
+    rel[1] = wrapA(F.yaw[1] - ry);
+    if (F.stepT < 0) {
+      const big = Math.max(Math.abs(rel[0]), Math.abs(rel[1]));
+      if (big > 0.35 || (big > 0.06 && Math.abs(this.turnS) < 0.3)) {
+        F.stepT = 0;
+        F.from[0] = F.yaw[0];
+        F.from[1] = F.yaw[1];
+        F.lead = rel[0] + rel[1] < 0 ? -1 : 1;
+      }
+    }
+    this.idleLift[0] = this.idleLift[1] = 0;
+    if (F.stepT >= 0) {
+      F.stepT = Math.min(1, F.stepT + this.dt / IDLE_STEP_TIME);
+      for (let i = 0; i < 2; i++) {
+        const lead = (i === 0 ? -1 : 1) === F.lead;
+        const u = clamp(lead ? F.stepT / 0.6 : (F.stepT - 0.4) / 0.6, 0, 1);
+        const e = u * u * (3 - 2 * u);
+        F.yaw[i] = F.from[i] + wrapA(ry - F.from[i]) * e;
+        rel[i] = wrapA(F.yaw[i] - ry);
+        this.idleLift[i] = 0.06 * Math.sin(Math.PI * u);
+      }
+      if (F.stepT >= 1) F.stepT = -1;
+    }
+    return rel;
   }
 
   private loco(p: Pose, run: number): Pose {
@@ -489,8 +595,12 @@ export class Animator {
     const runish = 1 - walkish;
     const land = this.landCrouch();
 
-    const roll = clamp(v * this.turnS * 0.045, -0.35, 0.35);
+    const roll = this.roll;
     rot(p.bodyQ, 0, 0, roll);
+    const lockOk = this.lockable && this.locoFrame === this.frame - 1;
+    this.locoFrame = this.frame;
+    const cy = Math.cos(this.rootYaw), sy = Math.sin(this.rootYaw);
+    const decay = Math.exp(-Math.max(0, this.dt) / 0.07);
     const lean = (0.04 + 0.02 * v + 0.07 * run) * amp + clamp(this.accel * 0.025, -0.08, 0.12);
 
     const mid = Math.cos(2 * TAU * (ph - g.beta / 2));
@@ -524,10 +634,49 @@ export class Animator {
         const wp = st < 0.7 ? lerp(-heelMax, 0.12, ramp(st, 0, 0.7)) : lerp(0.12, 0, ramp(st, 0.7, 1));
         pitch = lerp(wp, hermite(RUN_S, RUN_P, st) * heelMax, runish);
       }
-      const x = side * (0.105 - 0.035 * runish * amp);
+      let x = side * (0.105 - 0.035 * runish * amp);
       const fi = side < 0 ? 0 : 1;
-      const ankle = ankleFromBall(ballZ, ballY, pitch, FEET[fi], x);
-      footQuat(-side * 0.08, pitch, FEETQ[fi]);
+      const baseYaw = -side * 0.08;
+      let fy = baseYaw;
+      const L = this.locks[fi];
+      if (stance && lockOk) {
+        if (!L.on) {
+          // Touchdown: hold the ball of the foot where it lands, in world space.
+          const lx = x + L.ox, lz = ballZ + L.oz;
+          L.wx = this.rootPos.x + lx * cy + lz * sy;
+          L.wz = this.rootPos.z - lx * sy + lz * cy;
+          L.wyaw = this.rootYaw + baseYaw + L.oyaw;
+          L.on = true;
+        }
+        const dx = L.wx - this.rootPos.x, dz = L.wz - this.rootPos.z;
+        const lx = dx * cy - dz * sy, lz = dx * sy + dz * cy;
+        const ox = lx - x, oz = lz - ballZ;
+        if (ox * ox + oz * oz > LOCK_MAX * LOCK_MAX) {
+          L.on = false;
+          L.ox = L.oz = L.oyaw = 0;
+        } else {
+          x = lx;
+          ballZ = lz;
+          fy = wrapA(L.wyaw - this.rootYaw);
+          L.ox = ox;
+          L.oz = oz;
+          L.oyaw = wrapA(fy - baseYaw);
+        }
+      } else {
+        // Swing (or nothing to hold): ease the offset left at lift-off back into the stride.
+        L.on = false;
+        const k = lockOk ? decay : 0;
+        L.ox *= k; L.oz *= k; L.oyaw *= k;
+        x += L.ox;
+        ballZ += L.oz;
+        fy += L.oyaw;
+      }
+      const ankle = ankleFromBall(0, ballY, pitch, FEET[fi], 0);
+      const ext = fy - baseYaw;
+      const oz = ankle.z;
+      ankle.x = x + oz * Math.sin(ext);
+      ankle.z = ballZ + oz * Math.cos(ext);
+      footQuat(fy, pitch, FEETQ[fi]);
       if (stance) {
         // Lower the hips if a planted foot would be out of reach.
         const hx = side * DIM.hipX + sway - ankle.x;
@@ -543,9 +692,11 @@ export class Animator {
     const kH = (0.1 + 0.08 * run) * amp;
     rot(p.q[B.hips], -0.35 * lean - 0.2 * land, -kH * c1, 0.035 * walkish * amp * Math.sin(TAU * ph), 'YXZ');
     rot(p.q[B.spine], -0.35 * lean - 0.1 * land, 0.9 * kH * c1, -0.3 * roll);
-    rot(p.q[B.chest], -0.3 * lean, 0.9 * kH * c1, 0);
-    rot(p.q[B.neck], 0.4 * lean + 0.1 * land, -0.35 * kH * c1 + 0.08 * this.turnS, 0);
-    rot(p.q[B.head], 0.4 * lean, -0.35 * kH * c1 + 0.1 * this.turnS, -0.4 * roll, 'YXZ');
+    const twist = clamp(0.035 * this.turnS, -0.14, 0.14);
+    rot(p.q[B.chest], -0.3 * lean, 0.9 * kH * c1 + twist, 0);
+    const look = clamp(this.turnS, -4, 4);
+    rot(p.q[B.neck], 0.4 * lean + 0.1 * land, -0.35 * kH * c1 + 0.08 * look, 0);
+    rot(p.q[B.head], 0.4 * lean, -0.35 * kH * c1 + 0.1 * look, -0.4 * roll, 'YXZ');
 
     const armAmp = Math.min(0.95, 0.2 + 0.07 * v + 0.25 * run) * amp;
     const lagA = 0.25;

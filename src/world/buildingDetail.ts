@@ -16,7 +16,10 @@
 import * as THREE from 'three';
 import { MAT, PART, ROOF, type Building, type Entrance, type MeshChunk, type World } from '../data/types';
 import { floorHeight } from './shellFilter';
+import { shopHolesFor, type FrontLine, type ShopHole } from './shopfronts';
 import type { SharedUniforms } from './uniforms';
+import { housePieces, runAt, type HousePlan } from './houses';
+import { linearRGB } from './glsl';
 
 // ------------------------------------------------------------------------------------------------
 // Facade styles (shared with the facade shader).
@@ -647,6 +650,8 @@ export interface BuildingStyle {
   wall: RGB;
   /** Parapet height above the eave (0 = none). */
   parapet: number;
+  /** Residential house kit (houses.ts): porch, bay window, chimney, trim colour; apartment balconies. */
+  house?: HousePlan;
 }
 
 const hashS = (seed: number, k: number) => {
@@ -681,9 +686,11 @@ export interface PieceContext {
   heightAt(x: number, z: number): number;
 }
 
+const isHouse = (s: BuildingStyle) => !!s.house && s.house.kind !== 'apartment';
+
 /** Builds every detail piece of a building. `doorSpots`: where its doors go (mapped entrances or chosen spots). */
 export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorSpots: readonly { run: WallRun; u: number; main: boolean }[],
-  ctx: PieceContext): BuildingPieces {
+  ctx: PieceContext, shopHoles?: ReadonlyMap<WallRun, readonly ShopHole[]>): BuildingPieces {
   const { b, p } = s;
   const base = b.base;
   const layers = LAYERS.map(() => new PieceList(32));
@@ -706,25 +713,32 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
   };
   const IN = -0.03; // pieces start a little inside the wall, so slight wall bends never show a gap
 
+  // Shop fronts (shopfronts.ts) own the ground floor where they stand: no doors, frames or ledges there.
+  const shopsOn = (r: WallRun) => shopHoles?.get(r) ?? [];
   // Doors first: windows they stand over lose their frames, ledges break around them.
   const doors: DoorSpec[] = [];
   for (const spot of doorSpots) {
     const r = spot.run;
-    const gv = (u: number) => { const [x, z] = runPoint(r, u, 0.8); return ctx.heightAt(x, z) - base; };
+    if (shopsOn(r).some((h) => spot.u > h.u0 - 1.5 && spot.u < h.u1 + 1.5)) continue;
+    const porch = isHouse(s) ? s.house!.porch : null;
+    // A house door opens onto its porch deck (houses.ts planned the same door with this ground).
+    const gv = porch ? () => porch.deck - RISER : (u: number) => { const [x, z] = runPoint(r, u, 0.8); return ctx.heightAt(x, z) - base; };
     const d = placeDoor(r, spot.u, p, spot.main, gv);
     if (!d) continue;
     if (doors.some((o) => o.run === r && Math.abs(o.u - d.u) < (o.w + d.w) / 2 + 1)) continue;
     doors.push(d);
   }
-  const doorHoles = (r: WallRun, v0: number, v1: number): [number, number][] =>
-    doors.filter((d) => d.run === r && overlaps(v0, v1, d.sill - 0.6, d.sill + d.h + d.frame + 0.5))
-      .map((d) => [d.u - d.w / 2 - d.frame - 0.08, d.u + d.w / 2 + d.frame + 0.08]);
+  const doorHoles = (r: WallRun, v0: number, v1: number): [number, number][] => [
+    ...doors.filter((d) => d.run === r && overlaps(v0, v1, d.sill - 0.6, d.sill + d.h + d.frame + 0.5))
+      .map((d): [number, number] => [d.u - d.w / 2 - d.frame - 0.08, d.u + d.w / 2 + d.frame + 0.08]),
+    ...shopsOn(r).filter((h) => v0 < h.top + 0.1).map((h): [number, number] => [h.u0 - 0.05, h.u1 + 0.05]),
+  ];
 
   // Per-class trim choices (seeded, stable per building).
   const stoneTrim = hashS(seed, 1) < 0.5; // brick: pale stone vs brick soldier course
   const stuccoTrim = fract32(f32(seed * f32(5.3))) >= 0.5; // the shader paints trim round these windows
   const sliders = hashS(seed, 2) < 0.55;
-  const woodTrim = [WOOD_WHITE, WOOD_DARK, WOOD_GREEN, WOOD_WHITE][Math.floor(hashS(seed, 3) * 4)];
+  const woodTrim: RGB = s.house && s.house.kind !== 'apartment' ? linearRGB(s.house.trim) : [WOOD_WHITE, WOOD_DARK, WOOD_GREEN, WOOD_WHITE][Math.floor(hashS(seed, 3) * 4)];
   // Concrete: tall blocks are finned (Evans, Barker), lower ones half the time.
   const finned = b.levels >= 6 || hashS(seed, 4) < 0.5;
   const stucco: RGB = scale(wall, 1.04);
@@ -738,8 +752,10 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
     runWindows(r, p, st.edge, cells);
     const covered = new Set(doors.filter((d) => d.run === r && d.covers).map((d) => d.covers!.col * 64 + d.covers!.floor));
     if (mat !== MAT.modern) {
+      const sh = shopsOn(r);
       for (const c of cells) {
         if (covered.has(c.col * 64 + c.floor)) continue;
+        if (sh.some((h) => c.v0 < h.top + 0.15 && overlaps(c.uc - c.w / 2 - 0.15, c.uc + c.w / 2 + 0.15, h.u0, h.u1))) continue;
         windows++;
         windowPieces(c, r);
       }
@@ -793,6 +809,9 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
         ledge(wh - 0.22, wh, 0.13, stoneTrim ? PALE_STONE : scale(wall, 0.9));
       } else if (mat === MAT.concrete) {
         ledge(wh - st.corn, wh, 0.09, scale(wall, 1.06));
+      } else if (isHouse(s)) {
+        // The house roof (houses.ts) has its own soffits: a frieze board under them.
+        ledge(wh - 0.3, wh, 0.035, woodTrim, SURF.paint);
       } else if (b.roof !== ROOF.flat) {
         // Eave soffit and fascia under the pitched roof.
         if (mat === MAT.wood) ledge(wh - 0.2, wh + 0.04, 0.68, EAVE_WOOD, SURF.paint);
@@ -810,6 +829,14 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
 
   for (const d of doors) doorPieces(d);
   if (b.roof === ROOF.flat) roofPieces();
+  if (s.house) {
+    housePieces(s.house, s, runs, doors, {
+      box,
+      raw: (band, x, y, z, yaw, sx, sy, sz, c, surf) => layers[band === BAND.frame ? 0 : band === BAND.trim ? 1 : 4].push(x, y, z, yaw, sx, sy, sz, band * 8 + surf, c),
+      layers,
+      heightAt: ctx.heightAt,
+    });
+  }
 
   return { layers, doors, windows };
 
@@ -883,6 +910,7 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
       const u = k * p.bay;
       let lo = vLo;
       for (const d of doorsHere) if (Math.abs(u - d.u) < d.w / 2 + d.frame + 0.1) lo = Math.max(lo, d.sill + d.h + d.frame + 0.05);
+      for (const h of shopsOn(r)) if (u > h.u0 - 0.1 && u < h.u1 + 0.1) lo = Math.max(lo, h.top + 0.05);
       if (lo < vHi) box(BAND.trim, r, u, lo, vHi, 0.1, IN, 0.16, c, SURF.metal);
     }
     for (const f of fl) {
@@ -928,6 +956,8 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
       box(BAND.trim, r, u, over, over + 0.12, w + 2 * fw + 0.3, IN, 0.14, woodTrim, SURF.paint);
       over += 0.12;
     }
+    // A house door stands on its porch (houses.ts builds the deck, steps, posts and porch light).
+    if (isHouse(s) && s.house!.porch) return;
     // Steps up to the threshold, sunk into the ground below (far band: they are big, and cast shadows).
     const stepC: RGB = mat === MAT.granite ? scale(wall, 0.95) : STEP_CONCRETE;
     const land = d.main ? 1.1 : 0.75, tread = 0.34;
@@ -938,7 +968,7 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
       box(BAND.run, r, u, g - 0.6, g + k * RISER, sw, IN, dep, stepC, SURF.stone);
     }
     // Canopy on modern and concrete buildings and on some apartment main doors; otherwise a lamp.
-    const canopy = mat === MAT.modern || mat === MAT.concrete || (d.main && (mat === MAT.stucco || mat === MAT.generic) && hashS(seed, 10) < 0.5);
+    const canopy = mat === MAT.modern || mat === MAT.concrete || (d.main && (mat === MAT.stucco || mat === MAT.generic) && (hashS(seed, 10) < 0.5 || s.house?.kind === 'apartment'));
     if (canopy && over + 0.6 < r.top - 0.3) {
       const cw = w + 2 * fw + (d.main ? 1.8 : 1.0);
       const cDep = d.main ? 2.2 : 1.3;
@@ -1230,7 +1260,7 @@ const DETAIL_EMIT = /* glsl */ `
   vec4 lt = texture2D(uLampMap, lUv);
   float gy = mix(uLampRange.x, uLampRange.y, lt.g);
   float low = 1.0 - smoothstep(1.0, 7.0, vDPos.y - gy);
-  totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.72, 0.42) * lt.r * lt.r * low * 1.6 * uNight * (1.0 - lamp);
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.64, 0.34) * lt.r * lt.r * low * 1.6 * uNight * (1.0 - lamp);
 }
 `;
 
@@ -1274,6 +1304,10 @@ export interface BuildingDetailInput {
   wallColor(bid: number): RGB;
   /** Pool size per mesh (pieces). */
   capacity?: readonly number[];
+  /** Shop fronts (shopfronts.ts): their ground floors get no frames, doors or ledges. */
+  shopFronts?: readonly FrontLine[];
+  /** House plans (houses.ts) by building. */
+  houses?: ReadonlyMap<number, HousePlan>;
 }
 
 interface MeshPool {
@@ -1419,13 +1453,25 @@ export function createBuildingDetail(input: BuildingDetailInput): BuildingDetail
     if (l) l.push(e); else entrancesOf.set(e.building, [e]);
   }
 
+  const shopLines = new Map<number, FrontLine[]>();
+  for (const l of input.shopFronts ?? []) {
+    const a = shopLines.get(l.building);
+    if (a) a.push(l); else shopLines.set(l.building, [l]);
+  }
   const makePieces = (bid: number): BuildingPieces => {
     const b = world.buildings[bid];
     const runs = runsOf(bid);
+    const holes = shopHolesFor(runs, shopLines.get(bid));
     const p = facadeParams(b, input.seed(bid));
     const pt = walls.parapetTop.get(bid);
-    const style: BuildingStyle = { b, p, wall: input.wallColor(bid), parapet: pt !== undefined ? Math.max(0, pt - b.eave) : 0 };
+    const house = input.houses?.get(bid);
+    const roofed = !!house && house.kind !== 'apartment';
+    const style: BuildingStyle = { b, p, wall: input.wallColor(bid), parapet: pt !== undefined && !roofed ? Math.max(0, pt - b.eave) : 0, house };
     const spots: { run: WallRun; u: number; main: boolean }[] = [];
+    if (roofed && house.porch) {
+      const at = runAt(runs, house.porch.x, house.porch.z);
+      if (at) return buildingPieces(style, runs, [{ run: at.run, u: at.u, main: false }], { heightAt }, holes);
+    }
     const mapped = entrancesOf.get(bid);
     if (mapped?.length) {
       const sorted = [...mapped].sort((a, c) => Number(c.main) - Number(a.main)).slice(0, 4);
@@ -1441,10 +1487,10 @@ export function createBuildingDetail(input: BuildingDetailInput): BuildingDetail
       for (const r of runs) per += r.u1 - r.u0;
       return chooseDoorSpots(runs, paths, (x, z) => otherFootprintAt(x, z, bid) || pointInRing(x, z, b.footprint), per);
     };
-    if (!spots.length) return buildingPieces(style, runs, chosen(), { heightAt });
+    if (!spots.length) return buildingPieces(style, runs, chosen(), { heightAt }, holes);
     // Mapped doors; if none of them fits the walls, doors facing the nearest path instead.
-    const made = buildingPieces(style, runs, spots, { heightAt });
-    return made.doors.length ? made : buildingPieces(style, runs, chosen(), { heightAt });
+    const made = buildingPieces(style, runs, spots, { heightAt }, holes);
+    return made.doors.length ? made : buildingPieces(style, runs, chosen(), { heightAt }, holes);
   };
 
   const states = new Map<number, BState>();

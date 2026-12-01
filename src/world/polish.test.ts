@@ -8,7 +8,7 @@ import { distToPolygonEdge, groveTrees, pointInPolygon, polygonMask } from './gr
 import { isLawnTexel, tuftCandidates } from './grass';
 import { splatLamps } from './lampLight';
 import { createSharedUniforms } from './uniforms';
-import { treeModels } from './treeShapes';
+import { ATLAS_COLS, ATLAS_H, ATLAS_W, cellRect, LEAF_CELL, leafAtlas, treeModels } from './treeShapes';
 import { treeColliders } from './colliders';
 
 /** A creek profile: stations every 1.5 m, falling 2 cm per metre, with a road fill across it. */
@@ -208,5 +208,53 @@ describe('tree models', () => {
     }
     expect(base).toBeGreaterThan(0.11);
     expect(base).toBeGreaterThan(chest * 1.3);
+  });
+});
+
+describe('leaf cards', () => {
+  it('the atlas is deterministic, every cell is partly covered, and cell borders stay empty (no bleeding)', () => {
+    const a = leafAtlas(), b = leafAtlas();
+    expect(a.length).toBe(ATLAS_W * ATLAS_H * 4);
+    expect(a).toEqual(b);
+    const cs = ATLAS_W / ATLAS_COLS;
+    for (const cell of Object.values(LEAF_CELL)) {
+      const [u0, v0] = cellRect(cell);
+      const ox = u0 * ATLAS_W, oy = v0 * ATLAS_H;
+      let covered = 0, border = 0;
+      for (let y = 0; y < cs; y++) {
+        for (let x = 0; x < cs; x++) {
+          const al = a[((oy + y) * ATLAS_W + ox + x) * 4 + 3];
+          if (al > 127) covered++;
+          if ((x < 2 || y < 2 || x >= cs - 2 || y >= cs - 2) && al > 0) border++;
+        }
+      }
+      const share = covered / (cs * cs);
+      expect(share).toBeGreaterThan(0.08);
+      expect(share).toBeLessThan(0.85);
+      expect(border).toBe(0);
+    }
+  });
+
+  it('near and close crowns are leaf cards over a shell; far crowns are a single impostor card', () => {
+    for (const sp of [SPECIES.oak, SPECIES.plane, SPECIES.eucalyptus, SPECIES.redwood, SPECIES.broadleaf, SPECIES.pine]) {
+      const m = treeModels(sp);
+      const cards = (g: THREE.BufferGeometry, code: number) => {
+        const L = g.getAttribute('aLeaf'), P = g.getAttribute('position'), C = g.getAttribute('aCard');
+        let n = 0;
+        for (let i = 0; i < L.count; i += 3) {
+          if (L.getX(i) !== code) continue;
+          n++;
+          // A card's corners all sit at its centre; the corner offsets and uvs live in aCard.
+          if (i % 6 === 0) for (let k = 1; k < 6; k++) expect(P.getX(i + k)).toBe(P.getX(i));
+          expect(Math.hypot(C.getX(i), C.getY(i))).toBeGreaterThan(0);
+        }
+        return n / 2;
+      };
+      expect(cards(m.close, 2)).toBeGreaterThan(cards(m.near, 2));
+      expect(cards(m.near, 2)).toBeGreaterThan(40);
+      expect(cards(m.far, 2)).toBe(0);
+      expect(cards(m.far, 3)).toBe(1);
+      for (const g of [m.close, m.near, m.far]) g.dispose();
+    }
   });
 });

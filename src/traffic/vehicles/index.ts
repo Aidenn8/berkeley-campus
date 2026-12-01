@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import type { StartVehicles } from '../types';
+import { crowdFocus } from '../focus';
 import { makeCone, setCone, frustumHalfAngle } from '../../world/cull';
 import { VehicleSim, type PlayerInput } from './sim';
 import { createVehicleRenderer, type VehicleRenderer } from './render';
@@ -48,16 +49,20 @@ export const startVehicles: StartVehicles = (engine, world, shared, density) => 
   const last = new THREE.Vector3(NaN, 0, 0);
   const player: PlayerInput = { x: 0, y: 0, z: 0, vx: 0, vz: 0, radius: 0.35 };
   const push = { x: 0, z: 0 };
+  const focus = new THREE.Vector3(), look = new THREE.Vector3();
 
   const off = engine.onUpdate((dt) => {
     const cam = engine.camera;
     if (!engine.paused && !debug.frozen && dt > 0) {
-      const p = engine.player.position;
+      // Title flyover and photo mode: traffic round what the camera sees (the walker is parked meanwhile).
+      const follow = engine.cameraRig.mode === 'follow';
+      const p = follow ? engine.player.position : crowdFocus(cam, (x, z) => world.heightAt(x, z), focus, look);
       const moved = Number.isNaN(last.x) ? 0 : Math.hypot(p.x - last.x, p.z - last.z);
       // Velocity for cars following a cycling player (a teleport is not a speed).
       if (moved < 5) { player.vx = (p.x - last.x) / dt || 0; player.vz = (p.z - last.z) / dt || 0; } else { player.vx = 0; player.vz = 0; }
       last.copy(p);
-      player.x = p.x; player.y = p.y; player.z = p.z;
+      // Off follow the focus point is no one: lifted well clear so no car brakes for it.
+      player.x = p.x; player.y = follow ? p.y : p.y + 50; player.z = p.z;
       player.radius = engine.player.onBike ? 0.75 : 0.35;
       cam.getWorldPosition(camPos);
       cam.getWorldDirection(fwd);
@@ -66,7 +71,7 @@ export const startVehicles: StartVehicles = (engine, world, shared, density) => 
       sim.step({ dt, hours: engine.env.hours, density: dens, player, view, cyclists: shared.roadCyclists ?? null });
       debug.simMs += (performance.now() - t0 - debug.simMs) * 0.1;
       // Walked into a vehicle: step back out of it.
-      if (sim.pushOut(p.x, p.y, p.z, player.radius, push)) {
+      if (follow && sim.pushOut(p.x, p.y, p.z, player.radius, push)) {
         p.x += push.x;
         p.z += push.z;
       }

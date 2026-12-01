@@ -10,9 +10,10 @@
  * keep their instance slots while they stay drawn, so a camera move or turn uploads only what changed.
  */
 import * as THREE from 'three';
+import { injectNearFade } from '../engine/nearFade';
 import type { Trees as TreeData } from '../data/types';
 import { hash1, NOISE_GLSL } from './glsl';
-import { instanceTint, SPECIES_IDS, treeModels } from './treeShapes';
+import { CARD_ALPHA_GLSL, instanceTint, leafTexture, SPECIES_IDS, treeModels } from './treeShapes';
 import type { SharedUniforms } from './uniforms';
 import type { WorldTier } from './settings';
 import { distToRect, frustumHalfAngle, makeCone, setCone, sphereInCone } from './cull';
@@ -30,17 +31,27 @@ const TREE_VERT_PARS = /* glsl */ `
 uniform float uTime;
 uniform vec2 uWind;
 attribute float aLeaf;
+attribute vec4 aCard;
 varying float vLeaf;
 varying vec3 vWPosT;
 varying vec3 vLocalT;
 varying float vHgtT;
+varying vec2 vUvT;
+varying vec3 vNrmW;
 `;
 
+/**
+ * Sway, flutter and the leaf cards: a card's vertices all sit at its centre and are pushed out to its corners
+ * along the camera's right/up axes (so cards always face the camera; in the shadow pass, the light).
+ * CARD_FLIP mirrors the corners in the shadow pass so cards face away from the light there, matching the
+ * back-face shadow rendering of the solid parts.
+ */
 const TREE_VERT = /* glsl */ `
 #include <begin_vertex>
 {
   vLeaf = aLeaf;
-  float leafW = max(aLeaf, 0.0);
+  vUvT = aCard.zw;
+  float leafW = clamp(aLeaf, 0.0, 1.0);
   vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
   float sx = length(vec3(instanceMatrix[0][0], instanceMatrix[0][1], instanceMatrix[0][2]));
   float sy = length(vec3(instanceMatrix[1][0], instanceMatrix[1][1], instanceMatrix[1][2]));
@@ -48,14 +59,48 @@ const TREE_VERT = /* glsl */ `
   // Unit-space position scaled to metres, for bark patterns that stay put on the trunk as it sways.
   vLocalT = vec3(position.x * sx, position.y * sy, position.z * sx) + ip;
   float ph = dot(ip.xz, vec2(0.071, 0.113));
+  if (aLeaf > 1.5) {
+    vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    vec3 camU = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+    vec3 w;
+    if (aLeaf > 2.5) {
+      // Whole-crown impostor (far level): as tall as the crown seen from the side, round from above.
+      float yv = sign(aCard.y) * mix(abs(aCard.x) * sx, abs(aCard.y) * sy, abs(camU.y));
+      w = camR * (aCard.x * CARD_FLIP * sx) + camU * yv;
+    } else {
+      // A little flutter: each card rocks about its centre.
+      float fl = 0.06 * sin(uTime * 3.1 + dot(position, vec3(41.0, 23.0, 37.0)) + ph);
+      vec2 cc = vec2(aCard.x * CARD_FLIP, aCard.y);
+      cc = vec2(cc.x - fl * cc.y, cc.y + fl * cc.x);
+      w = (camR * cc.x + camU * cc.y) * sx;
+    }
+    mat3 imT = mat3(instanceMatrix);
+    transformed += vec3(dot(imT[0], w) / dot(imT[0], imT[0]), dot(imT[1], w) / dot(imT[1], imT[1]), dot(imT[2], w) / dot(imT[2], imT[2]));
+  }
   float gust = 0.65 + 0.35 * sin(uTime * 0.9 + ph * 0.7);
   float s = sin(uTime * 1.35 + ph) * 0.55 + sin(uTime * 2.3 + ph * 1.9) * 0.2;
   float bend = position.y * position.y;
   // World-space sway of ~0.25 m at the top of a 12 m tree in a moderate breeze.
   vec2 off = uWind * (0.55 + 0.45 * s) * gust * bend * (0.02 * sy) / max(sx, 0.5);
   transformed.xz += off;
-  // Leaf flutter.
-  transformed += objectNormal * leafW * 0.012 * sin(uTime * 4.1 + dot(position, vec3(23.0, 17.0, 29.0)) + ph);
+}
+`;
+
+/** World-space normal for the fills (main pass only). */
+const TREE_VERT_NRM = /* glsl */ `
+if (aLeaf > 2.5) {
+  // Impostor: a rounded normal across the card (toward the camera in the middle, outward at the edges).
+  vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 camU = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  vec3 camF = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+  vec3 nw = normalize(camR * sign(aCard.x) * 0.55 + camU * sign(aCard.y) * 0.45 + camF * 0.75 + vec3(0.0, 0.35, 0.0));
+  mat3 imI = mat3(instanceMatrix);
+  objectNormal = vec3(dot(imI[0], nw), dot(imI[1], nw), dot(imI[2], nw));
+}
+#include <defaultnormal_vertex>
+{
+  mat3 imN = mat3(instanceMatrix);
+  vNrmW = normalize(imN * (objectNormal / vec3(dot(imN[0], imN[0]), dot(imN[1], imN[1]), dot(imN[2], imN[2]))));
 }
 `;
 
@@ -70,10 +115,13 @@ uniform vec3 uSunColorT;
 uniform float uNightT;
 uniform sampler2D uLampMapT;
 uniform vec4 uLampRectT;
+uniform sampler2D uLeafTexT;
 varying float vLeaf;
 varying vec3 vWPosT;
 varying vec3 vLocalT;
 varying float vHgtT;
+varying vec2 vUvT;
+varying vec3 vNrmW;
 ${NOISE_GLSL}
 float tNoise3(vec3 p) {
   vec3 i = floor(p), f = fract(p);
@@ -82,79 +130,79 @@ float tNoise3(vec3 p) {
   float b = mix(mix(wHash13(i + vec3(0, 0, 1)), wHash13(i + vec3(1, 0, 1)), u.x), mix(wHash13(i + vec3(0, 1, 1)), wHash13(i + vec3(1, 1, 1)), u.x), u.y);
   return mix(a, b, u.z);
 }
-float gLeafH = 0.0;   // leaf-cluster height field (for relief)
-float gLeafFade = 0.0;
 `;
 
 const TREE_FRAG_COLOR = /* glsl */ `
 #include <color_fragment>
 {
-  float leaf = max(vLeaf, 0.0);
-  float peel = max(-vLeaf, 0.0);
+  float leaf = clamp(vLeaf, 0.0, 1.0);
+  float peel = (vLeaf < -0.5 && vLeaf > -1.5) ? 1.0 : 0.0;
+  float mottle = vLeaf < -1.5 ? 1.0 : 0.0;
   float distT = length(cameraPosition - vWPosT);
-  // Coarse variation on the foliage (cheap, stable at any distance; trunks have none).
-  if (leaf > 0.0) diffuseColor.rgb *= 1.0 + leaf * ((wNoise(vWPosT.xz * 1.3) + wNoise(vWPosT.xy * 1.1 + 7.0) + wNoise(vWPosT.zy * 1.2 + 3.0)) / 3.0 - 0.5) * 0.4;
-  // Close up: leaf clusters (bright tops of sprays, dark gaps between them), faded by screen-space frequency.
-  gLeafFade = leaf * (1.0 - smoothstep(18.0, 60.0, distT));
-  if (gLeafFade > 0.001) {
-    vec3 q = vWPosT * 2.4;
-    float n1 = tNoise3(q), n2 = tNoise3(q * 2.7 + 11.0);
-    float fine = 1.0 - smoothstep(0.25, 0.7, length(fwidth(q * 2.7)));
-    float h = n1 * 0.55 + (n2 - 0.5) * 0.45 * fine + 0.225 * (1.0 - fine);
-    gLeafH = smoothstep(0.2, 0.8, h);
-    diffuseColor.rgb *= mix(1.0, mix(0.84, 1.1, gLeafH), gLeafFade);
+  if (vLeaf > 1.5) {
+    vec4 lt = texture2D(uLeafTexT, vUvT);
+    float a = cardAlpha(lt, vUvT);
+    // Sharp edge for alpha-to-coverage (soft, anti-aliased leaf outlines with MSAA).
+    a = clamp((a - 0.5) / max(fwidth(a), 1e-4) + 0.5, 0.0, 1.0);
+    if (a < 0.02) discard;
+    diffuseColor.a = a;
+    // Leaf brightness from the atlas: darker leaves behind, lighter in front, midribs.
+    diffuseColor.rgb *= 0.5 + 0.62 * lt.r;
   }
+  // Broad, gentle variation across a crown (no fine noise: it read as rock).
+  if (leaf > 0.0) diffuseColor.rgb *= 1.0 + leaf * (wNoise(vWPosT.xz * 0.16 + vWPosT.y * 0.05) - 0.5) * 0.16;
+  // The vertex colour carries the trunk's occlusion and the per-tree tint (base bark luminance ~0.45).
+  float lum = dot(vColor.rgb, vec3(0.3, 0.55, 0.15)) / 0.45;
   if (peel > 0.0) {
     // Blue gum bark: long vertical sheets peeling off in grey-green, cream and tan patches, darker low down.
     vec3 bp = vec3(vLocalT.x * 2.6, vLocalT.y * 0.2, vLocalT.z * 2.6);
     float pa = tNoise3(bp), pb = tNoise3(bp * 2.3 + 5.0);
     float patchK = pa * 0.7 + pb * 0.3;
-    vec3 grey = vec3(0.27, 0.25, 0.19), cream = vec3(0.47, 0.42, 0.31), tanC = vec3(0.42, 0.27, 0.13);
+    vec3 grey = vec3(0.30, 0.30, 0.25), cream = vec3(0.52, 0.49, 0.40), tanC = vec3(0.42, 0.29, 0.16);
     vec3 barkCol = mix(grey, cream, smoothstep(0.34, 0.58, patchK));
-    barkCol = mix(barkCol, tanC, smoothstep(0.56, 0.72, pb) * 0.85);
+    barkCol = mix(barkCol, tanC, smoothstep(0.56, 0.72, pb) * 0.8);
     // Older, rougher bark stays on low down; the smooth pale bole starts a few metres up.
-    barkCol = mix(barkCol, vec3(0.22, 0.19, 0.15), (1.0 - smoothstep(0.5, 3.5, vHgtT)) * 0.55);
+    barkCol = mix(barkCol, vec3(0.2, 0.18, 0.14), (1.0 - smoothstep(0.5, 3.5, vHgtT)) * 0.6);
     // Ribbons of shed bark: thin dark seams along the trunk.
     float seam = 1.0 - smoothstep(0.0, 0.08, abs(tNoise3(vec3(vLocalT.x * 5.0, vLocalT.y * 0.25, vLocalT.z * 5.0)) - 0.5));
     barkCol *= 1.0 - 0.38 * seam * (1.0 - smoothstep(10.0, 40.0, distT));
-    // The vertex colour carries the trunk's occlusion and the per-tree tint (base bark luminance ~0.45).
-    float lum = dot(vColor.rgb, vec3(0.3, 0.55, 0.15)) / 0.45;
-    diffuseColor.rgb = mix(diffuseColor.rgb, barkCol * clamp(lum, 0.5, 1.2), peel);
+    diffuseColor.rgb = barkCol * clamp(lum, 0.5, 1.2);
   }
-}
-`;
-
-/** Leaf relief: bend the shading normal along the cluster height field (bump mapping from screen derivatives). */
-const TREE_FRAG_NORMAL = /* glsl */ `
-#include <normal_fragment_maps>
-if (gLeafFade > 0.001) {
-  vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
-  vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
-  float det = dot(sx, r1);
-  vec3 grad = sign(det) * (dFdx(gLeafH) * r1 + dFdy(gLeafH) * r2);
-  // det can be 0 on tiny or edge-on triangles: keep the plain normal instead of normalising a zero vector
-  // (a NaN here turns into hard black blocks once the bloom spreads it).
-  vec3 nb = abs(det) * normal - grad * 0.22 * gLeafFade;
-  float nl = dot(nb, nb);
-  if (nl > 1e-20) normal = nb * inversesqrt(nl);
+  if (mottle > 0.0) {
+    // London plane bark: camouflage patches of grey, cream and olive where the old bark flaked off.
+    vec3 bp = vLocalT * vec3(2.2, 1.1, 2.2);
+    float m = tNoise3(bp) * 0.65 + tNoise3(bp * 2.1 + 3.0) * 0.35;
+    vec3 pc = mix(vec3(0.27, 0.27, 0.23), vec3(0.55, 0.53, 0.43), smoothstep(0.44, 0.56, m));
+    pc = mix(pc, vec3(0.30, 0.33, 0.21), smoothstep(0.6, 0.7, tNoise3(bp * 1.4 + 9.0)) * 0.7);
+    pc *= 1.0 - 0.35 * (1.0 - smoothstep(0.2, 1.5, vHgtT));
+    diffuseColor.rgb = pc * clamp(lum, 0.5, 1.2);
+  }
 }
 `;
 
 const TREE_FRAG_EMIT = /* glsl */ `
 #include <emissivemap_fragment>
 {
-  float leaf = max(vLeaf, 0.0);
-  // Sunlight through the leaves: when the camera looks toward a low sun, crowns glow at the edges.
+  float leaf = clamp(vLeaf, 0.0, 1.0);
+  float card = step(1.5, vLeaf);
+  // Sunlight through the leaves: when the camera looks toward a low sun, crowns glow, cards most.
   vec3 V = normalize(cameraPosition - vWPosT);
-  float back = pow(max(dot(-V, uSunDirT), 0.0), 5.0);
+  float back = pow(max(dot(-V, uSunDirT), 0.0), 4.0);
   float low = 1.0 - smoothstep(0.25, 0.7, uSunDirT.y);
-  totalEmissiveRadiance += diffuseColor.rgb * uSunColorT * back * (0.08 + 0.22 * low) * leaf * (1.0 - uNightT);
+  float rim = 0.4 + 0.6 * (1.0 - abs(dot(normalize(vNrmW), V)));
+  totalEmissiveRadiance += diffuseColor.rgb * uSunColorT * back * (0.08 + 0.22 * low + card * (0.1 + 0.3 * low)) * rim * leaf * (1.0 - uNightT);
+  // Day: a little skylight scattered through the foliage, so undersides stay green rather than black.
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(0.55, 0.65, 0.75) * (0.1 + 0.08 * card) * leaf * (1.0 - uNightT);
+  // Night: a cool sky/moon fill so crowns keep their shape (tops lighter than undersides).
+  float up = 0.5 + 0.5 * normalize(vNrmW).y;
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(0.30, 0.40, 0.62) * uNightT * (0.2 + 0.8 * up) * 0.3;
   // Street lamps light the trunks and the undersides of nearby crowns (lamp heads stand ~4 m up).
   if (uNightT > 0.01) {
     vec2 lUv = vec2((vWPosT.x - uLampRectT.x) / uLampRectT.z, 1.0 - (vWPosT.z - uLampRectT.y) / uLampRectT.w);
     float lamp = texture2D(uLampMapT, lUv).r;
     float reach = 1.0 - smoothstep(4.0, 11.0, vHgtT);
-    totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.7, 0.4) * lamp * lamp * reach * 1.4 * uNightT;
+    float under = 0.6 + 0.4 * (1.0 - up);
+    totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.7, 0.4) * lamp * lamp * reach * under * (vLeaf > 0.5 ? 1.6 : 0.9) * uNightT;
   }
 }
 `;
@@ -162,6 +210,9 @@ const TREE_FRAG_EMIT = /* glsl */ `
 function treeMaterial(shared: SharedUniforms): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
   mat.name = 'trees';
+  // Leaf cards write their coverage as alpha: with MSAA that gives soft leaf edges at no sorting cost.
+  mat.alphaToCoverage = true;
+  const tex = leafTexture();
   mat.onBeforeCompile = (s) => {
     s.uniforms.uTime = shared.env.uTime;
     s.uniforms.uWind = shared.env.uWind;
@@ -170,31 +221,58 @@ function treeMaterial(shared: SharedUniforms): THREE.MeshStandardMaterial {
     s.uniforms.uNightT = shared.env.uNight;
     s.uniforms.uLampMapT = shared.uLampMap;
     s.uniforms.uLampRectT = shared.uLampRect;
+    s.uniforms.uLeafTexT = { value: tex };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', `#include <common>\n${TREE_VERT_PARS}`)
+      .replace('#include <common>', `#include <common>\n#define CARD_FLIP 1.0\n${TREE_VERT_PARS}`)
+      .replace('#include <defaultnormal_vertex>', TREE_VERT_NRM)
       .replace('#include <begin_vertex>', TREE_VERT)
       .replace('#include <project_vertex>', TREE_VERT_END);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${TREE_FRAG_PARS}`)
+      .replace('#include <common>', `#include <common>\n${TREE_FRAG_PARS}\n${CARD_ALPHA_GLSL}`)
       .replace('#include <color_fragment>', TREE_FRAG_COLOR)
-      .replace('#include <normal_fragment_maps>', TREE_FRAG_NORMAL)
       .replace('#include <emissivemap_fragment>', TREE_FRAG_EMIT);
+    injectNearFade(s);
   };
-  mat.customProgramCacheKey = () => 'trees-v2';
+  mat.customProgramCacheKey = () => 'trees-v3';
   return mat;
 }
 
-/** Depth material for shadows: same sway so shadows move with the crowns. */
+/**
+ * Shadow pass: a tree whose crown lies wholly outside the shadow camera's box (in light space) can't throw a shadow
+ * into it, so all its vertices go outside the clip volume and nothing of it is rasterised. The near level draws
+ * trees up to ~230 m away (and some behind) while the near shadow box is 180 m across, so on wooded hills most of
+ * them are skipped there; the far cascade's box is large enough to keep them all.
+ */
+const TREE_DEPTH_CULL = /* glsl */ `
+#include <project_vertex>
+{
+  vec4 oc = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(0.0, 0.5, 0.0, 1.0);
+  float rx = length(vec3(instanceMatrix[0][0], instanceMatrix[0][1], instanceMatrix[0][2]));
+  float ry = length(vec3(instanceMatrix[1][0], instanceMatrix[1][1], instanceMatrix[1][2]));
+  // Crown bound (unit crown radius ~1 across, height 0..1 scaled), padded; clip units per metre from the ortho box.
+  float rad = max(rx * 1.6, ry * 0.6) + 2.0;
+  vec2 lim = 1.0 + rad * vec2(abs(projectionMatrix[0][0]), abs(projectionMatrix[1][1]));
+  if (abs(oc.x / oc.w) > lim.x || abs(oc.y / oc.w) > lim.y) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}
+`;
+
+/** Depth material for shadows: same sway so shadows move with the crowns; leaf cards cut out by their alpha. */
 function treeDepthMaterial(shared: SharedUniforms): THREE.MeshDepthMaterial {
   const mat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  const tex = leafTexture();
   mat.onBeforeCompile = (s) => {
     s.uniforms.uTime = shared.env.uTime;
     s.uniforms.uWind = shared.env.uWind;
+    s.uniforms.uLeafTexT = { value: tex };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', `#include <common>\n${TREE_VERT_PARS}`)
-      .replace('#include <begin_vertex>', TREE_VERT.replace(/objectNormal/g, 'vec3(0.0)'));
+      .replace('#include <common>', `#include <common>\n#define CARD_FLIP -1.0\n${TREE_VERT_PARS}`)
+      .replace('#include <begin_vertex>', TREE_VERT)
+      .replace('#include <project_vertex>', TREE_DEPTH_CULL);
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>\nuniform sampler2D uLeafTexT;\nvarying float vLeaf;\nvarying vec2 vUvT;\n${CARD_ALPHA_GLSL}`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\nif (vLeaf > 1.5 && cardAlpha(texture2D(uLeafTexT, vUvT), vUvT) < 0.5) discard;`);
   };
-  mat.customProgramCacheKey = () => 'trees-depth-v2';
+  mat.customProgramCacheKey = () => 'trees-depth-v4';
   return mat;
 }
 

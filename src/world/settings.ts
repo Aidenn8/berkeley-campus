@@ -56,3 +56,12 @@ export const STREET_TIERS: Record<Quality, StreetTier> = {
   medium: { ground: 240, big: 280, small: 120, wires: 110, shadows: true },
   high: { ground: 330, big: 380, small: 170, wires: 170, shadows: true },
 };
+
+/**
+ * Shop fronts (shopfronts.ts) per tier: drawn within `radius` m; low draws signs and awnings only, near.
+ */
+export const SHOP_TIERS: Record<Quality, { radius: number; full: boolean; seating: boolean; shadows: boolean }> = {
+  low: { radius: 60, full: false, seating: false, shadows: false },
+  medium: { radius: 120, full: true, seating: true, shadows: false },
+  high: { radius: 170, full: true, seating: true, shadows: true },
+};

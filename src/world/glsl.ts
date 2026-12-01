@@ -49,7 +49,7 @@ uniform float uHazeStretch;
 float hazeFactor(float depth, float fNear, float fFar) {
   // Same as the engine fog out to 3 km (where the outer ring meets the core chunks), thinner beyond.
   float d = depth < 3000.0 ? depth : 3000.0 + (depth - 3000.0) / uHazeStretch;
-  float f = 1.0 - exp(-3.0 * max(d - fNear, 0.0) / max(fFar - fNear, 1.0));
+  float f = 1.0 - exp(-3.0 * pow(max(d - fNear, 0.0) / max(fFar - fNear, 1.0), 1.3)); // engine FOG_POWER
   // The cap eases from uHazeCap (up to ~6 km) to uHazeCapFar (beyond ~13 km), so distant set pieces can read as
   // silhouettes while nearer ones match the land around them.
   return min(f, mix(uHazeCap, uHazeCapFar, smoothstep(6000.0, 13000.0, depth)));
