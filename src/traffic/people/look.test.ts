@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mulberry32 } from './rng';
 import { BIKE_PART, PART, SLOT, VAR, buildBikeGeometry, buildCrowdGeometry, triangleCount, visibleTriangles } from './body';
-import { MODE, POSE, ankleOf, makePoseInput, writePose } from './anim';
+import { IDLE, MODE, POSE, ankleOf, idleAt, makePoseInput, writePose } from './anim';
 import { BAG, STYLE, packStyle, randomAppearance, saturation, unpackRGB, unpackStyle } from './appearance';
 
 describe('crowd body', () => {
@@ -15,7 +15,7 @@ describe('crowd body', () => {
     expect(visibleTriangles(near, typical)).toBeLessThanOrEqual(1700);
     expect(visibleTriangles(near, busiest)).toBeLessThanOrEqual(2000);
     expect(visibleTriangles(mid, typical)).toBeLessThanOrEqual(700);
-    expect(triangleCount(near)).toBeLessThanOrEqual(2700);
+    expect(triangleCount(near)).toBeLessThanOrEqual(2800);
     expect(triangleCount(mid)).toBeLessThanOrEqual(1150);
     expect(triangleCount(far)).toBeLessThanOrEqual(150);
     expect(triangleCount(buildBikeGeometry('near'))).toBeLessThanOrEqual(260);
@@ -145,5 +145,33 @@ describe('appearance', () => {
     expect(unpackStyle(packStyle(s))).toEqual(s);
     expect(packStyle(s) & STYLE.phone).toBeTruthy();
     expect(packStyle({ ...s, phone: false, cup: true }) & STYLE.props).toBe(STYLE.cup);
+  });
+});
+
+describe('crowd idle and secondary motion', () => {
+  it('standing people do different small things over a minute, and stay in a sane pose', () => {
+    const kinds = new Set<number>();
+    const inp = makePoseInput(), out = new Float32Array(POSE);
+    inp.mode = MODE.stand;
+    for (let seed = 0.05; seed < 1; seed += 0.1) {
+      inp.seed = seed;
+      for (let t = 0; t < 60; t += 0.25) {
+        const g = idleAt(t, seed);
+        if (g.k > 0.5) kinds.add(g.kind);
+        inp.t = t;
+        writePose(out, 0, inp);
+        for (let k = 0; k < POSE; k++) { expect(Number.isFinite(out[k])).toBe(true); expect(Math.abs(out[k])).toBeLessThan(2.2); }
+      }
+    }
+    for (const k of [IDLE.lookRound, IDLE.watch, IDLE.straps, IDLE.pockets]) expect(kinds.has(k)).toBe(true);
+  });
+
+  it('walkers swing their arms opposite their legs, a little behind them', () => {
+    const inp = makePoseInput(), out = new Float32Array(POSE);
+    inp.mode = MODE.walk; inp.walk = 1; inp.speed = 1.4;
+    inp.phase = 0.5; // right heel strike, left foot back: left arm forward
+    writePose(out, 0, inp);
+    expect(out[4]).toBeGreaterThan(0.25);
+    expect(out[6]).toBeLessThan(-0.25);
   });
 });

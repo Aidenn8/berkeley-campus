@@ -65,6 +65,20 @@ export const HAZE_FOG_FRAGMENT = /* glsl */ `
 `;
 
 /** sRGB hex to linear RGB floats (as three's Color does with colour management on). */
+/**
+ * Image-based light for very rough, non-metal foliage (leaf cards, shrubs): the reflection of the sky is taken from
+ * the irradiance lookup the diffuse term already makes (the blurred sky along the normal) instead of a second,
+ * prefiltered lookup along the reflection. At roughness ~0.9 the two are the same soft sky colour (side by side the
+ * crowns match to half a level of 255), and it saves a cube-UV fetch with its mip maths on every leaf fragment.
+ * Replaces three's lights_fragment_maps chunk (no light maps on these materials).
+ */
+export const ROUGH_IBL_FRAGMENT = /* glsl */ `
+#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
+  iblIrradiance += getIBLIrradiance( geometryNormal );
+  radiance += iblIrradiance * RECIPROCAL_PI;
+#endif
+`;
+
 export function linearRGB(hex: number): [number, number, number] {
   const f = (c: number) => {
     const v = c / 255;

@@ -254,3 +254,26 @@ describe.skipIf(!hasReal)('Sather Tower on the real world data', async () => {
     });
   });
 });
+
+describe('observation deck', () => {
+  it('hangs the bells where a visitor on the deck sees them: above head height, under the ceiling', async () => {
+    const { buildTower, BELL_BEAMS } = await import('./tower');
+    const { MeshBuilder } = await import('./geo');
+    const parts = {
+      stone: new MeshBuilder(), metal: new MeshBuilder(), bells: new MeshBuilder(), glass: new MeshBuilder(),
+      hedge: new MeshBuilder(), copper: new MeshBuilder(), inner: new MeshBuilder(),
+    };
+    buildTower(parts, { stone: 0xd9d3c5, doorFace: 0, bustFace: 2, ground: () => 0 });
+    const g = parts.bells.build();
+    const bb = g.boundingBox!;
+    // the lowest lip clears a tall visitor (2 m) but sits within a normal field of view from the deck
+    expect(bb.min.y).toBeGreaterThan(H.deck + 2.0);
+    expect(bb.min.y).toBeLessThan(H.deck + 3.0);
+    expect(bb.max.y).toBeLessThan(H.ceiling);
+    for (const y of BELL_BEAMS) expect(y).toBeLessThan(H.ceiling);
+    // the interior (floor, walls, ceiling) is its own mesh, with the deck floor in it
+    const inner = parts.inner.build();
+    expect(inner.boundingBox!.min.y).toBeCloseTo(H.deck, 3);
+    expect(inner.boundingBox!.max.y).toBeCloseTo(H.ceiling, 3);
+  });
+});

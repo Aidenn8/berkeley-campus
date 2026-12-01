@@ -93,6 +93,21 @@ export interface KnockBody {
   air: number;
   /** Extra yaw on top of the person's facing (spinning while knocked), radians. */
   spin: number;
+  /**
+   * Squash and stretch along the body (1 = none): squashed on the hit and on landing, stretched in the air,
+   * springing back. The renderer scales the body's length by `stretch` and its width by 1 / sqrt(stretch), so
+   * the volume reads the same. Optional for older callers (treated as 1).
+   */
+  stretch?: number;
+}
+
+/**
+ * A damped squash-and-stretch spring `t` seconds after an impact of amplitude `a` (0..1): squashed at once
+ * (1 - a), overshooting into a stretch about 0.1 s later, settled by about 0.4 s. Pure, for tests.
+ */
+export function squashSpring(a: number, t: number): number {
+  if (!(t >= 0) || !(a > 0)) return 1;
+  return 1 - a * Math.exp(-t * 8.5) * Math.cos(t * 24);
 }
 
 const ease = (u: number) => 1 - (1 - u) * (1 - u);
@@ -105,9 +120,11 @@ function clamp(x: number, a: number, b: number): number { return x < a ? a : x >
  */
 export function knockBody(sev: number, seed: number, smp: KnockSample, spin0: number, out: KnockBody): KnockBody {
   const s = clamp(sev, 0, 1), u = smp.u, side = seed < 0.5 ? -1 : 1;
-  out.tilt = 0; out.roll = 0; out.air = 0; out.spin = 0;
+  out.tilt = 0; out.roll = 0; out.air = 0; out.spin = 0; out.stretch = 1;
   switch (smp.phase) {
     case KP.stumble: {
+      // The bump: squash, then spring back.
+      out.stretch = squashSpring(0.16 + 0.3 * s, smp.t);
       out.tilt = 0.38 * Math.sin(Math.PI * Math.min(1, u * 1.6)) * (1 - u * 0.6);
       out.roll = side * 0.22 * Math.sin(Math.PI * 3 * u) * (1 - u);
       out.spin = spin0 * (1 - ease(u));
@@ -118,16 +135,21 @@ export function knockBody(sev: number, seed: number, smp: KnockSample, spin0: nu
         // A hop back and down onto the bottom.
         out.tilt = 0.35 * Math.sin(Math.PI * u);
         out.air = 0.22 * 4 * u * (1 - u);
+        out.stretch = squashSpring(0.3 + 0.2 * s, smp.t);
       } else {
         const flips = s > 0.86 ? 1 : 0;
         out.tilt = (Math.PI / 2 + flips * Math.PI * 2) * ease(u);
         out.air = (0.3 + 1.0 * s) * 4 * u * (1 - u);
         out.roll = side * 0.35 * Math.sin(Math.PI * u);
+        // Squashed by the hit, then stretched out along the flight as it springs back.
+        out.stretch = squashSpring(0.32 + 0.12 * s, smp.t) + 0.1 * Math.sin(Math.PI * u) * smooth(Math.min(1, smp.t / 0.15));
       }
       out.spin = spin0 * (1 - ease(u));
       break;
     }
     case KP.slide:
+      // Landing flat: a squash along the body that springs back while sliding.
+      out.stretch = squashSpring(0.22, smp.t);
       out.tilt = Math.PI / 2;
       out.air = 0.06 * Math.sin(Math.PI * Math.min(1, u * 2)) * (1 - u);
       out.roll = side * 0.12 * (1 - u);
@@ -138,6 +160,8 @@ export function knockBody(sev: number, seed: number, smp: KnockSample, spin0: nu
     case KP.sit:
       // From lying, sit up in the first part (a fall onto the bottom is already sitting).
       out.tilt = s < HARD ? 0 : (Math.PI / 2) * (1 - smooth(Math.min(1, u / 0.45)));
+      // Bump onto the bottom: squash on landing.
+      if (s < HARD) out.stretch = squashSpring(0.28, smp.t);
       break;
     default:
       break;

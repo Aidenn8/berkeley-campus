@@ -8,8 +8,10 @@
  * links the crowd (knockdowns, src/traffic/people/knock.ts) and the traffic (src/game/chaosTraffic.ts) to the
  * score. Leaving puts every one of those back: the clock, the walk, the camera, a calm crowd.
  *
- * On screen it is louder than the museum-placard UI: a big score, a combo meter, points popping off people,
- * speech bubbles, honks over car roofs, stars circling the dazed. Nothing flashes: popups scale and fade.
+ * On screen it is louder than the museum-placard UI: a big score, a combo meter, points popping off people
+ * (stacked so they never overlap), speech bubbles, honks over car roofs, stars circling the dazed. A hit
+ * punches the camera in (a 4-6 degree FOV kick that eases back) and pulses a soft vignette. Nothing flashes:
+ * popups scale and fade, the vignette is mid-tone and eased, at most two pulses a second.
  */
 import './scooterChaos.css';
 import * as THREE from 'three';
@@ -28,7 +30,8 @@ import { KP, knockAt, knockBody, type KnockBody, type KnockSample } from '../tra
 import { SPECS } from '../traffic/vehicles/specs';
 import type { Store } from '../game/save';
 import {
-  ROUND_SECONDS, chaosHour, chaosStore, createChaosRun, formatClock, type Award, type ChaosRecord, type ChaosResult, type ChaosRun,
+  PULSES_PER_SECOND, ROUND_SECONDS, chaosHour, chaosStore, createChaosRun, formatClock, kickPunch, newPunch, punchDegrees, stackPopups, stepPunch,
+  vignetteEnvelope, type Award, type ChaosRecord, type ChaosResult, type ChaosRun, type PopupBox,
 } from '../game/scooterChaos';
 import { ChaosTraffic, signalNodes, type RiderLike } from '../game/chaosTraffic';
 import { createChaosSound, type ChaosSound } from '../game/chaosAudio';
@@ -100,7 +103,11 @@ function starGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-interface Floater { el: HTMLElement; x: number; y: number; z: number; age: number; life: number; rise: number; on: boolean }
+interface Floater {
+  el: HTMLElement; x: number; y: number; z: number; age: number; life: number; rise: number; on: boolean;
+  /** Spawn order (newest stays on its anchor when stacking), measured size (px) and the eased stack lift. */
+  seq: number; w: number; h: number; lift: number;
+}
 
 export function createScooterChaos(parent: HTMLElement, uiRoot: HTMLElement, engine: Engine, world: World, deps: ChaosDeps): ChaosUI {
   const store = deps.store ?? chaosStore();
@@ -161,6 +168,8 @@ export function createScooterChaos(parent: HTMLElement, uiRoot: HTMLElement, eng
   const floatLayer = h('div', { class: 'bk-chaos-floats', attrs: { 'aria-hidden': 'true' } });
   // Speed lines at the screen edges while boosting (opacity follows speed; nothing flashes).
   const speedLines = h('div', { class: 'bk-chaos-fx', attrs: { 'aria-hidden': 'true' } });
+  // Hit vignette: a soft mid-tone edge darkening that swells and eases away (opacity only, never a blink).
+  const vignette = h('div', { class: 'bk-chaos-vignette', attrs: { 'aria-hidden': 'true' } });
 
   // End card.
   const resHead = h('h2', { class: 'bk-chaos-res-score' });
@@ -175,7 +184,7 @@ export function createScooterChaos(parent: HTMLElement, uiRoot: HTMLElement, eng
     h('dl', { class: 'bk-chaos-stats' }, sPeople.el, sCars.el, sCombo.el, sJams.el, sChain.el, sReds.el),
     h('p', { class: 'bk-chaos-card-note', text: 'Everyone got back up. Most of them are still muttering.' }),
     h('div', { class: 'bk-chaos-actions' }, again, leave));
-  const layer = h('div', { class: 'bk-chaos', attrs: { hidden: '' } }, speedLines, floatLayer, hud, feed, big, hint, card);
+  const layer = h('div', { class: 'bk-chaos', attrs: { hidden: '' } }, vignette, speedLines, floatLayer, hud, feed, big, hint, card);
   parent.append(layer);
 
   // Floating text (points, speech, honks) -------------------------------------------------------------------
@@ -183,9 +192,9 @@ export function createScooterChaos(parent: HTMLElement, uiRoot: HTMLElement, eng
   for (let k = 0; k < MAX_FLOAT; k++) {
     const el = h('div', { class: 'bk-chaos-float' });
     floatLayer.append(el);
-    floats.push({ el, x: 0, y: 0, z: 0, age: 0, life: 1, rise: 0, on: false });
+    floats.push({ el, x: 0, y: 0, z: 0, age: 0, life: 1, rise: 0, on: false, seq: 0, w: 60, h: 30, lift: 0 });
   }
-  let nextFloat = 0;
+  let nextFloat = 0, floatSeq = 0;
   const addFloat = (cls: string, text: string, x: number, y: number, z: number, life: number, rise: number) => {
     // Reuse the oldest.
     let f = floats.find((q) => !q.on);
@@ -193,12 +202,19 @@ export function createScooterChaos(parent: HTMLElement, uiRoot: HTMLElement, eng
     f.el.className = 'bk-chaos-float ' + cls;
     f.el.textContent = text;
     f.x = x; f.y = y; f.z = z; f.age = 0; f.life = life; f.rise = rise; f.on = true;
+    f.seq = ++floatSeq; f.lift = 0;
     f.el.style.opacity = '0';
+    f.el.style.transform = 'none';
+    // Its laid-out size, once (a popup's text never changes while it is up).
+    f.w = f.el.offsetWidth || 60; f.h = f.el.offsetHeight || 30;
   };
   const proj = new THREE.Vector3();
+  const shown: { f: Floater; sx: number; sy: number; scale: number; fade: number }[] = [];
+  const boxes: PopupBox[] = [];
   const placeFloats = (dt: number) => {
     const cam = engine.camera;
     const w = uiRoot.clientWidth || innerWidth, hh = uiRoot.clientHeight || innerHeight;
+    shown.length = 0;
     for (const f of floats) {
       if (!f.on) continue;
       f.age += dt;
@@ -210,9 +226,24 @@ export function createScooterChaos(parent: HTMLElement, uiRoot: HTMLElement, eng
       const pop = k < 0.12 ? 0.6 + 0.4 * (k / 0.12) + 0.15 * Math.sin((k / 0.12) * Math.PI) : 1;
       const fade = k > 0.75 ? 1 - (k - 0.75) / 0.25 : 1;
       const near = Math.max(0.65, Math.min(1.25, 14 / Math.sqrt(d2 + 1)));
-      f.el.style.opacity = fade.toFixed(3);
-      f.el.style.transform = `translate(${((proj.x + 1) / 2 * w).toFixed(1)}px, ${((1 - proj.y) / 2 * hh).toFixed(1)}px) translate(-50%, -100%) scale(${(pop * near).toFixed(3)})`;
+      shown.push({ f, sx: (proj.x + 1) / 2 * w, sy: (1 - proj.y) / 2 * hh, scale: pop * near, fade });
     }
+    // Newest first: it stays on its anchor; older popups are lifted above it, never overlapping.
+    shown.sort((a, b) => b.f.seq - a.f.seq);
+    boxes.length = 0;
+    for (const e of shown) {
+      const sc = Math.max(e.scale, 0.85);
+      boxes.push({ x: e.sx, y: e.sy, w: e.f.w * sc, h: e.f.h * sc });
+    }
+    const lifts = stackPopups(boxes, 6);
+    const k = 1 - Math.exp(-dt * 16);
+    shown.forEach((e, i) => {
+      const f = e.f;
+      // Eased so a popup glides up when a new one lands under it, instead of jumping.
+      f.lift = f.age < dt * 1.5 ? lifts[i] : f.lift + (lifts[i] - f.lift) * k;
+      f.el.style.opacity = e.fade.toFixed(3);
+      f.el.style.transform = `translate(${e.sx.toFixed(1)}px, ${(e.sy - f.lift).toFixed(1)}px) translate(-50%, -100%) scale(${e.scale.toFixed(3)})`;
+    });
   };
 
   // State ---------------------------------------------------------------------------------------------------
@@ -220,7 +251,10 @@ export function createScooterChaos(parent: HTMLElement, uiRoot: HTMLElement, eng
   let saved: { live: boolean; hours: number; bike: boolean; dist: number; pitch: number; density: number | null } | null = null;
   let origStep: PlayerImpl['step'] | null = null;
   const zeroInput: ControlInput = { moveX: 0, moveY: 0, sprint: false, jumpHeld: false, jumpPressed: false, camYaw: 0 };
-  let shake = 0, fovKick = 0, baseFov = engine.camera.fov, lastFov = engine.camera.fov;
+  let shake = 0, baseFov = engine.camera.fov, lastFov = engine.camera.fov;
+  // Hit punch and vignette: seconds since they started (large = idle) and their strength.
+  const punchSt = newPunch();
+  let punchDeg = 0, vigT = 9, vigAmp = 0, vigT0 = 9, vigAmp0 = 0, lastPulse = -9;
   let distSm = 6;
   let lastScore = -1, lastClock = '', lastMult = '', lastCombo = -1;
   let bigTimer = 0;
@@ -346,7 +380,8 @@ export function createScooterChaos(parent: HTMLElement, uiRoot: HTMLElement, eng
     }
     saved = null;
     if (Math.abs(engine.camera.fov - lastFov) < 1e-3) { engine.camera.fov = baseFov; engine.camera.updateProjectionMatrix(); }
-    shake = 0; fovKick = 0;
+    shake = 0; punchSt.level = 0; punchSt.rising = false; vigT = 9;
+    vignette.style.opacity = '0';
   }
 
   // Per frame ---------------------------------------------------------------------------------------------
@@ -424,7 +459,9 @@ export function createScooterChaos(parent: HTMLElement, uiRoot: HTMLElement, eng
         sound?.play('bonk', { sev: e.sev });
         if (e.air) sound?.play('boing');
         shake = Math.min(1, shake + 0.25 + 0.4 * e.sev);
-        fovKick = Math.min(6, fovKick + 2 + 3 * e.sev);
+        // Camera punch-in (a chain's later pins do not re-punch), and a vignette pulse at most twice a second.
+        if (e.chain === 0) { kickPunch(punchSt); punchDeg = punchSt.level > 0.01 ? Math.max(punchDeg, punchDegrees(e.sev)) : punchDegrees(e.sev); }
+        if (rideT - lastPulse >= 1 / PULSES_PER_SECOND) { lastPulse = rideT; vigT0 = vigT; vigAmp0 = vigAmp; vigT = 0; vigAmp = 0.55 + 0.45 * e.sev; }
         fx.hit(e.x, e.y, e.z, v.x, v.z, e.sev, rideT);
         // Hit-stop on the rider's own hits (not every pin down a chain), at most a few a second.
         if (e.chain === 0 && rideT - lastStop > 0.35) { lastStop = rideT; engine.hitStop?.(0.06 + 0.02 * e.sev); }
@@ -474,13 +511,17 @@ export function createScooterChaos(parent: HTMLElement, uiRoot: HTMLElement, eng
     const cam = engine.camera;
     if (Math.abs(cam.fov - lastFov) > 1e-3) baseFov = cam.fov; // the engine set a new base (resize)
     const k = Math.min(1, ride.speed / 11);
-    fovKick = Math.max(0, fovKick - dt * 8);
-    cam.fov = baseFov + 9 * k + fovKick;
+    vigT += dt; vigT0 += dt;
+    const punch = stepPunch(punchSt, dt);
+    cam.fov = baseFov + 9 * k - punchDeg * punch;
     cam.updateProjectionMatrix();
     lastFov = cam.fov;
+    // The previous pulse keeps fading under a new one, so the edge never drops and swells again in a frame.
+    vignette.style.opacity = Math.max(vigAmp * vignetteEnvelope(vigT), vigAmp0 * vignetteEnvelope(vigT0)).toFixed(3);
     if (engine.cameraRig.mode === 'follow' && running) {
       distSm += (5.6 + 2.2 * k - distSm) * (1 - Math.exp(-dt * 2));
-      engine.cameraRig.setOrbit(engine.cameraRig.yaw, engine.cameraRig.pitch, distSm);
+      // The punch also dollies in a little, so the hit fills more of the frame.
+      engine.cameraRig.setOrbit(engine.cameraRig.yaw, engine.cameraRig.pitch, distSm - 1.1 * punch);
       if (shake > 0.001) {
         const a = shake * shake * 0.09;
         cam.position.x += (Math.random() - 0.5) * a;
@@ -492,9 +533,11 @@ export function createScooterChaos(parent: HTMLElement, uiRoot: HTMLElement, eng
 
     // Boost: dust kicked up behind the rear wheel and speed lines at the edges.
     const boost = Math.min(1, Math.max(0, (ride.speed - 9.5) / 2.5));
+    const yawR = player.yaw;
+    fx.ribbon(p.x + Math.sin(yawR) * 0.5, p.y + 0.02, p.z + Math.cos(yawR) * 0.5, boost > 0 && !ride.air ? boost : 0);
     if (boost > 0 && !ride.air) {
-      // Grit flicked up and back off the rear wheel, a small fan of specks each tick.
-      trailAcc += dt * (40 + 60 * boost);
+      // A few specks of grit flicked up off the rear wheel along with the dust ribbon.
+      trailAcc += dt * (10 + 14 * boost);
       const yaw = player.yaw;
       const bx = Math.sin(yaw), bz = Math.cos(yaw);
       while (trailAcc >= 1) {

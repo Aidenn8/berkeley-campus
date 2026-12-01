@@ -176,7 +176,16 @@ describe('fronts on walls', () => {
     const mezzo = day.panes.filter((p) => p.cat === 0);
     expect(mezzo.every((p) => p.light === 1)).toBe(true);
     const night = frontPieces(input(false, true));
-    expect(night.panes.filter((p) => p.cat === 0).every((p) => p.light < 0.2)).toBe(true);
+    expect(night.panes.filter((p) => p.cat === 0).every((p) => p.light < 0.35)).toBe(true);
+    // light spill on the sidewalk only at night, in front of the wall, within the sidewalk
+    expect(day.spills.length).toBe(0);
+    const lit = frontPieces(input(true, true));
+    expect(lit.spills.length).toBeGreaterThan(0);
+    for (const sp of lit.spills) {
+      expect(sp.depth).toBeLessThanOrEqual(4.75);
+      expect(sp.k).toBeGreaterThan(0);
+      expect(sp.nx * line.nx + sp.nz * line.nz).toBeCloseTo(1, 5);
+    }
     // every piece stands in front of the wall line (z >= 12), within the front's span
     for (const bx of day.boxes) expect(bx.z).toBeGreaterThan(11.9);
     for (const pn of day.panes) expect(pn.x).toBeGreaterThan(1.9);

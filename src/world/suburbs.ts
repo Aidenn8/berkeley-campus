@@ -6,6 +6,7 @@
  * Drawn with the facade material, so they get windows and night lights like the real buildings.
  */
 import * as THREE from 'three';
+import { indexGeometry } from './indexGeometry';
 import { SPECIES } from '../data/types';
 import { hash1, linearRGB } from './glsl';
 import type { Rect } from './heights';
@@ -323,7 +324,8 @@ export function createSuburbs(heightAt: (x: number, z: number) => number, mapRec
   }
   const geos: THREE.BufferGeometry[] = [];
   for (const list of merged) {
-    const g = suburbGeometry(list);
+    // Indexed: a sector is over a hundred thousand corners, about a third of them repeats (same triangles).
+    const g = indexGeometry(suburbGeometry(list));
     geos.push(g);
     const m = new THREE.Mesh(g, material);
     m.name = 'suburb houses';

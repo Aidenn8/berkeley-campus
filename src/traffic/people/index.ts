@@ -54,6 +54,8 @@ export const startPeople: StartPeople = (engine, world, shared, density): People
       : crowdFocus(engine.camera, (x, z) => world.heightAt(x, z), focus, look);
     const mx = pp.x - player.x, mz = pp.z - player.z;
     const jump = mx * mx + mz * mz > 30 * 30;
+    // A teleport, or a scripted camera cutting to another spot: start over there, as on a fresh load.
+    ctx.cut = engine.cameraRig.mode === 'follow' ? jump : mx * mx + mz * mz > 60 * 60;
     player.vx = dt > 0 && !jump ? mx / dt : 0;
     player.vz = dt > 0 && !jump ? mz / dt : 0;
     player.x = pp.x; player.z = pp.z;
@@ -62,7 +64,7 @@ export const startPeople: StartPeople = (engine, world, shared, density): People
     ctx.hours = engine.env.hours;
     // A clock jump (settings, Scooter Chaos, a bench) to a busier hour fills the streets at once.
     const dh = Math.abs(ctx.hours - lastHours);
-    if (Math.min(dh, 24 - dh) > 0.2 && sim.target(ctx.hours, ctx.weekday) > sim.n * 1.3) sim.rewarm();
+    if (Math.min(dh, 24 - dh) > 0.2 && sim.target(ctx.hours, ctx.weekday) > sim.nearCount * 1.3) sim.rewarm();
     lastHours = ctx.hours;
     dayCheck -= dt;
     if (dayCheck <= 0) { ctx.weekday = weekdayOf(new Date()); dayCheck = 60; }
@@ -70,7 +72,16 @@ export const startPeople: StartPeople = (engine, world, shared, density): People
     const cam = engine.camera.position;
     if (engine.cameraRig.mode !== 'follow' && cam.y - world.heightAt(cam.x, cam.z) < 4) {
       camBerth.x = cam.x; camBerth.z = cam.z;
+      camBerth.r = 3;
       ctx.camera = camBerth;
+    } else if (engine.cameraRig.mode === 'follow') {
+      // Following the player: keep the stretch between the lens and the player clear, so nobody walks across the
+      // shot right in front of the camera and hides the player.
+      const pl = engine.player.position, dx = cam.x - pl.x, dz = cam.z - pl.z, d = Math.hypot(dx, dz);
+      if (d < 9 && cam.y - pl.y < 6) {
+        camBerth.x = pl.x + dx * 0.55; camBerth.z = pl.z + dz * 0.55; camBerth.r = d * 0.5 + 0.8;
+        ctx.camera = camBerth;
+      } else ctx.camera = null;
     } else ctx.camera = null;
     view.updateView(engine.camera);
     sim.step(ctx);

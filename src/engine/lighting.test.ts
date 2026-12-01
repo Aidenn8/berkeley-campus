@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { FAR_SHADOW_FROM, FOG_POWER, farShadowStale, fogFactor, makePalette, paletteAt, patchFarShadowChunk } from './env';
+import { FAR_SHADOW_FROM, FOG_POWER, farShadowStale, fogFactor, makePalette, paletteAt, patchFarShadowChunk, patchShadowTaps } from './env';
 import { AO_RADIUS, AO_THICK_FAR, AO_THICK_NEAR, aoPixelRadius, aoThicknessWeight } from './ao';
 import { nightRim } from '../character/nightLight';
 import { TIERS } from './quality';
@@ -14,6 +14,29 @@ describe('far shadow cascade', () => {
     expect(THREE.ShaderChunk.lights_fragment_begin).toContain('inNear');
     // The single-light path is kept verbatim for medium.
     expect(THREE.ShaderChunk.lights_fragment_begin).toContain('getShadow( directionalShadowMap[ i ]');
+    // The far cascade's black light skips its BRDF: in the directional loop, the branch for light 1 has no RE_Direct.
+    const chunk = THREE.ShaderChunk.lights_fragment_begin;
+    const b1 = chunk.indexOf('UNROLLED_LOOP_INDEX == 1');
+    const next = chunk.indexOf('#elif', b1);
+    expect(b1).toBeGreaterThan(0);
+    expect(chunk.slice(b1, next)).not.toContain('RE_Direct');
+    // every other directional light still gets exactly one
+    const loop = chunk.slice(chunk.indexOf('for ( int i = 0; i < NUM_DIR_LIGHTS'), chunk.indexOf('#pragma unroll_loop_end', b1));
+    expect(loop.split('RE_Direct(').length - 1).toBe(3);
+  });
+
+  it('soft shadow taps: the same five Vogel disk points as three, turned by one cos/sin pair', () => {
+    expect(patchShadowTaps()).toBe(true);
+    const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
+    expect(chunk).not.toContain('vogelDiskSample( 0, 5, phi )');
+    const pts = [...chunk.matchAll(/vgR \* vec2\(([-\d.]+), ([-\d.]+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    expect(pts.length).toBe(5);
+    // three's vogelDiskSample(i, 5, 0)
+    pts.forEach(([x, y], i) => {
+      const r = Math.sqrt((i + 0.5) / 5), t = i * 2.399963229728653;
+      expect(x).toBeCloseTo(Math.cos(t) * r, 6);
+      expect(y).toBeCloseTo(Math.sin(t) * r, 6);
+    });
   });
 
   it('re-renders only after a real move or a turn of the light', () => {

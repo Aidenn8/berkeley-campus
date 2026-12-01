@@ -32,7 +32,7 @@ export const SLOT = {
 
 /** Optional pieces; the shader shows each only for the matching style (crowdShown in material.ts). */
 export const VAR = {
-  always: 0, hairShell: 1, tuft: 2, longHair: 3, bun: 4, pony: 5, cap: 6, beanie: 7, hood: 9, jacket: 10,
+  always: 0, hairShell: 1, tuft: 2, longHair: 3, bun: 4, pony: 5, cap: 6, beanie: 7, glasses: 8, hood: 9, jacket: 10,
   backpack: 11, tote: 12, phone: 13, cup: 14,
 } as const;
 
@@ -232,6 +232,10 @@ function faceQuat(n: THREE.Vector3, roll = 0): THREE.Quaternion {
   return q;
 }
 
+/** Eye and brow centres on the face (left, right), for per-person face shapes in the shader. */
+export const EYE_CENTERS = [-1, 1].map((s) => onFace(s * EYE_X, EYE_Y, -0.003).p.toArray() as [number, number, number]);
+export const BROW_CENTERS = [-1, 1].map((s) => onFace(s * (EYE_X + 0.003), EYE_Y + 0.05, 0.004).p.toArray() as [number, number, number]);
+
 function lumps(d: THREE.Vector3, f: number): number {
   return Math.sin(f * d.x + 1.3) * Math.sin(f * d.y + 0.7) * Math.sin(f * d.z + 2.1);
 }
@@ -287,6 +291,19 @@ function headAndFace(b: Builder, q: Q): void {
     b.add(blob([HX + s * (RX - 0.004), HY - 0.012, HZ + 0.012], [0.018, 0.032, 0.024], { seg: [4, 3] }), S.skin, HEAD);
   }
   if (q.mid) return;
+  // Glasses for some (thin dark frames round each eye and a bridge), close up only.
+  b.v = VAR.glasses;
+  for (const s of [-1, 1]) {
+    const g = onFace(s * EYE_X, EYE_Y + 0.002, 0.014);
+    const ring = new THREE.TorusGeometry(0.034, 0.0045, 3, 8);
+    ring.scale(1.08, 0.9, 1);
+    ring.applyQuaternion(faceQuat(g.n));
+    ring.translate(g.p.x, g.p.y, g.p.z);
+    b.add(flat(ring), SLOT.phone, HEAD);
+  }
+  const br = onFace(0, EYE_Y + 0.012, 0.02);
+  b.add(blob(br.p.toArray(), [0.016, 0.004, 0.004], { seg: [4, 2] }), SLOT.phone, HEAD);
+  b.v = VAR.always;
   const nose = onFace(0, -0.03, 0.004);
   b.add(blob(nose.p.toArray(), [0.016, 0.018, 0.013], { seg: [4, 3], rot: faceQuat(nose.n) }), S.skin, HEAD);
   const m = onFace(0, -0.074, 0.002);

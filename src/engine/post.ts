@@ -12,6 +12,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import type { TierSettings } from './quality';
 import { createAOPass, type AOPass } from './ao';
+import { currentGrade } from './env';
+import { DOF_GLSL, dofSetup, dofTexel, dofUniform } from './dof';
 
 /**
  * One final full-screen pass: bloom, ACES tone mapping + sRGB (what OutputPass does), then a light grade
@@ -84,10 +86,14 @@ float upsampleAO() {
   }
   return sum / max(wsum, 1e-5);
 }
+${DOF_GLSL}
 void main() {
   vec3 scene = texture2D(tDiffuse, vUv).rgb, glow = texture2D(tBloom, vUv).rgb;
   // A NaN from any material must stay one dark pixel, never a block (GLSL ES 1.0 has no isnan: NaN != NaN).
   if (any(notEqual(scene, scene)) || any(greaterThan(abs(scene), vec3(1e30)))) scene = vec3(0.0);
+#ifdef DOF
+  scene = dofGather(scene); // photo-mode depth of field (src/engine/dof.ts)
+#endif
   if (any(notEqual(glow, glow)) || any(greaterThan(abs(glow), vec3(1e30)))) glow = vec3(0.0);
   // Ambient occlusion (high tier; white otherwise). Strongest in shade, about half as strong on brightly lit
   // surfaces, where the sun rather than the sky does the lighting.
@@ -137,7 +143,7 @@ export interface Post {
   render(dt: number, t: number): void;
   /** CSS size and the pixel ratio to render at. */
   setSize(w: number, h: number, dpr: number): void;
-  /** 0 … 1: a little stronger, tighter bloom at night so lamp heads glow. */
+  /** 0 … 1: a little stronger, tighter bloom at night so lamp heads glow. Also takes the current colour grade. */
   setNight(n: number): void;
   dispose(): void;
 }
@@ -194,6 +200,11 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
     depthTest: false,
     depthWrite: false,
   });
+  // Photo-mode depth of field, compiled in only where the scene depth is resolved (high tier).
+  if (target.depthTexture) finalMat.defines = { DOF: 1 };
+  finalMat.uniforms.uDof = dofUniform;
+  finalMat.uniforms.uDofTexel = dofTexel;
+  dofSetup(!!target.depthTexture, dpr, target.width, target.height);
   const fu = finalMat.uniforms as unknown as typeof FinalShader.uniforms;
   fu.tDiffuse.value = target.texture;
   fu.tBloom.value = bloom ? bloom.renderTargetsHorizontal[0].texture : black;
@@ -202,8 +213,9 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   if (ao) fu.uAOSize.value.set(Math.max(1, Math.round(target.width / 2)), Math.max(1, Math.round(target.height / 2)));
   fu.uAOStrength.value = ao ? AO_STRENGTH : 0;
   fu.uAspect.value = w / Math.max(1, h);
-  // Dev builds: the final pass uniforms, for before/after comparisons (__post.uAOStrength.value = -1 turns the occlusion off, 2 shows it alone).
-  if (import.meta.env?.DEV) (globalThis as { __post?: unknown }).__post = fu;
+  // Dev builds and ?bench: the final pass uniforms, for before/after comparisons (__post.uAOStrength.value = -1 turns
+  // the occlusion off, -2 also skips its pass, 2 shows it alone).
+  if (import.meta.env?.DEV || (typeof location !== 'undefined' && /[?&]bench\b/.test(location.search))) (globalThis as { __post?: unknown }).__post = fu;
   const quad = new FullScreenQuad(finalMat);
   const bloomQuad = new FullScreenQuad();
   const oldClear = new THREE.Color();
@@ -268,6 +280,7 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
     },
     setSize(nw, nh, ndpr) {
       target.setSize(Math.max(1, Math.round(nw * ndpr)), Math.max(1, Math.round(nh * ndpr)));
+      dofSetup(!!target.depthTexture, ndpr, target.width, target.height);
       ao?.setSize(target.width, target.height);
       if (ao) fu.uAOSize.value.set(Math.max(1, Math.round(target.width / 2)), Math.max(1, Math.round(target.height / 2)));
       if (bloom) {
@@ -284,12 +297,18 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
         bloom.threshold = 1.15 - 0.2 * n;
         bloom.radius = 0.55 - 0.2 * n;
       }
-      fu.uSaturation.value = 1.06 - 0.06 * n;
+      // Colour script (env.ts): split toning, saturation and contrast for the time of day.
+      const g = currentGrade;
+      fu.uSaturation.value = g.sat;
+      fu.uContrast.value = g.contrast;
+      fu.uShadowTint.value.set(g.shadow[0], g.shadow[1], g.shadow[2]);
+      fu.uHighTint.value.set(g.high[0], g.high[1], g.high[2]);
       // Night: the dim ambient already reads dark; keep lit windows and lamp pools from being dulled.
       // (Dev: a value above 1.5 shows the occlusion alone, a negative one turns it off; both are left alone.)
       if (ao && fu.uAOStrength.value >= 0 && fu.uAOStrength.value <= 1.5) fu.uAOStrength.value = AO_STRENGTH * (1 - 0.45 * n);
     },
     dispose() {
+      dofSetup(false, 1, 1, 1);
       target.dispose();
       bloom?.dispose();
       black.dispose();

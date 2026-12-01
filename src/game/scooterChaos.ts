@@ -290,3 +290,90 @@ export function createChaosRun(store: Store<ChaosRecord>, opts: { seconds?: numb
   };
   return run;
 }
+
+// Hit feel --------------------------------------------------------------------------------------------
+
+/** Camera punch on a hit: FOV narrowed by this much at the peak (degrees), by severity 0..1. */
+export function punchDegrees(sev: number): number {
+  return 4 + 2 * clamp(num(sev), 0, 1);
+}
+
+/** Punch timing: rise to the peak over PUNCH_IN seconds, ease back over PUNCH_OUT. */
+export const PUNCH_IN = 0.07;
+export const PUNCH_OUT = 0.42;
+
+/** Ease back from the peak, `t` seconds after it (1 → 0, flat at both ends). */
+function punchOut(t: number): number {
+  const u = t / PUNCH_OUT;
+  return u >= 1 ? 0 : (1 - u) * (1 - u) * (1 + 2 * u);
+}
+
+/** A camera punch in progress: `level` 0..1 is how far in it is. */
+export interface Punch { level: number; rising: boolean; t: number }
+export const newPunch = (): Punch => ({ level: 0, rising: false, t: 9 });
+
+/** Starts (or re-starts) a punch: it rises from wherever it is now, so a quick second hit never jumps. */
+export function kickPunch(p: Punch): void {
+  p.rising = true;
+}
+
+/** Advances a punch; returns its level 0..1. Continuous: no step from one frame to the next. */
+export function stepPunch(p: Punch, dt: number): number {
+  if (!(dt > 0)) return p.level;
+  if (p.rising) {
+    p.level += dt / PUNCH_IN;
+    if (p.level >= 1) { p.level = 1; p.rising = false; p.t = 0; }
+    return p.level;
+  }
+  p.t += dt;
+  p.level = Math.min(p.level, punchOut(p.t));
+  return p.level;
+}
+
+/** Vignette pulse envelope (0..1): slower in and out than the punch, so the edge darkening never blinks. */
+export const VIGNETTE_IN = 0.14;
+export const VIGNETTE_OUT = 0.5;
+export function vignetteEnvelope(t: number): number {
+  if (!(t >= 0)) return 0;
+  if (t < VIGNETTE_IN) { const u = t / VIGNETTE_IN; return u * u * (3 - 2 * u); }
+  const u = (t - VIGNETTE_IN) / VIGNETTE_OUT;
+  if (u >= 1) return 0;
+  return 1 - u * u * (3 - 2 * u);
+}
+/** At most this many vignette pulses start per second. */
+export const PULSES_PER_SECOND = 2;
+
+export interface PopupBox {
+  /** Anchor centre x and bottom y on screen (px). */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Stacks score popups so none overlap: boxes are taken in order (the newest first, which stays on its anchor)
+ * and each later one is lifted (screen up) just above every earlier box it would overlap. Returns each box's
+ * lift in px (>= 0). Pure, for tests.
+ */
+export function stackPopups(boxes: readonly PopupBox[], gap = 4): number[] {
+  const lift: number[] = [];
+  const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+  for (const b of boxes) {
+    const x0 = b.x - b.w / 2, x1 = b.x + b.w / 2;
+    let bottom = b.y;
+    // Lift past overlapping boxes until clear (each pass can only move it up, so it settles).
+    for (let pass = 0; pass < boxes.length + 1; pass++) {
+      let moved = false;
+      for (const p of placed) {
+        if (x1 <= p.x0 || x0 >= p.x1) continue;
+        const top = bottom - b.h;
+        if (top < p.y1 + gap && bottom > p.y0 - gap) { bottom = p.y0 - gap; moved = true; }
+      }
+      if (!moved) break;
+    }
+    placed.push({ x0, x1, y0: bottom - b.h, y1: bottom });
+    lift.push(b.y - bottom);
+  }
+  return lift;
+}

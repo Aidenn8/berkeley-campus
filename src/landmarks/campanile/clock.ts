@@ -140,8 +140,9 @@ export function createHands(material: THREE.Material, faces: number[], uc = 0): 
   const c = new THREE.Color(0x3a473f);
   for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  // Rewritten whenever the hands move.
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3).setUsage(THREE.DynamicDrawUsage));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setAttribute('aGlow', new THREE.BufferAttribute(glow, 1));
   const mesh = new THREE.Mesh(geo, material);

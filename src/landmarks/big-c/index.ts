@@ -37,14 +37,18 @@ export function letterOutline(): P2[] {
   ];
 }
 
+/** Pale trodden dust (linear), a little lighter than the straw so the apron reads as worn, not muddy. */
+const SOIL = [0.56, 0.45, 0.3];
+/** The dark painted band at the foot of the letter. */
+const EDGE = [0.07, 0.055, 0.04];
+
 /** Ground-hugging strips of worn earth with per-vertex alpha (fading into the grass). */
 class Apron {
   pos: number[] = [];
   nor: number[] = [];
   col: number[] = [];
   /** Quad strip between two edges a = [a0, a1] and b = [b0, b1] (plan), alpha aA along a and aB along b. */
-  strip(a: [P2, P2], b: [P2, P2], aA: number, aB: number, h: (x: number, z: number) => number): void {
-    const soil = [0.36, 0.3, 0.21];
+  strip(a: [P2, P2], b: [P2, P2], aA: number, aB: number, h: (x: number, z: number) => number, soil: readonly number[] = SOIL): void {
     // Normals from the ground slope, so the soil takes the same light as the hillside under it.
     const v = (p: P2, al: number) => {
       const e = 1.5, nx = -(h(p[0] + e, p[1]) - h(p[0] - e, p[1])) / (2 * e), nz = -(h(p[0], p[1] + e) - h(p[0], p[1] - e)) / (2 * e);
@@ -92,8 +96,8 @@ function buildC(ctx: LandmarkCtx): THREE.Object3D {
     const n = hashXZ(Math.floor(x / 2.6) * 2.6, Math.floor(z / 2.6) * 2.6) * 0.7 + hashXZ(Math.floor(x / 1.1), Math.floor(z / 1.1)) * 0.3;
     return TOP[n < 0.45 ? 0 : n < 0.72 ? 1 : n < 0.9 ? 2 : 3];
   };
-  // Sides: the edge of the slab, duller and browner than the top, with soil splashed up its foot.
-  const SIDE = 0x9c8462, SIDE_FOOT = 0x5f4c35;
+  // Sides: a crisp dark painted edge (the letter is outlined so it reads from campus), soil at the very foot.
+  const SIDE = 0x2c2218, SIDE_FOOT = 0x241c14;
   // Top: triangulate in letter space, subdivide so the slab hugs the ground.
   const tris = THREE.ShapeUtils.triangulateShape(outline.map(([a, b]) => new THREE.Vector2(a, b)), []);
   const top = (p: P2): V3 => { const w = toWorld(p); return [w[0], h(w[0], w[1]) + THICK, w[1]]; };
@@ -129,18 +133,18 @@ function buildC(ctx: LandmarkCtx): THREE.Object3D {
       const p = toWorld([A[0] + (B[0] - A[0]) * (k / n), A[1] + (B[1] - A[1]) * (k / n)]);
       const q = toWorld([A[0] + (B[0] - A[0]) * ((k + 1) / n), A[1] + (B[1] - A[1]) * ((k + 1) / n)]);
       const hp = h(p[0], p[1]), hq = h(q[0], q[1]);
-      // A narrow painted lip, then the weathered face, then a soil-stained foot.
-      const lip = THICK - 0.07, foot = 0.1;
-      m.quad([p[0], hp + lip, p[1]], [q[0], hq + lip, q[1]], [q[0], hq + THICK, q[1]], [p[0], hp + THICK, p[1]], hint, 0xd9c79c);
+      // A narrow gold lip (the top paint wraps the arris), then the dark painted face, then the foot.
+      const lip = THICK - 0.035, foot = 0.1;
+      m.quad([p[0], hp + lip, p[1]], [q[0], hq + lip, q[1]], [q[0], hq + THICK, q[1]], [p[0], hp + THICK, p[1]], hint, 0xe8dcc0);
       m.quad([p[0], hp + foot, p[1]], [q[0], hq + foot, q[1]], [q[0], hq + lip, q[1]], [p[0], hp + lip, p[1]], hint, SIDE);
       m.quad([p[0], hp - 0.25, p[1]], [q[0], hq - 0.25, q[1]], [q[0], hq + foot, q[1]], [p[0], hp + foot, p[1]], hint, SIDE_FOOT);
     }
   }
-  // Worn earth round the letter: people stand and sit on its edge, so the grass is trodden to bare soil in a
-  // ragged apron 1.2-2.4 m wide, darkest at the concrete and fading into the straw (vertex alpha); plus the
-  // short spur trodden up to the foot of the C from the trail that passes below it.
+  // Round the letter: a crisp dark band at the concrete (the outline that keeps it legible from campus), then a
+  // ragged apron of pale trodden dust 1-1.8 m wide fading into the straw (vertex alpha), plus a faint trail
+  // trodden up to the foot of the C from the path below it.
   const apron = new Apron();
-  const wobble = (x: number, z: number) => 1.2 + 1.2 * hashXZ(Math.round(x / 1.7) * 1.7, Math.round(z / 1.7) * 1.7);
+  const wobble = (x: number, z: number) => 1.0 + 0.8 * hashXZ(Math.round(x / 1.7) * 1.7, Math.round(z / 1.7) * 1.7);
   {
     // Outline resampled every ~1 m, each point pushed out along the mitred outward normal.
     const ring: { p: P2; o: P2 }[] = [];
@@ -164,8 +168,11 @@ function buildC(ctx: LandmarkCtx): THREE.Object3D {
       const ai = toWorld([a.p[0] - a.o[0] * 0.05, a.p[1] - a.o[1] * 0.05]), bi = toWorld([b.p[0] - b.o[0] * 0.05, b.p[1] - b.o[1] * 0.05]);
       const am = toWorld([a.p[0] + a.o[0] * wa * 0.45, a.p[1] + a.o[1] * wa * 0.45]), bm = toWorld([b.p[0] + b.o[0] * wb * 0.45, b.p[1] + b.o[1] * wb * 0.45]);
       const ao = toWorld([a.p[0] + a.o[0] * wa, a.p[1] + a.o[1] * wa]), bo = toWorld([b.p[0] + b.o[0] * wb, b.p[1] + b.o[1] * wb]);
-      apron.strip([ai, bi], [am, bm], 0.95, 0.8, h);
-      apron.strip([am, bm], [ao, bo], 0.8, 0, h);
+      // A crisp dark band hugging the concrete, then pale dust fading out into the straw.
+      const ae = toWorld([a.p[0] + a.o[0] * 0.32, a.p[1] + a.o[1] * 0.32]), be = toWorld([b.p[0] + b.o[0] * 0.32, b.p[1] + b.o[1] * 0.32]);
+      apron.strip([ai, bi], [ae, be], 0.92, 0.92, h, EDGE);
+      apron.strip([ae, be], [am, bm], 0.55, 0.4, h);
+      apron.strip([am, bm], [ao, bo], 0.4, 0, h);
     }
   }
   {
@@ -192,13 +199,14 @@ function buildC(ctx: LandmarkCtx): THREE.Object3D {
         const t = i / n;
         const bend = Math.sin(t * Math.PI) * 1.2;
         const cx = best[0] + (footC[0] - best[0]) * t + side[0] * bend, cz = best[1] + (footC[1] - best[1]) * t + side[1] * bend;
-        const w = 0.6 + 0.2 * hashXZ(cx, cz);
+        const w = 0.25 + 0.1 * hashXZ(cx, cz);
         const L: P2 = [cx + side[0] * w, cz + side[1] * w], R: P2 = [cx - side[0] * w, cz - side[1] * w];
-        const Lo: P2 = [cx + side[0] * (w + 0.5), cz + side[1] * (w + 0.5)], Ro: P2 = [cx - side[0] * (w + 0.5), cz - side[1] * (w + 0.5)];
+        const Lo: P2 = [cx + side[0] * (w + 0.35), cz + side[1] * (w + 0.35)], Ro: P2 = [cx - side[0] * (w + 0.35), cz - side[1] * (w + 0.35)];
         if (prevL && prevR && prevLo && prevRo) {
-          apron.strip([prevL, L], [prevR, R], 0.85, 0.85, h);
-          apron.strip([prevL, L], [prevLo, Lo], 0.85, 0, h);
-          apron.strip([prevR, R], [prevRo, Ro], 0.85, 0, h);
+          // A faint trail: pale dust at a third strength, never darker than the apron.
+          apron.strip([prevL, L], [prevR, R], 0.3, 0.3, h);
+          apron.strip([prevL, L], [prevLo, Lo], 0.3, 0, h);
+          apron.strip([prevR, R], [prevRo, Ro], 0.3, 0, h);
         }
         prevL = L; prevR = R; prevLo = Lo; prevRo = Ro;
       }

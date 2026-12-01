@@ -91,6 +91,12 @@
   mask-image: radial-gradient(ellipse 62% 58% at 50% 50%, transparent 58%, #000 100%);
 }
 @media (prefers-reduced-motion: reduce) { .bk-chaos-fx { display: none; } }
+/* Hit vignette: mid-tone plum at the edges only, opacity driven per frame (eased, at most two a second). */
+.bk-chaos-vignette {
+  position: absolute; inset: 0; opacity: 0; pointer-events: none; will-change: opacity;
+  background: radial-gradient(ellipse 75% 70% at 50% 52%, rgb(92 52 60 / 0) 52%, rgb(92 52 60 / 0.38) 78%, rgb(78 42 52 / 0.62) 100%);
+}
+@media (prefers-reduced-motion: reduce) { .bk-chaos-vignette { display: none; } }
 
 /* Floating text anchored in the world ------------------------------------------------------------ */
 .bk-chaos-floats { position: absolute; inset: 0; overflow: hidden; }

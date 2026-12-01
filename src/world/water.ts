@@ -13,13 +13,22 @@ export type WaterKind = 'bay' | 'creek' | 'pond' | 'pool' | 'fountain';
 
 const WATER_VERT_PARS = /* glsl */ `
 attribute vec2 aFlow;
+#ifdef CREEK
+attribute float aEdge;
+#endif
 varying vec3 vWPosW;
 varying vec2 vFlow;
+varying float vEdge;
 `;
 const WATER_VERT = /* glsl */ `
 #include <project_vertex>
 vWPosW = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vFlow = aFlow;
+#ifdef CREEK
+vEdge = aEdge;
+#else
+vEdge = 1.0;
+#endif
 `;
 
 const WATER_FRAG_PARS = /* glsl */ `
@@ -33,6 +42,7 @@ uniform float uWaveScale;
 uniform float uWaveAmp;
 varying vec3 vWPosW;
 varying vec2 vFlow;
+varying float vEdge;
 ${NOISE_GLSL}
 vec2 waterSlope(vec2 p, float t) {
   // Two scrolling noise layers; finite differences give the surface slope.
@@ -53,6 +63,10 @@ float wDist = length(cameraPosition - vWPosW);
 vec3 wV = normalize(cameraPosition - vWPosW);
 float facing = clamp(wV.y, 0.0, 1.0);
 diffuseColor.rgb = mix(uShallow, uDeep, 1.0 - pow(1.0 - facing, 3.0));
+// Creek ribbons fade out over their outer edges (water thins onto the bed instead of a cut strip).
+#ifdef CREEK
+diffuseColor.a *= smoothstep(0.0, 0.45, vEdge);
+#endif
 #ifdef BAY
   // Large, slow colour variation (wind patches) on the Bay.
   diffuseColor.rgb *= 0.88 + 0.24 * wFbm3(vWPosW.xz * 0.0004 + uTimeW * 0.002);
@@ -107,7 +121,7 @@ const WATER_EMIT = /* glsl */ `
 
 const PRESETS: Record<WaterKind, { deep: number; shallow: number; scale: number; amp: number; opacity: number; rough: number }> = {
   bay: { deep: 0x1d3d4c, shallow: 0x5d7f86, scale: 6, amp: 0.9, opacity: 1, rough: 0.07 },
-  creek: { deep: 0x2f4a3e, shallow: 0x6e8a7c, scale: 0.35, amp: 0.7, opacity: 0.82, rough: 0.05 },
+  creek: { deep: 0x1f3530, shallow: 0x55716a, scale: 0.5, amp: 0.3, opacity: 0.78, rough: 0.06 },
   pond: { deep: 0x2c4a44, shallow: 0x5f7d70, scale: 0.8, amp: 0.4, opacity: 0.9, rough: 0.05 },
   pool: { deep: 0x1b7fb0, shallow: 0x67c7e0, scale: 0.6, amp: 0.25, opacity: 0.88, rough: 0.04 },
   fountain: { deep: 0x2e6270, shallow: 0x7fb0b4, scale: 0.3, amp: 0.6, opacity: 0.85, rough: 0.04 },
@@ -120,7 +134,9 @@ export function waterMaterial(shared: SharedUniforms, kind: WaterKind): THREE.Me
     transparent: pr.opacity < 1, opacity: pr.opacity, depthWrite: pr.opacity >= 1,
   });
   mat.name = `water ${kind}`;
-  if (kind !== 'bay') { mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -4; }
+  // A constant depth nudge only: a slope-scaled factor pulled the creek through its own banks at grazing angles
+  // (a translucent strip lying over the path up the slope).
+  if (kind !== 'bay') { mat.polygonOffset = true; mat.polygonOffsetFactor = 0; mat.polygonOffsetUnits = -4; }
   else mat.envMapIntensity = 0.75;
   const uniforms = {
     uTimeW: shared.env.uTime,
@@ -132,7 +148,7 @@ export function waterMaterial(shared: SharedUniforms, kind: WaterKind): THREE.Me
     uWaveScale: { value: pr.scale },
     uWaveAmp: { value: pr.amp },
   };
-  mat.defines = kind === 'bay' ? { BAY: '' } : {};
+  mat.defines = kind === 'bay' ? { BAY: '' } : kind === 'creek' ? { CREEK: '' } : {};
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
     s.uniforms.uHazeCap = shared.uHazeCap;
@@ -163,6 +179,41 @@ export interface CreekLevelOptions {
   rise?: number;
   /** Hide the water where the ground stands this far above it (a road fill, a culvert, a bridge deck). */
   hide?: number;
+}
+
+/** Ribbon options for creeks: the water level clamp, plus how the ribbon is fitted to the lidar channel. */
+export interface CreekRibbonOptions extends CreekLevelOptions {
+  /** Search this far (m) either side of the mapped line for the channel bottom and centre the water on it. */
+  snap?: number;
+  /** Each edge is pulled in until the ground there stands no more than this above the water (m). */
+  bank?: number;
+  /** Stations where this returns true are left dry (a path crossing the creek at ground level). */
+  avoid?: (x: number, z: number) => boolean;
+}
+
+/**
+ * Lateral offset (m, along the station normal) of the channel bottom at each station: the lowest ground within
+ * `snap` either side, smoothed along the creek (a 5-station running mean) so the ribbon bends gently instead of
+ * jumping from one lidar dip to the next. Exported for tests.
+ */
+export function channelOffsets(st: readonly { x: number; z: number; nx: number; nz: number }[], heightAt: (x: number, z: number) => number, snap: number): Float64Array {
+  const n = st.length, raw = new Float64Array(n), out = new Float64Array(n);
+  if (snap <= 0) return out;
+  for (let k = 0; k < n; k++) {
+    const p = st[k];
+    let best = 0, bestH = heightAt(p.x, p.z) - 0.05; // a slight preference for the mapped line
+    for (let o = -snap; o <= snap + 1e-6; o += 0.5) {
+      const h = heightAt(p.x + p.nx * o, p.z + p.nz * o) + Math.abs(o) * 0.02;
+      if (h < bestH) { bestH = h; best = o; }
+    }
+    raw[k] = best;
+  }
+  for (let k = 0; k < n; k++) {
+    let s = 0, c = 0;
+    for (let j = Math.max(0, k - 2); j <= Math.min(n - 1, k + 2); j++) { s += raw[j]; c++; }
+    out[k] = s / c;
+  }
+  return out;
 }
 
 /**
@@ -207,7 +258,7 @@ export function creekLevels(ground: ArrayLike<number>, dist: ArrayLike<number>, 
  * above the water are left out.
  */
 export function ribbonGeometry(points: readonly [number, number][], width: number, heightAt: (x: number, z: number) => number, lift: number,
-  clampFlow: CreekLevelOptions | false = false): THREE.BufferGeometry | null {
+  clampFlow: CreekRibbonOptions | false = false): THREE.BufferGeometry | null {
   if (points.length < 2) return null;
   const st: { x: number; z: number; nx: number; nz: number; dx: number; dz: number; d: number }[] = [];
   let along = 0;
@@ -235,20 +286,44 @@ export function ribbonGeometry(points: readonly [number, number][], width: numbe
     along += len;
   }
   if (st.length < 2) return null;
+  // Creeks: centre the water on the lidar channel (the mapped line often runs a metre or two up the bank).
+  if (clampFlow && clampFlow.snap) {
+    const off = channelOffsets(st, heightAt, clampFlow.snap);
+    st.forEach((p, k) => { p.x += p.nx * off[k]; p.z += p.nz * off[k]; });
+  }
   const ground = st.map((p) => heightAt(p.x, p.z));
   const lv = clampFlow ? creekLevels(ground, st.map((p) => p.d), clampFlow) : null;
-  const pos: number[] = [], flow: number[] = [], idx: number[] = [];
+  const dry = new Uint8Array(st.length);
+  if (clampFlow && clampFlow.avoid) st.forEach((p, k) => { dry[k] = clampFlow.avoid!(p.x, p.z) ? 1 : 0; });
+  const pos: number[] = [], flow: number[] = [], edgeA: number[] = [], idx: number[] = [];
   const hw = width / 2;
+  const bank = clampFlow && clampFlow.bank !== undefined ? clampFlow.bank : Infinity;
+  /** Half-width on one side (sgn = +1 / -1): pulled in until the bank is no higher than `bank` over the water. */
+  const edge = (p: { x: number; z: number; nx: number; nz: number }, y: number, sgn: number) => {
+    if (!Number.isFinite(bank)) return hw;
+    let w = hw;
+    while (w > 0.15 && heightAt(p.x + p.nx * w * sgn, p.z + p.nz * w * sgn) > y + bank) w -= 0.1;
+    return w;
+  };
   st.forEach((p, k) => {
     const y = (lv ? lv.level[k] : ground[k]) + lift;
-    pos.push(p.x + p.nx * hw, y, p.z + p.nz * hw, p.x - p.nx * hw, y, p.z - p.nz * hw);
-    flow.push(p.dx, p.dz, p.dx, p.dz);
-    if (k > 0 && !(lv && (lv.covered[k] || lv.covered[k - 1]))) idx.push(2 * k - 2, 2 * k, 2 * k - 1, 2 * k - 1, 2 * k, 2 * k + 1);
+    const wl = edge(p, y, 1), wr = edge(p, y, -1);
+    // Left edge, middle, right edge: the edges carry aEdge 0 (the shader fades the water out toward them).
+    const mx = p.x + p.nx * (wl - wr) / 2, mz = p.z + p.nz * (wl - wr) / 2;
+    pos.push(p.x + p.nx * wl, y, p.z + p.nz * wl, mx, y, mz, p.x - p.nx * wr, y, p.z - p.nz * wr);
+    flow.push(p.dx, p.dz, p.dx, p.dz, p.dx, p.dz);
+    edgeA.push(0, 1, 0);
+    const wet = (j: number) => !(lv && lv.covered[j]) && !dry[j];
+    if (k > 0 && wet(k) && wet(k - 1)) {
+      const a = 3 * k - 3, b = 3 * k;
+      idx.push(a, b, a + 1, a + 1, b, b + 1, a + 1, b + 1, a + 2, a + 2, b + 1, b + 2);
+    }
   });
   if (!idx.length) return null;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 2));
+  g.setAttribute('aEdge', new THREE.Float32BufferAttribute(edgeA, 1));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(pos.length).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
   g.setIndex(idx);
   g.computeBoundingSphere();
@@ -258,6 +333,7 @@ export function ribbonGeometry(points: readonly [number, number][], width: numbe
 function flatAttrs(g: THREE.BufferGeometry) {
   const n = g.getAttribute('position').count;
   g.setAttribute('aFlow', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
+  g.setAttribute('aEdge', new THREE.Float32BufferAttribute(new Float32Array(n).fill(1), 1));
   const nor = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) nor[i * 3 + 1] = 1;
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
@@ -267,7 +343,7 @@ function flatAttrs(g: THREE.BufferGeometry) {
 function merge(geos: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
   if (!geos.length) return null;
   const nonIdx = geos.map((g) => (g.index ? g.toNonIndexed() : g));
-  const names = ['position', 'normal', 'aFlow'];
+  const names = ['position', 'normal', 'aFlow', 'aEdge'];
   const out = new THREE.BufferGeometry();
   for (const name of names) {
     const size = nonIdx[0].getAttribute(name).itemSize;
@@ -312,8 +388,23 @@ export function createWater(world: World, shared: SharedUniforms, heightAt: (x: 
 
   // Creeks: one merged mesh.
   const ribbons: THREE.BufferGeometry[] = [];
+  // Paths that cross a creek at ground level (no bridge deck above the water): the creek stays dry under them.
+  const crossings = world.paths.filter((p) => p.kind === 'footway' || p.kind === 'path' || p.kind === 'cycleway' || p.kind === 'steps');
+  const onPath = (x: number, z: number) => {
+    for (const p of crossings) {
+      const r = p.width / 2 + 0.4;
+      for (let i = 0; i < p.points.length - 1; i++) {
+        const [ax, az] = p.points[i], [bx, bz] = p.points[i + 1];
+        if (Math.min(ax, bx) - r > x || Math.max(ax, bx) + r < x || Math.min(az, bz) - r > z || Math.max(az, bz) + r < z) continue;
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+        if (Math.hypot(ax + dx * t - x, az + dz * t - z) < r) return true;
+      }
+    }
+    return false;
+  };
   for (const c of world.creeks) {
-    const g = ribbonGeometry(c.points as [number, number][], c.width, (x, z) => world.heightAt(x, z), 0.15, {});
+    const g = ribbonGeometry(c.points as [number, number][], c.width, (x, z) => world.heightAt(x, z), 0.12, { snap: 3, bank: 0.12, avoid: onPath });
     if (g) ribbons.push(g);
   }
   const creekGeo = merge(ribbons);

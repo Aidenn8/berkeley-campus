@@ -30,16 +30,16 @@ interface Key {
 const KEYS: Key[] = [
   // Ambient (hemi) is kept low against the key light so sun and shade read apart; its sky colour is a soft
   // grey-blue by day (lavender-grey at golden hour) and the ground bounce warm, so shade is never cobalt.
-  { e: -90, zen: 0x08132e, hSun: 0x1e2b52, hAway: 0x1b274c, ground: 0x0e1019, glow: 0x000000, cloudLit: 0x1c1e2c, cloudShade: 0x111320, light: 0x000000, lightI: 0, hemiSky: 0x56648e, hemiGnd: 0x3a3430, hemiI: 0.68, hExp: 3.0, fogFar: 5500, disc: 0 },
-  { e: -18, zen: 0x08132e, hSun: 0x1f2c54, hAway: 0x1c284e, ground: 0x0f111b, glow: 0x000000, cloudLit: 0x1e202e, cloudShade: 0x121422, light: 0x000000, lightI: 0, hemiSky: 0x56648e, hemiGnd: 0x3a3430, hemiI: 0.68, hExp: 3.0, fogFar: 5500, disc: 0 },
-  { e: -11, zen: 0x0c1a40, hSun: 0x2e3a68, hAway: 0x22305a, ground: 0x12162a, glow: 0x1c1224, cloudLit: 0x34364e, cloudShade: 0x1a1d34, light: 0x000000, lightI: 0, hemiSky: 0x5c6a96, hemiGnd: 0x3c3430, hemiI: 0.72, hExp: 3.2, fogFar: 6500, disc: 0 },
-  { e: -6, zen: 0x182e66, hSun: 0x9a6a62, hAway: 0x3e4a7e, ground: 0x24263c, glow: 0x5c3036, cloudLit: 0x8a6c8c, cloudShade: 0x343458, light: 0x000000, lightI: 0, hemiSky: 0x7480b0, hemiGnd: 0x40383c, hemiI: 0.8, hExp: 3.6, fogFar: 9000, disc: 0 },
-  { e: -2.5, zen: 0x2a487e, hSun: 0xe68c58, hAway: 0x8a7ea2, ground: 0x4a3e4a, glow: 0xb85a2c, cloudLit: 0xf2a482, cloudShade: 0x6a5c80, light: 0xff7a40, lightI: 0.12, hemiSky: 0x9a98b8, hemiGnd: 0x584a46, hemiI: 1.05, hExp: 4.0, fogFar: 11000, disc: 6 },
-  { e: 0, zen: 0x3a5c96, hSun: 0xffa458, hAway: 0xc4a2b2, ground: 0x6a5852, glow: 0xff8c3c, cloudLit: 0xffbc8a, cloudShade: 0x8a7894, light: 0xff9550, lightI: 1.1, hemiSky: 0xa8a2b8, hemiGnd: 0x6a5848, hemiI: 1.0, hExp: 4.2, fogFar: 13000, disc: 10 },
-  { e: 3, zen: 0x4670ac, hSun: 0xffc27a, hAway: 0xd0bcc8, ground: 0x84786c, glow: 0xffa450, cloudLit: 0xffd8ae, cloudShade: 0x9c8ea8, light: 0xffb06a, lightI: 2.3, hemiSky: 0xb0aab8, hemiGnd: 0x7a6450, hemiI: 1.05, hExp: 4.8, fogFar: 14000, disc: 16 },
-  { e: 8, zen: 0x4a7abc, hSun: 0xf6dab4, hAway: 0xc8cadc, ground: 0x96948e, glow: 0xffc07c, cloudLit: 0xfff0dc, cloudShade: 0xa8a4bc, light: 0xffd2a0, lightI: 3.0, hemiSky: 0xb4b2be, hemiGnd: 0x86705a, hemiI: 1.05, hExp: 4.6, fogFar: 15000, disc: 22 },
-  { e: 20, zen: 0x3a74c4, hSun: 0xd4e2ee, hAway: 0xc2d4e6, ground: 0xa4b0b8, glow: 0xffe6c0, cloudLit: 0xffffff, cloudShade: 0xb2b0c8, light: 0xfff0dc, lightI: 3.5, hemiSky: 0xb4c0d0, hemiGnd: 0x8c7c62, hemiI: 0.95, hExp: 4.4, fogFar: 19000, disc: 30 },
-  { e: 90, zen: 0x3470c4, hSun: 0xcadef0, hAway: 0xbed6ee, ground: 0xa4b6c4, glow: 0xfff4de, cloudLit: 0xffffff, cloudShade: 0xb6b6cc, light: 0xfff6ea, lightI: 3.7, hemiSky: 0xb6c4d6, hemiGnd: 0x8e7e64, hemiI: 1.0, hExp: 5.0, fogFar: 20000, disc: 34 },
+  { e: -90, zen: 0x08132e, hSun: 0x1e2b52, hAway: 0x1b274c, ground: 0x0e1019, glow: 0x000000, cloudLit: 0x283046, cloudShade: 0x151a2a, light: 0x000000, lightI: 0, hemiSky: 0x56648e, hemiGnd: 0x3a3430, hemiI: 0.68, hExp: 3.0, fogFar: 5500, disc: 0 },
+  { e: -18, zen: 0x08132e, hSun: 0x1f2c54, hAway: 0x1c284e, ground: 0x0f111b, glow: 0x000000, cloudLit: 0x2a3248, cloudShade: 0x161b2c, light: 0x000000, lightI: 0, hemiSky: 0x56648e, hemiGnd: 0x3a3430, hemiI: 0.68, hExp: 3.0, fogFar: 5500, disc: 0 },
+  { e: -11, zen: 0x0b1c42, hSun: 0x2e3a68, hAway: 0x1d3a5c, ground: 0x12162a, glow: 0x1c1224, cloudLit: 0x323c56, cloudShade: 0x1a2036, light: 0x000000, lightI: 0, hemiSky: 0x5c6a96, hemiGnd: 0x3c3430, hemiI: 0.72, hExp: 3.2, fogFar: 6500, disc: 0 },
+  { e: -6, zen: 0x143a70, hSun: 0xb0745a, hAway: 0x2e6a82, ground: 0x1e2a3c, glow: 0x6a3a2a, cloudLit: 0x6a7894, cloudShade: 0x2c3a58, light: 0x000000, lightI: 0, hemiSky: 0x7480b0, hemiGnd: 0x40383c, hemiI: 0.8, hExp: 3.6, fogFar: 9000, disc: 0 },
+  { e: -2.5, zen: 0x22508c, hSun: 0xe68c58, hAway: 0x6a98a8, ground: 0x3e4450, glow: 0xb85a2c, cloudLit: 0xf2a482, cloudShade: 0x56607e, light: 0xff7a40, lightI: 0.12, hemiSky: 0x9a98b8, hemiGnd: 0x584a46, hemiI: 1.05, hExp: 4.0, fogFar: 11000, disc: 6 },
+  { e: 0, zen: 0x345e9c, hSun: 0xffa458, hAway: 0xdca69a, ground: 0x6a5852, glow: 0xff8c3c, cloudLit: 0xffbc8a, cloudShade: 0x8a7894, light: 0xff9550, lightI: 1.1, hemiSky: 0xa8a2b8, hemiGnd: 0x6a5848, hemiI: 1.0, hExp: 4.2, fogFar: 13000, disc: 10 },
+  { e: 3, zen: 0x4270b0, hSun: 0xffbc72, hAway: 0xdcbcb4, ground: 0x84786c, glow: 0xffa04a, cloudLit: 0xffd4a4, cloudShade: 0x9a8eb0, light: 0xffa85e, lightI: 2.3, hemiSky: 0x9ea2cc, hemiGnd: 0x7a6450, hemiI: 1.05, hExp: 4.0, fogFar: 14000, disc: 16 },
+  { e: 8, zen: 0x4678c0, hSun: 0xf8d2a2, hAway: 0xdcc6b6, ground: 0x96948e, glow: 0xffb870, cloudLit: 0xffe6c8, cloudShade: 0xa4a2c4, light: 0xffc68a, lightI: 3.0, hemiSky: 0xa8acd0, hemiGnd: 0x86705a, hemiI: 1.05, hExp: 4.2, fogFar: 15000, disc: 22 },
+  { e: 20, zen: 0x306ecc, hSun: 0xd4e2ee, hAway: 0xc2d4e6, ground: 0xa4b0b8, glow: 0xffe6c0, cloudLit: 0xffffff, cloudShade: 0xb2b0c8, light: 0xfff0dc, lightI: 3.5, hemiSky: 0xb4c0d0, hemiGnd: 0x8c7c62, hemiI: 0.95, hExp: 4.4, fogFar: 19000, disc: 30 },
+  { e: 90, zen: 0x2a68ce, hSun: 0xcadef0, hAway: 0xbed6ee, ground: 0xa4b6c4, glow: 0xfff4de, cloudLit: 0xffffff, cloudShade: 0xb6b6cc, light: 0xfff6ea, lightI: 3.7, hemiSky: 0xb6c4d6, hemiGnd: 0x8e7e64, hemiI: 1.0, hExp: 5.0, fogFar: 20000, disc: 34 },
 ];
 
 type ColorField = 'zen' | 'hSun' | 'hAway' | 'ground' | 'glow' | 'cloudLit' | 'cloudShade' | 'light' | 'hemiSky' | 'hemiGnd';
@@ -93,6 +93,69 @@ export function nightFromElevation(e: number): number {
 }
 
 // ------------------------------------------------------------------------------------------------
+// Colour script: the final grade per time of day (split toning in display space, applied by the post pass). Dark
+// tones are multiplied by `shadow`, light ones by `high`; both are normalised to unit luminance so the grade
+// moves hue, not exposure. Afternoon keys by sun elevation; mornings blend toward their own key above the horizon.
+
+export interface Grade { shadow: [number, number, number]; high: [number, number, number]; sat: number; contrast: number }
+
+interface GradeKey { e: number; shadow: [number, number, number]; high: [number, number, number]; sat: number; contrast: number }
+
+const GRADE_KEYS: GradeKey[] = [
+  // Night: moonlit blue darks, lamps and windows kept warm.
+  { e: -12, shadow: [0.88, 0.97, 1.16], high: [1.04, 1.0, 0.95], sat: 1.04, contrast: 0.12 },
+  // Blue hour: teal darks against sodium lamps.
+  { e: -4, shadow: [0.85, 0.98, 1.15], high: [1.06, 0.99, 0.9], sat: 1.1, contrast: 0.12 },
+  // Sunset and golden hour: amber key, blue-violet shade.
+  { e: 0, shadow: [0.92, 0.93, 1.14], high: [1.08, 0.99, 0.86], sat: 1.12, contrast: 0.13 },
+  { e: 5, shadow: [0.93, 0.94, 1.12], high: [1.08, 1.0, 0.86], sat: 1.14, contrast: 0.13 },
+  // Afternoon, then a neutral, saturated noon.
+  { e: 14, shadow: [0.99, 0.99, 1.03], high: [1.03, 1.0, 0.95], sat: 1.09, contrast: 0.12 },
+  { e: 28, shadow: [1.0, 1.0, 1.0], high: [1.0, 1.0, 1.0], sat: 1.1, contrast: 0.12 },
+];
+/** Morning (sun in the east, above the horizon): cool mint shade, pale clean light. */
+const GRADE_MORNING: GradeKey = { e: 0, shadow: [0.94, 1.04, 1.02], high: [1.03, 1.01, 0.95], sat: 1.06, contrast: 0.11 };
+
+export function makeGrade(): Grade {
+  return { shadow: [1, 1, 1], high: [1, 1, 1], sat: 1.06, contrast: 0.12 };
+}
+
+function unitLum(c: [number, number, number]): void {
+  const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  c[0] /= l; c[1] /= l; c[2] /= l;
+}
+
+/**
+ * The grade for a sun elevation (degrees); `morning` 0..1 (1 when the sun is in the eastern half of the sky).
+ * Continuous in both, so time changes never pop.
+ */
+export function gradeAt(e: number, morning: number, out: Grade): Grade {
+  const K = GRADE_KEYS;
+  let i = 0;
+  while (i < K.length - 2 && e > K[i + 1].e) i++;
+  const a = K[i], b = K[i + 1];
+  let t = Math.min(1, Math.max(0, (e - a.e) / (b.e - a.e)));
+  t = t * t * (3 - 2 * t);
+  // The morning key takes over once the sun clears the horizon, fully from 6 degrees up to late morning.
+  const m = Math.min(1, Math.max(0, morning)) * smoothstep(0, 6, e) * (1 - smoothstep(24, 34, e));
+  for (let k = 0; k < 3; k++) {
+    out.shadow[k] = (a.shadow[k] + (b.shadow[k] - a.shadow[k]) * t) * (1 - m) + GRADE_MORNING.shadow[k] * m;
+    out.high[k] = (a.high[k] + (b.high[k] - a.high[k]) * t) * (1 - m) + GRADE_MORNING.high[k] * m;
+  }
+  out.sat = (a.sat + (b.sat - a.sat) * t) * (1 - m) + GRADE_MORNING.sat * m;
+  out.contrast = (a.contrast + (b.contrast - a.contrast) * t) * (1 - m) + GRADE_MORNING.contrast * m;
+  unitLum(out.shadow);
+  unitLum(out.high);
+  return out;
+}
+
+/**
+ * The grade for the current time, kept by the env system each frame and read by the post pass (one shared
+ * object, so neither needs a handle on the other).
+ */
+export const currentGrade: Grade = makeGrade();
+
+// ------------------------------------------------------------------------------------------------
 // Aerial-perspective fog. Replaces three's linear fog curve with an exponential one driven by the same
 // fogNear / fogFar (95% at fogFar), so built-in and custom materials agree. Custom shaders can include
 // ENV_FOG_GLSL and call envFogFactor(viewDepth, uFogNear, uFogFar).
@@ -133,14 +196,16 @@ export function patchFogChunk(): void {
 
 // ------------------------------------------------------------------------------------------------
 // Far shadow cascade. When two directional lights cast shadows, the second is the key light's far cascade: it
-// adds no light of its own (black), and the key light reads its shadow map wherever a point is outside the near
-// box (blending over the near box's last 8%). Patched into the shared chunk, so every lit material follows; with a
+// adds no light of its own (black, and its BRDF is skipped: one lighting evaluation per fragment instead of two),
+// and the key light reads its shadow map wherever a point is outside the near box (blending over the near box's
+// last 8%). Patched into the shared chunk, so every lit material follows; with a
 // single shadow-casting light (medium tier) the chunk compiles exactly as before.
 
 export const FAR_SHADOW_FROM = `		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
 		directionalLightShadow = directionalLightShadows[ i ];
 		directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
-		#endif`;
+		#endif
+		RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );`;
 
 export const FAR_SHADOW_TO = `		#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1 && UNROLLED_LOOP_INDEX == 0
 		if ( directLight.visible && receiveShadow ) {
@@ -151,11 +216,15 @@ export const FAR_SHADOW_TO = `		#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SH
 			float shFar = inNear < 1.0 ? getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, directionalLightShadows[ 1 ].shadowIntensity, directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] ) : 1.0;
 			directLight.color *= mix( shFar, shNear, inNear );
 		}
+		RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 		#elif defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1 && UNROLLED_LOOP_INDEX == 1
-		directLight.color = vec3( 0.0 );
+		// the far cascade's light is black: no light of its own, so no BRDF to evaluate for it
 		#elif defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
 		directionalLightShadow = directionalLightShadows[ i ];
 		directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+		RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+		#else
+		RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 		#endif`;
 
 let farPatched = false;
@@ -166,6 +235,50 @@ export function patchFarShadowChunk(): boolean {
   if (!src.includes(FAR_SHADOW_FROM)) return false;
   THREE.ShaderChunk.lights_fragment_begin = src.replace(FAR_SHADOW_FROM, FAR_SHADOW_TO);
   farPatched = true;
+  return true;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Soft shadow taps. three's PCF lookup places its five taps on a Vogel disk turned per pixel, computing each tap's
+// point with its own sqrt, cos and sin (five of each, per shadow lookup, on every lit fragment). The disk is fixed;
+// only the turn varies, so the five points are constants here and the turn is one cos/sin pair: same taps, same
+// shadows, a fraction of the arithmetic.
+
+export const VOGEL_FROM = `				shadow = (
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 0, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 1, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 2, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 3, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 4, 5, phi ) * radius, shadowCoord.z ) )
+				) * 0.2;`;
+
+/** The five Vogel disk points (index i of 5: radius sqrt((i + 0.5) / 5), angle i x the golden angle). */
+const VOGEL5 = [
+  'vec2(0.316227766, 0.000000000)',
+  'vec2(-0.403873568, 0.369981272)',
+  'vec2(0.061819323, -0.704399298)',
+  'vec2(0.509056474, 0.663974026)',
+  'vec2(-0.934181237, -0.165243507)',
+];
+
+export const VOGEL_TO = `				vec2 vgCS = vec2( cos( phi ), sin( phi ) );
+				mat2 vgR = mat2( vgCS.x, vgCS.y, - vgCS.y, vgCS.x );
+				shadow = (
+					texture( shadowMap, vec3( shadowCoord.xy + ( vgR * ${VOGEL5[0]} ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + ( vgR * ${VOGEL5[1]} ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + ( vgR * ${VOGEL5[2]} ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + ( vgR * ${VOGEL5[3]} ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + ( vgR * ${VOGEL5[4]} ) * radius, shadowCoord.z ) )
+				) * 0.2;`;
+
+let vogelPatched = false;
+/** Installs the constant-disk shadow taps in three's shadow chunk. Returns false if the chunk didn't match. */
+export function patchShadowTaps(): boolean {
+  if (vogelPatched) return true;
+  const src = THREE.ShaderChunk.shadowmap_pars_fragment;
+  if (!src.includes(VOGEL_FROM)) return false;
+  THREE.ShaderChunk.shadowmap_pars_fragment = src.replace(VOGEL_FROM, VOGEL_TO);
+  vogelPatched = true;
   return true;
 }
 
@@ -228,11 +341,14 @@ const MOON_LIGHT = new THREE.Color().setHex(0xa8bcff);
 const NIGHT_LIGHT = new THREE.Color().setHex(0x8494c8);
 const MOON_TINT = new THREE.Color().setHex(0xe6ecff);
 /** Sodium-orange skyglow over the Bay Area at night (linear). */
-const CITY_GLOW = new THREE.Color().setRGB(0.055, 0.026, 0.01);
+const CITY_GLOW = new THREE.Color().setRGB(0.05, 0.028, 0.016);
+/** Morning sky light: a cool mint-grey (linear). */
+const MORNING_SKY = new THREE.Color().setHex(0xa6c8c4);
 
 export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number }): EnvSystem {
   patchFogChunk();
   patchFarShadowChunk();
+  patchShadowTaps();
   const uniforms: EngineEnvUniforms = {
     uTime: { value: 0 },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -362,10 +478,13 @@ export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number
     sun.intensity = keyI;
     sun.shadow.intensity = 0.55 + 0.45 * wSun;
 
-    hemi.color.copy(pal.hemiSky);
+    // Colour script: the grade for this time, and in the morning a cooler, mint-leaning sky light.
+    const morning = env.hours < 14 ? 1 - smoothstep(10.5, 12.5, env.hours) : 0;
+    gradeAt(e, morning, currentGrade);
+    hemi.color.copy(pal.hemiSky).lerp(MORNING_SKY, 0.45 * morning * smoothstep(1, 8, e) * (1 - smoothstep(22, 32, e)));
     hemi.groundColor.copy(pal.hemiGnd);
     hemi.intensity = pal.hemiI;
-    uniforms.uAmbient.value.copy(pal.hemiSky).multiplyScalar(pal.hemiI);
+    uniforms.uAmbient.value.copy(hemi.color).multiplyScalar(pal.hemiI);
 
     // Sky uniforms.
     const su = sky.uniforms;
@@ -510,6 +629,7 @@ export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number
   const envKey = [NaN, NaN, NaN, NaN];
   let envAt = -1e9;
   function updateEnvMap(renderer: THREE.WebGLRenderer, nowMs: number) {
+    sky.bakeClouds(renderer);
     const k0 = Math.round(sunElev), k1 = Math.round(env.night * 20), k2 = Math.round(moonElevation / 5), k3 = Math.round(sunAz / 5);
     if ((k0 === envKey[0] && k1 === envKey[1] && k2 === envKey[2] && k3 === envKey[3]) || nowMs - envAt < 1000) return;
     envKey[0] = k0; envKey[1] = k1; envKey[2] = k2; envKey[3] = k3;
@@ -532,7 +652,7 @@ export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number
     update,
     applyTier,
     updateEnvMap,
-    invalidateEnvMap() { envKey.fill(NaN); envAt = -1e9; },
+    invalidateEnvMap() { envKey.fill(NaN); envAt = -1e9; sky.invalidateClouds(); },
     get moonElevation() { return moonElevation; },
     dispose() {
       envTarget?.dispose();

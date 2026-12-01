@@ -26,3 +26,22 @@ describe('landmark title shots', () => {
     for (const v of [...p.pos, ...p.look]) expect(Number.isFinite(v)).toBe(true);
   });
 });
+
+import { GOLDEN_HOURS, goldenFlyovers } from './landmarkShots';
+
+describe('golden-hour flyovers', () => {
+  it('has the Glade and Big C moves at golden hour, each starting and ending above the ground', () => {
+    const w = makeStubWorld();
+    const fl = goldenFlyovers(w);
+    expect(fl.map((f) => f.id)).toEqual(['glade-campanile', 'bigc-bay']);
+    const p = { pos: [0, 0, 0] as [number, number, number], look: [0, 0, 0] as [number, number, number] };
+    for (const f of fl) {
+      expect(f.hours).toBe(GOLDEN_HOURS);
+      for (let t = 0; t <= f.shot.duration; t += 0.5) {
+        f.shot.pose(t, p);
+        expect(p.pos.every(Number.isFinite)).toBe(true);
+        expect(p.pos[1]).toBeGreaterThan(w.heightAt(p.pos[0], p.pos[2]));
+      }
+    }
+  });
+});

@@ -21,6 +21,7 @@ import { startTraffic } from './traffic';
 import type { TrafficView } from './traffic/types';
 import { createStreets } from './world/streets';
 import { createLandmarkCover } from './world/landmarkCover';
+import { indexStaticMeshes } from './world/indexGeometry';
 import { bindCharacterNightLight, createCharacter, loadLook, mountCustomizer, saveLook } from './character';
 import { createSharedUniforms } from './world/uniforms';
 import { settingsStore } from './game/save';
@@ -67,6 +68,8 @@ async function buildView(engine: Engine, world: World, step: (label: string, f: 
   const view = await buildWorld(engine, world, mats);
   await step('Raising the landmarks', 0.6);
   const lms = await buildLandmarks(engine, world, mats);
+  // The landmarks' merged soups drawn indexed (shared corners shade once; same triangles).
+  indexStaticMeshes(lms.group);
   view.addLightPools(lms.lamps.map((p) => ({ x: p.x, z: p.z })));
   // The ground the landmarks pave (Upper Sproul, Sather Gate, the esplanade...): no lawn dressing on it.
   const cover = createLandmarkCover(lms.group, view.heightAt);

@@ -10,7 +10,7 @@ import { MAT, PART, ROOF, type Building, type MeshChunk, type World } from '../d
 import { buildingSeed, floorHeight, splitShell } from './shellFilter';
 import { hash1, HAZE_FOG_FRAGMENT, HAZE_GLSL, linearRGB, NOISE_GLSL } from './glsl';
 import { noiseLatticeTexture, TEX_NOISE_SWAP_GLSL } from './noiseTex';
-import { facadeStyleGlsl, wallRunRanges } from './buildingDetail';
+import { facadeDepthGlsl, facadeStyleGlsl, wallRunRanges } from './buildingDetail';
 import type { SharedUniforms } from './uniforms';
 import { linesByBuilding, shopMask, type FrontLine } from './shopfronts';
 import type { HouseChunk, HousePlans } from './houses';
@@ -66,6 +66,7 @@ vWNormal = normalize(mat3(modelMatrix) * objectNormal);
 const FACADE_FRAG_PARS = /* glsl */ `
 uniform float uNight;
 uniform float uLitFrac;
+uniform vec3 uSunDirF;
 uniform sampler2D uLampMap;
 uniform vec4 uLampRect;
 varying vec2 vFacade;
@@ -88,6 +89,8 @@ float gRough = -1.0;
 float gWinY = 0.5;
 float gBlind = 2.0;
 float gSharp = 0.0;
+/** Sky reflection kept on the glass (less where the reveal's shadow falls or the pane is seen past a jamb). */
+float gRefl = 1.0;
 float band(float x, float a, float b, float aa) {
   return smoothstep(a - aa, a + aa, x) * (1.0 - smoothstep(b - aa, b + aa, x));
 }
@@ -108,6 +111,7 @@ const FACADE_FRAG = /* glsl */ `
     // Generated from FACADE_STYLES, which the close-up detail (buildingDetail.ts) lines its frames up with.
     float bay = 3.4, ww = 0.42, wb = 0.30, wt = 0.80, plinth = 0.5, corn = 0.45, edge = 0.16;
     ${facadeStyleGlsl()}
+    ${facadeDepthGlsl()}
     bay *= 0.9 + 0.22 * fract(seed * 7.13);
     float fu = u / bay, fv = v / fh;
     float cu = floor(fu), cv = floor(fv);
@@ -137,12 +141,61 @@ const FACADE_FRAG = /* glsl */ `
     float win = inX * inY * zone * (1.0 - blank);
     float avg = ww * (wt - wb) * zone * (1.0 - 0.16 * step(2.5, m) * step(m, 3.5));
     float fade = smoothstep(0.08, 0.22, px / bay);
+    // Inset windows: the glass sits \`dep\` behind the wall face. Trace the eye ray to the glass plane: where it
+    // lands outside the opening the eye sees a reveal (jamb, head soffit or sill) instead, lit by its own facing;
+    // the sun's ray from the glass back out tells where the head and jamb shade the pane.
+    float rev = 0.0;
+    vec3 revCol = vec3(0.0);
+    float paneShade = 0.0;
+    vec3 sunW = normalize(uSunDirF);
+    if (dep > 0.0 && win > 0.0 && fade < 0.999) {
+      vec3 Tw = vec3(-wn.z, 0.0, wn.x); // direction of increasing u on the baked shells
+      vec3 Vw = normalize(cameraPosition - vWPos);
+      vec3 vt = vec3(dot(Vw, Tw), Vw.y, max(dot(Vw, wn), 0.03));
+      float hwM = hw * bay, hM = (wt - wb) * fh;
+      vec2 l = vec2((xu - 0.5) * bay, (yv - wb) * fh);
+      vec2 g = l - vt.xy / vt.z * dep;
+      float aaM = max(px, 0.004);
+      float inG = band(g.x, -hwM, hwM, aaM) * band(g.y, 0.0, hM, aaM);
+      rev = (1.0 - inG) * (1.0 - fade);
+      // Which face: the head soffit (seen from below), the sill, or the far jamb.
+      float overT = max(g.y - hM, 0.0), underB = max(-g.y, 0.0), offL = max(-hwM - g.x, 0.0), offR = max(g.x - hwM, 0.0);
+      vec3 nr = -Tw;
+      float best = offR;
+      if (offL > best) { nr = Tw; best = offL; }
+      if (underB > best) { nr = vec3(0.0, 1.0, 0.0); best = underB; }
+      if (overT > best) { nr = vec3(0.0, -1.0, 0.0); }
+      float sunK = smoothstep(-0.05, 0.25, sunW.y);
+      float kWall = 0.5 + 0.9 * max(dot(wn, sunW), 0.0) * sunK;
+      float kRev = 0.5 + 0.9 * max(dot(nr, sunW), 0.0) * sunK;
+      // Reveals are a shade darker toward the glass (less sky reaches in), the soffit darkest.
+      float depthAO = nr.y < -0.5 ? 0.55 : 0.76;
+      revCol = clamp(kRev / kWall, 0.3, 1.1) * depthAO * vec3(1.0);
+      // Shadow the head and jamb throw on the pane (sun on this wall only).
+      vec3 Lt = vec3(dot(sunW, Tw), sunW.y, dot(sunW, wn));
+      if (Lt.z > 0.03) {
+        vec2 sp = clamp(g, vec2(-hwM, 0.0), vec2(hwM, hM)) + Lt.xy / Lt.z * dep;
+        paneShade = (1.0 - band(sp.x, -hwM, hwM, aaM) * band(sp.y, -1.0, hM, aaM)) * sunK * inG * (1.0 - fade);
+      }
+      // From here on the window is shaded at the point where the eye meets the glass.
+      xu = g.x / bay + 0.5;
+      yv = g.y / fh + wb;
+    }
     // Mullions and transoms (divided lights on older buildings), recess shadow at the head.
     float mull = 0.0;
     if (m < 1.5 || m > 4.5) {
       mull = max(1.0 - smoothstep(0.0, 0.035 + aaU, abs(xu - 0.5)), 1.0 - smoothstep(0.0, 0.03 + aaV, abs(yv - (wb + (wt - wb) * 0.68))));
     } else if (m > 3.5 && m < 4.5) {
       mull = 1.0 - smoothstep(0.0, 0.05 + aaU, min(xu, 1.0 - xu));
+    } else {
+      // Concrete and stucco: a centre mullion (sliders, pivot pairs); none in the narrow brutalist slots.
+      mull = (1.0 - smoothstep(0.0, 0.025 + aaU, abs(xu - 0.5))) * (1.0 - brut);
+    }
+    if (dep > 0.0) {
+      // The sash frame round the glass (about 6 cm), on the glass plane.
+      float sw = 0.06 / bay, sh = 0.06 / fh;
+      float sash = 1.0 - band(xu, 0.5 - hw + sw, 0.5 + hw - sw, aaU) * band(yv, wb + sh, wt - sh, aaV);
+      mull = max(mull, sash);
     }
     mull *= 1.0 - fade;
     float lit = smoothstep(cellH - 0.015, cellH + 0.015, uLitFrac * (0.6 + 0.8 * fract(seed * 3.7)));
@@ -171,6 +224,13 @@ const FACADE_FRAG = /* glsl */ `
       wall *= 1.0 - 0.1 * slab;
     }
     float fineFade = 1.0 - smoothstep(0.02, 0.06, px);
+    if (((m > 2.5 && m < 3.5) || m > 5.5 || (m > 0.5 && m < 1.5)) && wh > 1.6 * fh) {
+      // String course at the first floor line, for the distance (near the camera building detail draws it, with
+      // a real shadow under it).
+      float aM = fwidth(v);
+      float far = smoothstep(0.03, 0.08, px);
+      wall *= mix(1.0, 1.06, band(v, fh - 0.16, fh + 0.04, aM) * far) * mix(1.0, 0.84, band(v, fh - 0.36, fh - 0.16, aM) * far);
+    }
     if (m > 0.5 && m < 1.5) {
       // Coursing (77 mm) with staggered head joints, faded out while a course still spans 3+ pixels (finer
       // lines beat against the pixel grid into moire stripes).
@@ -208,6 +268,7 @@ const FACADE_FRAG = /* glsl */ `
     // Render and stone grain near the camera.
     if (m > 1.5 && m < 3.5 || m < 0.5) wall *= 1.0 + (wNoise(vec2(u, v) * 9.0 + seed) - 0.5) * 0.08 * fineFade;
     vec3 glass = (m > 3.5 && m < 4.5) ? vec3(0.035, 0.06, 0.07) : vec3(0.03, 0.036, 0.045);
+    glass *= 1.0 - 0.3 * brut;
     glass *= 0.75 + 0.5 * cellH;
     if (fade < 1.0 && win > 0.0) {
       // Behind the glass: a room a little lighter low down, curtains drawn to the sides in some windows (not on
@@ -218,7 +279,7 @@ const FACADE_FRAG = /* glsl */ `
       float sx = pu * wM, sy = gWinY * hM;
       vec3 room = glass * (1.0 + 0.6 * (1.0 - gWinY) * fract(cellH * 13.0));
       float h3 = wHash12(vec2(cu, cv) + seed * 31.0 + 5.0);
-      if (h3 < 0.34 && (m < 3.5 || m > 4.5)) {
+      if (h3 < 0.34 && (m < 3.5 || m > 4.5) && brut < 0.5) {
         float cw = 0.12 + 0.2 * fract(h3 * 37.0);
         float cur = 1.0 - smoothstep(cw - 0.015, cw + 0.015, min(pu, 1.0 - pu));
         vec3 cc = mix(vec3(0.62, 0.56, 0.45), vec3(0.5, 0.2, 0.15), step(0.6, fract(h3 * 11.0)));
@@ -232,9 +293,15 @@ const FACADE_FRAG = /* glsl */ `
       room *= 1.0 - 0.6 * rev;
       glass = mix(glass, room, 1.0 - fade);
     }
-    vec3 frame = (m < 0.5) ? vec3(0.32, 0.30, 0.27) : (m > 3.5 && m < 4.5) ? vec3(0.16, 0.17, 0.18) : vec3(0.75, 0.73, 0.68);
+    vec3 frame = (m < 0.5) ? vec3(0.32, 0.30, 0.27) : (m > 1.5 && m < 2.5) || (m > 3.5 && m < 4.5) ? vec3(0.16, 0.17, 0.18) : vec3(0.75, 0.73, 0.68);
+    frame *= 1.0 - 0.55 * paneShade;
     vec3 winCol = mix(glass, frame, mull * win);
     diffuseColor.rgb = mix(wall, winCol, max(gWin, mull * win * (1.0 - fade)));
+    // The reveal: wall render seen at its own angle, in place of the glass.
+    diffuseColor.rgb = mix(diffuseColor.rgb, wall * revCol, rev * win);
+    gWin *= 1.0 - rev * win;
+    gLit *= 1.0 - rev * win;
+    gRefl = 1.0 - 0.35 * paneShade;
 #ifdef FACADE_SHOP
     if (shopIn > 0.5) {
       float top = vShop.z, su = u - vShop.x;
@@ -323,10 +390,12 @@ roughnessFactor = mix(roughnessFactor, 0.1, gWin);
 const FACADE_EMIT = /* glsl */ `
 #include <emissivemap_fragment>
 {
-  // Warm interior light (a few cooler office panes), dim enough that lamps and landmarks stay the focus.
+  // Interior light, dim enough that lamps and landmarks stay the focus, and varied from pane to pane: amber lamps,
+  // warm-white ceilings, some cool office panes and the odd coloured one (a TV, a string of lights).
   vec3 warm = mix(vec3(1.0, 0.56, 0.26), vec3(1.0, 0.7, 0.42), gTint);
-  vec3 cool = vec3(0.85, 0.88, 0.95);
-  vec3 lc = mix(warm, cool, step(0.9, fract(gTint * 7.0)) * 0.7);
+  float wk = fract(gTint * 7.0);
+  vec3 lc = wk < 0.45 ? warm : wk < 0.78 ? vec3(1.0, 0.84, 0.64) : wk < 0.93 ? vec3(0.8, 0.87, 1.0)
+    : mix(vec3(0.55, 0.62, 1.0), vec3(1.0, 0.5, 0.62), step(0.965, wk));
   // Inside a pane: ceiling light makes the head brighter; some windows have a blind drawn part way, glowing
   // dimly through. Both fade out with the window detail.
   float paneK = (0.72 + 0.4 * gWinY) * mix(1.0, 0.28, step(gBlind, gWinY));
@@ -342,7 +411,7 @@ const FACADE_EMIT = /* glsl */ `
     float ndv = clamp(dot(nG, vV), 0.0, 1.0);
     float fres = 0.16 + 0.84 * pow(1.0 - ndv, 4.0);
     vec3 refl = getIBLRadiance(vV, nG, 0.04);
-    totalEmissiveRadiance += refl * fres * gWin * ${GLASS_REFLECT.toFixed(2)};
+    totalEmissiveRadiance += refl * fres * gWin * gRefl * ${GLASS_REFLECT.toFixed(2)};
   }
   #endif
   // Street-lamp light washing the lower walls.
@@ -368,6 +437,7 @@ export function facadeMaterial(shared: SharedUniforms, haze = false, seg = false
     s.uniforms.uHazeCapFar = shared.uHazeCapSet;
     s.uniforms.uHazeStretch = shared.uHazeStretch;
     s.uniforms.uLitFrac = shared.uLitFrac;
+    s.uniforms.uSunDirF = shared.env.uSunDir;
     s.uniforms.uLampMap = shared.uLampMap;
     s.uniforms.uLampRect = shared.uLampRect;
     s.vertexShader = s.vertexShader
@@ -382,36 +452,43 @@ export function facadeMaterial(shared: SharedUniforms, haze = false, seg = false
     if (haze) f = f.replace('#include <fog_fragment>', HAZE_FOG_FRAGMENT);
     s.fragmentShader = f;
   };
-  mat.customProgramCacheKey = () => (haze ? 'facade-haze-v4' : seg ? (shop ? 'facade-seg-shop-v4' : 'facade-seg-v4') : 'facade-v4');
+  mat.customProgramCacheKey = () => (haze ? 'facade-haze-v5' : seg ? (shop ? 'facade-seg-shop-v5' : 'facade-seg-v5') : 'facade-v5');
   return mat;
 }
 
 // ------------------------------------------------------------------------------------------------
 
 /** Painted-wall palette for unnamed stucco / generic buildings (Southside and North Side apartments, houses). */
-const RESIDENTIAL = [0xe8dcc3, 0xefe9dc, 0xd6bd96, 0xcdb891, 0xb9c0a6, 0xb2bcc0, 0xd9a98f, 0xe3cf98, 0xcac6bd, 0xc99482, 0xf2efe6, 0xa7b4a1];
+const RESIDENTIAL = [
+  0xe8dcc3, 0xefe9dc, 0xd6bd96, 0xb9c0a6, 0xb2bcc0, 0xd9a98f, 0xe3cf98, 0xc99482, 0xf2efe6, 0xa7b4a1,
+  0xe9d39a, 0xadc6d4, 0xbfd6bd, 0xe2ab8f, 0xf0d6ae, 0x93ab98, 0xc4806a, 0xd5c2d8, 0x8fa9b8, 0xe6c46e,
+];
 
 /** Wall colour for a building: the baked colour, nudged toward a painted palette on ordinary buildings. */
 export function wallColorFor(b: Pick<Building, 'name' | 'mat' | 'wallColor'>, seed: number): [number, number, number] {
   const base = linearRGB(b.wallColor);
   if (b.name || (b.mat !== MAT.stucco && b.mat !== MAT.generic)) return base;
-  if (hash1(Math.floor(seed * 1e7) + 91) > 0.75) return base;
+  if (hash1(Math.floor(seed * 1e7) + 91) > 0.88) return base;
   const pick = linearRGB(RESIDENTIAL[Math.floor(hash1(Math.floor(seed * 1e7) + 57) * RESIDENTIAL.length)]);
-  return [base[0] * 0.3 + pick[0] * 0.7, base[1] * 0.3 + pick[1] * 0.7, base[2] * 0.3 + pick[2] * 0.7];
+  return [base[0] * 0.2 + pick[0] * 0.8, base[1] * 0.2 + pick[1] * 0.8, base[2] * 0.2 + pick[2] * 0.8];
 }
 
 /**
  * Painted stucco over the shops (Telegraph, Durant, Euclid): brighter paint than the plain apartments, as the
  * commercial blocks there are. Named, brick, granite, concrete and glass buildings keep their colour.
  */
-const SHOP_STREET = [0xc8735a, 0xd9a441, 0x5e9a96, 0x9bb07f, 0x7896b5, 0x9a6a86, 0xeadbb8, 0xb25a45, 0xa9cdb8, 0xe39d80, 0xf0e2c4, 0xd7c27a];
+const SHOP_STREET = [
+  0xd99a3a, 0x3f8f8c, 0xe07a5f, 0xf1e3c2, 0xb5523b, 0x8fae7d, 0x6f93b8, 0xd8b545, 0x8a5a7a, 0x9ed2bd,
+  0xeb9a7c, 0xf2d98a, 0xa83a32, 0x7fa98a, 0xc9a26b, 0x6a87a6,
+];
 
-export function shopStreetColor(b: Pick<Building, 'name' | 'mat' | 'wallColor'>, seed: number): [number, number, number] {
-  if (b.name || (b.mat !== MAT.stucco && b.mat !== MAT.generic)) return wallColorFor(b, seed);
-  if (hash1(Math.floor(seed * 1e7) + 211) > 0.8) return wallColorFor(b, seed);
+/** Telegraph-style paint: ochres, teals, corals, creams. Named stucco shop blocks (Moe's Books) are painted too. */
+export function shopStreetColor(b: Pick<Building, 'name' | 'mat' | 'wallColor'> & { landmark?: unknown }, seed: number): [number, number, number] {
+  if (b.landmark || (b.mat !== MAT.stucco && b.mat !== MAT.generic)) return wallColorFor(b, seed);
+  if (hash1(Math.floor(seed * 1e7) + 211) > 0.92) return wallColorFor(b, seed);
   const base = linearRGB(b.wallColor);
   const pick = linearRGB(SHOP_STREET[Math.floor(hash1(Math.floor(seed * 1e7) + 223) * SHOP_STREET.length)]);
-  return [base[0] * 0.15 + pick[0] * 0.85, base[1] * 0.15 + pick[1] * 0.85, base[2] * 0.15 + pick[2] * 0.85];
+  return [base[0] * 0.1 + pick[0] * 0.9, base[1] * 0.1 + pick[1] * 0.9, base[2] * 0.1 + pick[2] * 0.9];
 }
 
 /** Per-building colour jitter so neighbours with the same base colour still read as separate buildings. */

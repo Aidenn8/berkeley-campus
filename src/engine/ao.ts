@@ -102,10 +102,15 @@ void main() {
   // Far away a person is a few pixels and halos don't read, while colonnades and deep reveals should: the thickness
   // allowance grows with distance.
   float thickFar = ${AO_THICK_FAR.toFixed(2)} + 0.035 * -z;
+  // Spiral: sample i turns by 7 full turns / N from the last (angle (i + jit) / N x 7 turns + jit turns), so the
+  // direction is stepped by a fixed rotation instead of a cos and sin per sample.
+  const float STEP = 7.0 * 6.2831853 / float(N);
+  vec2 dir = vec2(cos(jit * (STEP + 6.2831853)), sin(jit * (STEP + 6.2831853)));
+  const vec2 ROT = vec2(cos(STEP), sin(STEP));
   for (int i = 0; i < N; i++) {
     float a = (float(i) + jit) / float(N);
-    float ang = a * 7.0 * 6.2831853 + jit * 6.2831853;
-    vec2 suv = snapUv(uv0 + vec2(cos(ang), sin(ang)) * (rPx * (0.15 + 0.85 * a)) * halfTexel);
+    vec2 suv = snapUv(uv0 + dir * (rPx * (0.15 + 0.85 * a)) * halfTexel);
+    dir = vec2(dir.x * ROT.x - dir.y * ROT.y, dir.x * ROT.y + dir.y * ROT.x);
     vec3 Q = viewPos(suv, viewZ(suv));
     vec3 v = Q - P;
     float vv = dot(v, v);

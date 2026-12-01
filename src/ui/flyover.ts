@@ -58,20 +58,54 @@ function roofGrid(world: World) {
   };
 }
 
-type Path = (t: number, out: CamPose) => void;
+export type Path = (t: number, out: CamPose) => void;
+
+/** Height (m) a camera must clear at (x, z): ground, roofs and tree crowns. */
+export function clearanceMap(world: World): (x: number, z: number) => number {
+  const roofs = roofGrid(world);
+  return (x, z) => Math.max(world.heightAt(x, z), roofs(x, z));
+}
 
 /** Raises a whole path by one constant so every sampled camera position clears ground and roofs. */
-function lifted(path: Path, duration: number, clearAt: (x: number, z: number) => number): Path {
+export function lifted(path: Path, duration: number, clearAt: (x: number, z: number) => number, clearance = CLEARANCE): Path {
   const p: CamPose = { pos: [0, 0, 0], look: [0, 0, 0] };
   let lift = 0;
   const n = 96;
   for (let i = 0; i <= n; i++) {
     path((duration * i) / n, p);
-    lift = Math.max(lift, clearAt(p.pos[0], p.pos[2]) + CLEARANCE - p.pos[1]);
+    lift = Math.max(lift, clearAt(p.pos[0], p.pos[2]) + clearance - p.pos[1]);
   }
   return (t, out) => {
     path(t, out);
     out.pos[1] += lift;
+  };
+}
+
+/**
+ * Like `lifted`, but each moment is raised only as much as the ground and roofs near it in time need (eased in
+ * and out at `rate` m/s), so a low move stays low where it can (over a lawn) and rises over a roofline.
+ */
+export function liftedLocal(path: Path, duration: number, clearAt: (x: number, z: number) => number, clearance = CLEARANCE, rate = 5): Path {
+  const p: CamPose = { pos: [0, 0, 0], look: [0, 0, 0] };
+  const n = 160;
+  const need = new Float32Array(n + 1);
+  for (let i = 0; i <= n; i++) {
+    path((duration * i) / n, p);
+    need[i] = Math.max(0, clearAt(p.pos[0], p.pos[2]) + clearance - p.pos[1]);
+  }
+  // Dilate with a cone: a later or earlier obstacle starts lifting the camera ahead of time.
+  const lift = new Float32Array(n + 1);
+  const dt = duration / n;
+  for (let i = 0; i <= n; i++) {
+    let m = 0;
+    for (let j = 0; j <= n; j++) m = Math.max(m, need[j] - rate * Math.abs(i - j) * dt);
+    lift[i] = m;
+  }
+  return (t, out) => {
+    path(t, out);
+    const f = Math.min(n, Math.max(0, (t / duration) * n));
+    const i = Math.min(n - 1, Math.floor(f)), k = f - i;
+    out.pos[1] += lift[i] + (lift[i + 1] - lift[i]) * k;
   };
 }
 

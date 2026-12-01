@@ -21,7 +21,7 @@
  */
 import type { Crossing, RoadEdge, RoadNode, Shop, World } from '../../data/types';
 import type { TrafficShared } from '../types';
-import { EK, PathCache, RoadIndex, buildWalkGraph, inPlace, lastExpanded, type WalkGraph } from './graph';
+import { EK, PathCache, RoadIndex, buildWalkGraph, inPlace, lastExpanded, pointInRing, type WalkGraph } from './graph';
 import { mulberry32, range, type Rng } from './rng';
 import { capacityFor, crowdFraction, doorSurge, isWeekend, ZONE, ZONES, ZONE_DENSITY, zoneActivity } from './schedule';
 import { institutional } from '../../world/houses';
@@ -86,6 +86,11 @@ export interface StepContext {
    * berth (m) instead of through the lens. Absent or null: the camera follows the player.
    */
   camera?: { x: number; z: number; r: number } | null;
+  /**
+   * The view cut to somewhere else this frame (a teleport, a scripted camera's cut): the crowd starts over round
+   * the new spot at once, as on a fresh load.
+   */
+  cut?: boolean;
 }
 
 /** Solid props and buildings (the engine's physics world): club tables, bins, kiosks, hedges, walls. */
@@ -153,6 +158,32 @@ export interface PeopleOptions {
   placeDensity?: boolean;
 }
 
+/**
+ * An open paved area or lawn people cross in every direction (Sproul Plaza, Lower Sproul, the glades): its crowd
+ * is sized by area rather than by walkway length, and people crossing it pick their own line across the width.
+ */
+interface Plaza {
+  ring: readonly (readonly [number, number])[];
+  x0: number; x1: number; z0: number; z1: number;
+  /** People per square metre at a full weekday hour (the class change goes above). */
+  density: number;
+  /** Standing / passing points on a 3 m grid inside (off roads and clear of trunks and posts). */
+  sx: Float32Array; sz: Float32Array;
+  /** Square metres each sample stands for. */
+  cell: number;
+  /** Samples checked against the engine's colliders (props, walls) once they are known. */
+  solidChecked: boolean;
+  /** Samples within TARGET_R / NEAR_RING of the focus (refreshLocal). */
+  reach: number; reachNear: number;
+  /** People inside right now (manage). */
+  have: number;
+}
+
+/** Plazas by name: people per square metre at a full hour. */
+const PLAZAS: readonly [RegExp, number][] = [
+  [/^sproul plaza/i, 0.024], [/^lower sproul/i, 0.01], [/^memorial glade/i, 0.0045], [/^faculty glade/i, 0.003],
+];
+
 interface Group { x: number; z: number; r: number; size: number; until: number; speaker: number; nextTalk: number }
 /** A standing spot: on a plaza or glade, or outside a shop (`shop` index, used only while it is open). */
 interface Anchor { x: number; z: number; w: number; shop: number }
@@ -166,6 +197,8 @@ const INNER = 150;
 const TARGET_R = 130;
 /** People beyond this distance don't count toward the target (they are on their way out). */
 const NEAR_R = TARGET_R + 50;
+/** Inner ring: the crowd within this distance of the focus is kept in proportion too (what the camera sees). */
+const NEAR_RING = 60;
 const SEP = 0.56;
 /** Seconds stalled before someone squeezes past the people in the way. */
 const GHOST = 6;
@@ -192,7 +225,7 @@ export class PeopleSim {
   time = 0;
   readonly stats = {
     spawnDoor: 0, spawnEdge: 0, spawnGroup: 0, spawnSit: 0, spawnBike: 0, spawnWarm: 0, despawn: 0,
-    lastSpawnInViewNotDoor: 0, searches: 0, waiting: 0, target: 0,
+    lastSpawnInViewNotDoor: 0, searches: 0, waiting: 0, target: 0, spawnPlaza: 0, near: 0, nearWant: 0,
   };
 
   // Per-agent state (structure of arrays).
@@ -277,8 +310,17 @@ export class PeopleSim {
   private readonly nodeLen: Float32Array;
   /** People per metre in each zone right now (density x activity at the hour). */
   private readonly zoneNow = new Float32Array(ZONES);
-  /** Walkway metres of each zone within TARGET_R of the player (refreshLocal). */
+  /** Walkway metres of each zone within TARGET_R of the player (refreshLocal); plaza walkways count by area instead. */
   readonly zoneLen = new Float32Array(ZONES);
+  /** The same within NEAR_RING. */
+  private readonly zoneLenNear = new Float32Array(ZONES);
+  /** Open plazas and lawns crossed in any direction. */
+  readonly plazas: Plaza[] = [];
+  /** Plaza each walking-graph node stands in (index), or -1. */
+  private readonly nodePlaza: Int8Array;
+  /** People within NEAR_R and within NEAR_RING of the focus, wanted within NEAR_RING (manage). */
+  private count = 0;
+  private wantNear = 0;
   private hourNow = 12;
   private weekdayNow = 1;
   /** Share of the shortfall a warm start fills at once (a clock jump fills part, the rest walks in). */
@@ -358,6 +400,8 @@ export class PeopleSim {
     }
 
     [this.zone, this.nodeLen] = this.zoneNodes(world);
+    this.nodePlaza = new Int8Array(this.graph.n).fill(-1);
+    this.findPlazas(world);
     this.zoneNow.set(ZONE_DENSITY);
     this.endOk = new Uint8Array(this.graph.n);
     {
@@ -387,6 +431,9 @@ export class PeopleSim {
   setDensity(d: number): void { this.density = clamp(d, 0, 1); }
 
   /** Fills up to the target at once on the next step (after a clock jump), people already along their way. */
+  /** People within reach of the focus (those further away are on their way out and don't count). */
+  get nearCount(): number { return this.count; }
+
   rewarm(): void { if (this.n < this.cap) { this.warmed = false; this.warmShare = 0.5; } }
 
   /** Target population at an hour and weekday. */
@@ -397,6 +444,9 @@ export class PeopleSim {
     // People per metre of walkway by kind of place, over the walkways round the player.
     let t = 0;
     for (let z = 0; z < ZONES; z++) t += this.zoneLen[z] * ZONE_DENSITY[z] * zoneActivity(z, hours, weekday);
+    // Plazas and lawns by area.
+    const core = zoneActivity(ZONE.core, hours, weekday);
+    for (const pl of this.plazas) t += pl.reach * pl.cell * pl.density * core;
     return Math.min(cap, Math.round((t * cap) / 400));
   }
 
@@ -516,6 +566,63 @@ export class PeopleSim {
     return [zone, len];
   }
 
+  /** Plazas from the named open places, with a grid of points people can stand on or pass through. */
+  private findPlazas(world: World): void {
+    const g = this.graph;
+    for (const p of world.places) {
+      const def = PLAZAS.find(([re]) => re.test(p.name));
+      if (!def || !p.polygon || p.polygon.length < 3) continue;
+      const ring = p.polygon;
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const [x, z] of ring) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+      const step = 3, xs: number[] = [], zs: number[] = [];
+      for (let x = x0 + step / 2; x < x1; x += step) for (let z = z0 + step / 2; z < z1; z += step) {
+        if (!pointInRing(ring, x, z) || this.roads.clearance(x, z, 3) < 1.2 || this.nearObstacle(x, z, 0.5)) continue;
+        xs.push(x); zs.push(z);
+      }
+      if (xs.length < 8) continue;
+      const k = this.plazas.length;
+      this.plazas.push({ ring, x0, x1, z0, z1, density: def[1], sx: Float32Array.from(xs), sz: Float32Array.from(zs), cell: step * step,
+        solidChecked: false, reach: 0, reachNear: 0, have: 0 });
+      for (let v = 0; v < g.n; v++) {
+        const x = g.x[v], z = g.z[v];
+        if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && this.nodePlaza[v] < 0 && pointInRing(ring, x, z)) this.nodePlaza[v] = k;
+      }
+    }
+  }
+
+  /** A post, trunk, bench or fountain within `pad` of its edge. */
+  private nearObstacle(x: number, z: number, pad: number): boolean {
+    const ox = Math.floor(x / 4), oz = Math.floor(z / 4);
+    for (let gx = -1; gx <= 1; gx++) for (let gz = -1; gz <= 1; gz++) {
+      for (let o = this.obHead[hashOb(ox + gx, oz + gz)]; o >= 0; o = this.obNext[o]) {
+        if (hyp(this.obX[o] - x, this.obZ[o] - z) < this.obR[o] + pad) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Drops plaza points inside the engine's colliders (club tables, kiosks, walls), once they are known. */
+  private checkPlazaSolids(pl: Plaza): void {
+    if (pl.solidChecked || !this.solids) return;
+    pl.solidChecked = true;
+    const xs: number[] = [], zs: number[] = [];
+    for (let k = 0; k < pl.sx.length; k++) {
+      const x = pl.sx[k], z = pl.sz[k];
+      if (this.solids.capsuleFree(x, this.heightAt(x, z), z, 0.45, 1.6)) { xs.push(x); zs.push(z); }
+    }
+    pl.sx = Float32Array.from(xs); pl.sz = Float32Array.from(zs);
+  }
+
+  /** Index of the plaza a point is in, or -1. */
+  private plazaAt(x: number, z: number): number {
+    for (let k = 0; k < this.plazas.length; k++) {
+      const pl = this.plazas[k];
+      if (x >= pl.x0 && x <= pl.x1 && z >= pl.z0 && z <= pl.z1 && pointInRing(pl.ring, x, z)) return k;
+    }
+    return -1;
+  }
+
   /** How many people a node draws right now (its walkway times the zone's people per metre). */
   private nodeW(v: number): number { return this.nodeLen[v] * this.zoneNow[this.zone[v]] + 1e-4; }
 
@@ -537,7 +644,22 @@ export class PeopleSim {
     L.x = px; L.z = pz; L.t = this.time;
     const g = this.graph;
     this.zoneLen.fill(0);
-    g.within(px, pz, TARGET_R, (i) => { this.zoneLen[this.zone[i]] += this.nodeLen[i]; });
+    this.zoneLenNear.fill(0);
+    g.within(px, pz, TARGET_R, (i, d2) => {
+      if (this.nodePlaza[i] >= 0) return; // counted by area
+      this.zoneLen[this.zone[i]] += this.nodeLen[i];
+      if (d2 < NEAR_RING * NEAR_RING) this.zoneLenNear[this.zone[i]] += this.nodeLen[i];
+    });
+    for (const pl of this.plazas) {
+      pl.reach = 0; pl.reachNear = 0;
+      if (pl.x1 < px - TARGET_R || pl.x0 > px + TARGET_R || pl.z1 < pz - TARGET_R || pl.z0 > pz + TARGET_R) continue;
+      this.checkPlazaSolids(pl);
+      for (let k = 0; k < pl.sx.length; k++) {
+        const dx = pl.sx[k] - px, dz = pl.sz[k] - pz, d2 = dx * dx + dz * dz;
+        if (d2 < TARGET_R * TARGET_R) pl.reach++;
+        if (d2 < NEAR_RING * NEAR_RING) pl.reachNear++;
+      }
+    }
     L.inner.length = 0; L.outer.length = 0; L.bikeNodes.length = 0;
     g.within(px, pz, NEAR_R - 10, (i, d2) => {
       if (!this.endOk[i]) return;
@@ -616,9 +738,10 @@ export class PeopleSim {
    * plaza spreads out instead of following one line.
    */
   private latFor(i: number, room: number): number {
-    if (this.kind[i] !== KIND.walker || room < 1.2) return clamp(this.lat[i], -room, room);
+    if (this.kind[i] !== KIND.walker || room < 0.7) return clamp(this.lat[i], -room, room);
+    // Paths a couple of metres wide: two or three abreast (keeping right), not one file along the right edge.
     const f = (this.seed[i] * 5.17) % 1;
-    return clamp(this.lat[i] + (f * 1.5 - 0.5) * (room - 0.7), -room, room);
+    return clamp(this.lat[i] * 0.6 + (f * 1.6 - 0.6) * (room - 0.35), -room, room);
   }
 
   /** Puts agent i on route r at arc length s, offset to its side, facing along the route. */
@@ -730,7 +853,8 @@ export class PeopleSim {
    * A node near the player: a few random candidates, picked in proportion to how busy the spot is and how
    * close it is to the player (falloff metres), so crowds gather where people really do.
    */
-  private pickNode(innerBias: number, px: number, pz: number, minD: number, ctx: StepContext | null, bike = false, falloff = 45, zone = -1): number {
+  private pickNode(innerBias: number, px: number, pz: number, minD: number, ctx: StepContext | null, bike = false, falloff = 45, zone = -1,
+    maxD = Infinity): number {
     const L = this.local, g = this.graph;
     let best = -1, tot = 0;
     for (let tries = 0; tries < (zone < 0 ? 12 : 24); tries++) {
@@ -738,7 +862,7 @@ export class PeopleSim {
       if (!list.length) return -1;
       const v = list[Math.floor(this.rng() * list.length)];
       const d = hyp(g.x[v] - px, g.z[v] - pz);
-      if (d < minD || (zone >= 0 && this.zone[v] !== zone)) continue;
+      if (d < minD || d > maxD || (zone >= 0 && this.zone[v] !== zone)) continue;
       if (ctx && ctx.inView(g.x[v], g.y[v] + 0.9, g.z[v])) continue;
       const w = this.nodeW(v) * Math.exp(-d / falloff);
       tot += w;
@@ -873,7 +997,7 @@ export class PeopleSim {
   // -------------------------------------------------------------------------------------------------------
   // Spawning
 
-  private spawnWalkerFrom(ctx: StepContext, surge: number, warm: boolean): number {
+  private spawnWalkerFrom(ctx: StepContext, surge: number, warm: boolean, maxD = Infinity): number {
     const p = ctx.player, g = this.graph;
     let from = -1, start: [number, number] | null = null, door = -1;
     if (!warm && this.rng() < (0.2 + 0.7 * surge) * this.campusShare) {
@@ -884,7 +1008,7 @@ export class PeopleSim {
     let dz = -1, gap = 0;
     for (let z = 0; z < ZONES; z++) { const d = this.zoneWant[z] - this.zoneHave[z]; if (d > gap) { gap = d; dz = z; } }
     let r: Route | null = null;
-    if (warm && this.warmRoutes.length >= 40 && this.rng() < 0.55) {
+    if (warm && maxD === Infinity && this.warmRoutes.length >= 40 && this.rng() < 0.55) {
       // Filling the scene at once: share routes already planned, people at different points along them.
       for (let t = 0; t < 6; t++) {
         r = this.warmRoutes[Math.floor(this.rng() * this.warmRoutes.length)];
@@ -895,8 +1019,8 @@ export class PeopleSim {
       r = null;
       if (from < 0) {
         const md = warm ? 0 : 30, vc = warm ? null : ctx;
-        if (dz >= 0) from = this.pickNode(warm ? 0.75 : 0.7, p.x, p.z, md, vc, false, 60, dz);
-        if (from < 0) from = this.pickNode(warm ? 0.75 : 0.7, p.x, p.z, md, vc);
+        if (dz >= 0) from = this.pickNode(warm ? 0.75 : 0.7, p.x, p.z, md, vc, false, 60, dz, maxD);
+        if (from < 0) from = this.pickNode(warm ? 0.75 : 0.7, p.x, p.z, md, vc, false, 45, -1, maxD);
         door = -1;
       }
       if (from < 0) return -1;
@@ -940,6 +1064,118 @@ export class PeopleSim {
       }
     }
     return i;
+  }
+
+  /** A plaza point near (fx, fz), weighted toward it; out of view unless `ctx` is null. -1 when none fits. */
+  private pickPlazaPoint(pl: Plaza, fx: number, fz: number, falloff: number, ctx: StepContext | null, minD = 0, maxD = Infinity,
+    ax = Number.NaN, az = Number.NaN): number {
+    let best = -1, tot = 0;
+    const N = pl.sx.length;
+    for (let t = 0; t < 10; t++) {
+      const k = Math.floor(this.rng() * N), x = pl.sx[k], z = pl.sz[k];
+      const d = hyp(x - fx, z - fz);
+      if (d > TARGET_R) continue;
+      if (Number.isFinite(ax)) { const da = hyp(x - ax, z - az); if (da < minD || da > maxD) continue; }
+      if (ctx) {
+        if (ctx.inView(x, this.heightAt(x, z) + 0.9, z) || hyp(x - ctx.player.x, z - ctx.player.z) < 5) continue;
+        if (ctx.camera && hyp(x - ctx.camera.x, z - ctx.camera.z) < ctx.camera.r + 3) continue;
+      }
+      const w = Math.exp(-d / falloff);
+      tot += w;
+      if (this.rng() * tot < w) best = k;
+    }
+    return best;
+  }
+
+  /** A straight line across a plaza people can walk: on it (but for the last `outEnd` m), off roads, clear of solids. */
+  private plazaLineFree(pl: Plaza, ax: number, az: number, bx: number, bz: number, outEnd = 0): boolean {
+    const L = hyp(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 2));
+    for (let k = 1; k <= n; k++) {
+      const t = k / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      if (L * (1 - t) > outEnd && !pointInRing(pl.ring, x, z)) return false;
+      if (this.roads.clearance(x, z, 2) < 0.8 || this.nearObstacle(x, z, 0.05)) return false;
+      if (this.solids && !this.solids.capsuleFree(x, this.heightAt(x, z), z, 0.3, 1.5)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Someone crossing a plaza on their own line: from a point on it out of view (or a door beside it at the class
+   * change), through two points across it near the focus, to the walkway at its edge, then on as usual.
+   */
+  private spawnPlazaWalker(ctx: StepContext, surge: number, warm: boolean, k: number): boolean {
+    const pl = this.plazas[k], p = ctx.player, g = this.graph;
+    const fx = p.x, fz = p.z;
+    const xs: number[] = [], zs: number[] = [], ys: number[] = [], kinds: number[] = [], cross: number[] = [], lats: number[] = [];
+    let doorStart = false;
+    let s0 = -1;
+    // At the class change many come straight out of the buildings round the plaza.
+    if (!warm && this.rng() < 0.15 + 0.6 * surge) {
+      const d = this.pickDoor(0.6, -1, 30, fx, fz);
+      if (d >= 0) {
+        const D = g.doors[d];
+        const q = this.pickPlazaPoint(pl, D.x, D.z, 15, null, 0, 30, D.x, D.z);
+        if (q >= 0 && this.plazaLineFree(pl, D.x, D.z, pl.sx[q], pl.sz[q], 30)) {
+          xs.push(D.ix, D.x); zs.push(D.iz, D.z); ys.push(Number.NaN, Number.NaN);
+          kinds.push(EK.link); cross.push(-1); lats.push(0.3);
+          s0 = q; doorStart = true;
+        }
+      }
+    }
+    if (s0 < 0) s0 = this.pickPlazaPoint(pl, fx, fz, 45, warm ? null : ctx);
+    if (s0 < 0) return false;
+    const ax = pl.sx[s0], az = pl.sz[s0];
+    if (!doorStart) { xs.push(ax); zs.push(az); ys.push(Number.NaN); }
+    else { xs.push(ax); zs.push(az); ys.push(Number.NaN); kinds.push(EK.footway); cross.push(-1); lats.push(1.0); }
+    // Across, through the part the camera looks at.
+    let w1 = -1;
+    for (let t = 0; t < 4 && w1 < 0; t++) {
+      const q = this.pickPlazaPoint(pl, fx, fz, 35, null, 14, 55, ax, az);
+      if (q >= 0 && this.plazaLineFree(pl, ax, az, pl.sx[q], pl.sz[q])) w1 = q;
+    }
+    if (w1 < 0) return false;
+    const bx = pl.sx[w1], bz = pl.sz[w1];
+    const ux = (bx - ax) / (hyp(bx - ax, bz - az) || 1), uz = (bz - az) / (hyp(bx - ax, bz - az) || 1);
+    // On, roughly the same way, to a walkway node at or beyond the edge.
+    let end = -1;
+    for (let t = 0; t < 6 && end < 0; t++) {
+      const ang = range(this.rng, -0.7, 0.7), c = Math.cos(ang), sn = Math.sin(ang);
+      const dx = ux * c - uz * sn, dz = uz * c + ux * sn, L = range(this.rng, 18, 50);
+      const v = g.nearest(bx + dx * L, bz + dz * L, 14, (n) => this.endOk[n] === 1);
+      if (v >= 0 && hyp(g.x[v] - bx, g.z[v] - bz) > 8 && this.plazaLineFree(pl, bx, bz, g.x[v], g.z[v], 14)) end = v;
+    }
+    if (end < 0) return false;
+    xs.push(bx, g.x[end]); zs.push(bz, g.z[end]); ys.push(Number.NaN, g.y[end]);
+    kinds.push(EK.footway, EK.footway); cross.push(-1, -1); lats.push(1.2, 0.9);
+    const r = this.packRoute(xs, zs, ys, kinds, cross, lats);
+    r.end = END.node; r.endRef = -1; r.endNode = end; r.doorStart = doorStart; r.zone = ZONE.core;
+    const i = this.newAgent(KIND.walker);
+    if (i < 0) return false;
+    this.home[i] = ZONE.core;
+    pl.have++;
+    this.stats.spawnPlaza++;
+    if (warm) {
+      // Somewhere on the plaza part of the walk.
+      const sEnd = r.cum[r.n - 2];
+      this.placeOnRoute(i, r, range(this.rng, doorStart ? r.cum[1] : 0, sEnd));
+      this.stats.spawnWarm++;
+    } else {
+      this.placeOnRoute(i, r, 0);
+      if (doorStart) this.stats.spawnDoor++; else this.stats.spawnEdge++;
+    }
+    // Some cross together.
+    if (this.rng() < 0.18 && this.n < this.cap - 1) {
+      const j = this.newAgent(KIND.walker);
+      if (j >= 0) {
+        this.pref[j] = this.pref[i];
+        this.home[j] = ZONE.core;
+        this.lat[j] = this.lat[i] - 0.65;
+        const s = r.cum[this.seg[i]] + (this.x[i] - r.px[this.seg[i]]) * r.ux[this.seg[i]] + (this.z[i] - r.pz[this.seg[i]]) * r.uz[this.seg[i]];
+        this.placeOnRoute(j, r, Math.max(0, s - 0.3));
+        pl.have++;
+      }
+    }
+    return true;
   }
 
   private spawnGroup(ctx: StepContext, warm: boolean): boolean {
@@ -1177,35 +1413,58 @@ export class PeopleSim {
     this.stats.target = T;
     const h = ctx.hours, day = h > 8.5 && h < 19.5;
     const weekend = isWeekend(ctx.weekday);
-    let bikes = 0, chat = 0, sit = 0, far = 0;
-    for (let i = 0; i < this.n; i++) {
-      if (hyp(this.x[i] - p.x, this.z[i] - p.z) > NEAR_R) far++;
-      if (this.kind[i] !== KIND.walker) bikes++;
-      else if (this.state[i] === ST.chat) chat++;
-      else if (this.state[i] === ST.sit) sit++;
-    }
-    // Evenings on the shopping streets: people stand outside the restaurants and bars still open.
-    let all = 0;
-    for (let z = 0; z < ZONES; z++) all += this.zoneLen[z] * this.zoneNow[z];
-    const shopShare = all > 0 ? (this.zoneLen[ZONE.commercial] * this.zoneNow[ZONE.commercial]) / all : 0;
+    const P = this.plazas;
+    for (const pl of P) pl.have = 0;
+    let bikes = 0, chat = 0, sit = 0, far = 0, nearRing = 0;
     this.zoneHave.fill(0);
-    for (let i = 0; i < this.n; i++) if (this.kind[i] === KIND.walker && this.state[i] !== ST.chat && this.state[i] !== ST.sit) this.zoneHave[this.home[i]]++;
-    for (let z = 0; z < ZONES; z++) this.zoneWant[z] = all > 0 ? (T * this.zoneLen[z] * this.zoneNow[z]) / all : 0;
-    this.campusShare = all > 0 ? (this.zoneLen[ZONE.core] * this.zoneNow[ZONE.core] + this.zoneLen[ZONE.campus] * this.zoneNow[ZONE.campus]) / all : 1;
+    for (let i = 0; i < this.n; i++) {
+      const d = hyp(this.x[i] - p.x, this.z[i] - p.z);
+      if (d > NEAR_R) far++;
+      else if (d < NEAR_RING) nearRing++;
+      if (this.kind[i] !== KIND.walker) { bikes++; continue; }
+      const st = this.state[i];
+      if (st === ST.chat) { chat++; continue; }
+      if (st === ST.sit) { sit++; continue; }
+      // Walkers on a plaza count toward the plaza, the rest toward the kind of place they set out from.
+      const k = P.length && d < NEAR_R ? this.plazaAt(this.x[i], this.z[i]) : -1;
+      if (k >= 0) P[k].have++;
+      else this.zoneHave[this.home[i]]++;
+    }
+    // Shares of the target: walkways by kind of place, plazas by area; and the part within the inner ring.
+    const coreAct = this.zoneNow[ZONE.core] / ZONE_DENSITY[ZONE.core];
+    let all = 0, near = 0;
+    for (let z = 0; z < ZONES; z++) { all += this.zoneLen[z] * this.zoneNow[z]; near += this.zoneLenNear[z] * this.zoneNow[z]; }
+    for (const pl of P) { all += pl.reach * pl.cell * pl.density * coreAct; near += pl.reachNear * pl.cell * pl.density * coreAct; }
+    const share = all > 0 ? T / all : 0;
+    const plazaWant = P.map((pl) => pl.reach * pl.cell * pl.density * coreAct * share);
+    const shopShare = all > 0 ? (this.zoneLen[ZONE.commercial] * this.zoneNow[ZONE.commercial]) / all : 0;
+    for (let z = 0; z < ZONES; z++) this.zoneWant[z] = this.zoneLen[z] * this.zoneNow[z] * share;
+    this.campusShare = all > 0 ? 1 - shopShare - (this.zoneLen[ZONE.residential] * this.zoneNow[ZONE.residential]) / all : 1;
+    this.wantNear = near * share;
+    this.stats.near = nearRing; this.stats.nearWant = Math.round(this.wantNear);
+    let count = this.n - far;
+    this.count = count;
     const evening = h > 18.5 || h < 1.5;
     const groupWant = T * ((day ? (weekend ? 0.16 : 0.12) : 0.05) * (1 - 0.5 * surge) + (evening ? 0.18 * shopShare : 0));
     const sitWant = Math.min(this.local.seats.length * (day ? 0.3 : 0.08), T * 0.12);
     const bikeWant = T * 0.07;
+    // Short of people where the camera looks (after walking or flying a long way): new ones start in the inner ring.
+    const nearShort = () => nearRing < this.wantNear * 0.8 - 1;
+    const plazaGap = (): number => {
+      let best = -1, gap = 0;
+      for (let k = 0; k < P.length; k++) { const g = plazaWant[k] - P[k].have; if (g > gap) { gap = g; best = k; } }
+      return best;
+    };
     const fill = (warm: boolean, budget: number) => {
       let made = 0, fails = 0;
-      while (made < budget && this.n - far < T && this.n < T * 1.5 + 10 && this.n < this.cap && fails < 12) {
+      while (made < budget && this.n < this.cap && fails < 12 && (count < T || (nearShort() && count < T * 1.3 + 10))) {
         let ok = false;
+        const before = this.n;
         if (bikes < bikeWant) {
           ok = this.local.roadNodes.length && this.rng() < 0.5 ? this.spawnRoadBike(ctx, warm) : this.spawnPathBike(ctx, warm);
           if (ok) bikes++;
           else if (fails > 4) bikes = bikeWant;
         } else if (chat < groupWant && this.rng() < 0.7) {
-          const before = this.n;
           ok = this.spawnGroup(ctx, warm);
           if (ok) chat += this.n - before;
           else if (fails > 4) chat = groupWant;
@@ -1214,16 +1473,28 @@ export class PeopleSim {
           if (ok) sit++;
           else if (fails > 4) sit = sitWant;
         } else {
-          ok = this.spawnWalkerFrom(ctx, surge, warm) >= 0;
+          // Plaza or walkway, in proportion to what each is short of.
+          const k = plazaGap();
+          let lin = 0;
+          for (let z = 0; z < ZONES; z++) lin += Math.max(0, this.zoneWant[z] - this.zoneHave[z]);
+          const pg = k >= 0 ? plazaWant[k] - P[k].have : 0;
+          if (k >= 0 && this.rng() * (pg + lin) < pg) ok = this.spawnPlazaWalker(ctx, surge, warm, k);
+          if (!ok) ok = this.spawnWalkerFrom(ctx, surge, warm, nearShort() ? NEAR_RING : Infinity) >= 0;
         }
-        if (ok) made++; else fails++;
+        if (ok) {
+          made++;
+          for (let j = before; j < this.n; j++) {
+            count++;
+            if (hyp(this.x[j] - p.x, this.z[j] - p.z) < NEAR_RING) nearRing++;
+          }
+        } else fails++;
       }
     };
     if (!this.warmed) {
       this.warmed = true;
       if (this.warm) {
         // A clock jump fills only part of the shortfall at once; the rest arrive from doors and out of view.
-        const goal = Math.round(this.n + Math.max(0, T - (this.n - far)) * this.warmShare);
+        const goal = Math.round(this.n + Math.max(0, T - count) * this.warmShare);
         this.warmShare = 1;
         this.warmRoutes = [];
         for (let k = 0; k < 40 && this.n < goal; k++) { this.searchesThisStep = 0; this.expandThisStep = 0; fill(true, goal - this.n); }
@@ -1231,19 +1502,19 @@ export class PeopleSim {
         return;
       }
     }
-    const rate = 3 + 45 * surge + Math.max(0, T - (this.n - far)) / 6;
+    const rate = 3 + 45 * surge + Math.max(0, T - count) / 6 + (nearShort() ? 10 : 0);
     this.spawnAcc = Math.min(this.spawnAcc + rate * ctx.dt, 8);
-    if (this.n - far < T && this.spawnAcc >= 1) {
+    if ((count < T || nearShort()) && this.spawnAcc >= 1) {
       const want = Math.floor(this.spawnAcc);
       const before = this.n;
       fill(false, want);
       this.spawnAcc -= Math.max(1, this.n - before);
       if (this.spawnAcc < 0) this.spawnAcc = 0;
     }
-    // The target counts the walkways round the player: people who have wandered off, out of view, make room.
-    if (far > this.n * 0.15) {
-      for (let i = this.n - 1, budget = 3; i >= 0 && budget > 0; i--) {
-        if (this.state[i] === ST.chat || this.state[i] === ST.sit) continue;
+    // People beyond NEAR_R no longer count: out of view, they go.
+    if (far > 0) {
+      for (let i = this.n - 1, budget = 4; i >= 0 && budget > 0; i--) {
+        if (this.state[i] === ST.knock) continue;
         const d = hyp(this.x[i] - p.x, this.z[i] - p.z);
         if (d > NEAR_R && !ctx.inView(this.x[i], this.y[i] + 0.9, this.z[i])) { this.remove(i); budget--; }
       }
@@ -1255,29 +1526,33 @@ export class PeopleSim {
       for (let i = 0; i < this.n; i++) if (ctx.inView(this.x[i], this.y[i] + 0.9, this.z[i])) seen++;
       this.seen = seen;
     }
-    this.recycleAcc = Math.min(this.recycleAcc + ctx.dt * 6, 6);
-    if (this.seen < this.n * 0.5) {
+    this.recycleAcc = Math.min(this.recycleAcc + ctx.dt * (nearShort() ? 12 : 6), 6);
+    if (this.seen < this.n * 0.5 || (nearShort() && count >= T)) {
       for (let i = this.n - 1; i >= 0 && this.recycleAcc >= 1; i--) {
         if (this.kind[i] !== KIND.walker || this.state[i] !== ST.walk || this.routes[i]?.end === END.bench) continue;
         const d = hyp(this.x[i] - p.x, this.z[i] - p.z);
-        if (d > 55 && !ctx.inView(this.x[i], this.y[i] + 0.9, this.z[i])) { this.remove(i); this.recycleAcc -= 1; }
+        if (d > Math.max(55, NEAR_RING) && !ctx.inView(this.x[i], this.y[i] + 0.9, this.z[i])) { this.remove(i); this.recycleAcc -= 1; }
       }
     }
-    // Over the target (evening, a time jump): send people home out of view, far ones first.
+    // Over the target (evening, a time jump): send people home out of view, outer ring first while the inner
+    // ring is short.
     this.removeAcc = Math.min(this.removeAcc + ctx.dt * 10, 10);
-    if (this.n > T * 1.05 + 2) {
-      for (let i = this.n - 1; i >= 0 && this.removeAcc >= 1 && this.n > T; i--) {
+    if (count > T * 1.05 + 2) {
+      const minD = nearRing <= this.wantNear ? NEAR_RING : 20;
+      for (let i = this.n - 1; i >= 0 && this.removeAcc >= 1 && count > T; i--) {
+        if (this.state[i] === ST.knock) continue;
         const d = hyp(this.x[i] - p.x, this.z[i] - p.z);
-        if (d > 20 && !ctx.inView(this.x[i], this.y[i] + 0.9, this.z[i])) { this.remove(i); this.removeAcc -= 1; }
+        if (d > minD && d <= NEAR_R && !ctx.inView(this.x[i], this.y[i] + 0.9, this.z[i])) { this.remove(i); this.removeAcc -= 1; count--; }
       }
       // Well over: chats wrap up and sitters get going a little sooner.
-      if (this.n > T * 1.5 + 5 && this.frame % 30 === 0) {
+      if (count > T * 1.5 + 5 && this.frame % 30 === 0) {
         for (const gr of this.groups.values()) gr.until = Math.min(gr.until, this.time + 20 + this.rng() * 20);
         for (let i = 0; i < this.n; i++) {
           if (this.state[i] === ST.sit || this.state[i] === ST.chat) this.leaveAt[i] = Math.min(this.leaveAt[i], this.time + 20 + this.rng() * 30);
         }
       }
     }
+    this.count = count;
   }
 
   // -------------------------------------------------------------------------------------------------------
@@ -1295,7 +1570,7 @@ export class PeopleSim {
     this.stats.lastSpawnInViewNotDoor = 0;
     const p = ctx.player;
     // A long jump (fast travel): start over around the new spot.
-    if (Number.isFinite(this.lastPlayer.x) && hyp(p.x - this.lastPlayer.x, p.z - this.lastPlayer.z) > 120) {
+    if (ctx.cut || (Number.isFinite(this.lastPlayer.x) && hyp(p.x - this.lastPlayer.x, p.z - this.lastPlayer.z) > 120)) {
       for (let i = this.n - 1; i >= 0; i--) this.remove(i);
       this.groups.clear();
       this.seatOcc.fill(0);
@@ -1671,7 +1946,7 @@ export class PeopleSim {
     if (!this.auto) return true;
     const p = ctx.player;
     const d = hyp(this.x[i] - p.x, this.z[i] - p.z);
-    if (!ctx.inView(this.x[i], this.y[i] + 0.9, this.z[i]) && (d > 60 || this.n > this.stats.target)) return true;
+    if (!ctx.inView(this.x[i], this.y[i] + 0.9, this.z[i]) && (d > 60 || this.count > this.stats.target)) return true;
     if (this.kind[i] === KIND.roadBike) {
       // Ride on from where the last ride ended.
       let best = -1, bd = 12;
@@ -1688,7 +1963,7 @@ export class PeopleSim {
     let nr: Route | null = null;
     if (from >= 0 && this.kind[i] === KIND.walker) {
       // More people about than the hour wants (evening, a time jump): head somewhere out of view, and go.
-      if (this.n > this.stats.target) {
+      if (this.count > this.stats.target) {
         const to = this.pickNode(0.5, p.x, p.z, 40, ctx, false, 90);
         const path = to >= 0 ? this.pathTo(from, to, false) : null;
         if (path && path.length > 1) nr = this.makeRoute(path, null, null, END.node, -1);

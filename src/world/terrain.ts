@@ -10,7 +10,7 @@ import type { Engine } from '../engine/types';
 import { makeRenderHeights, gridRect, type Rect, type RenderHeights } from './heights';
 import { chunkGeometry, quadChunkGeometry, ringGeometry } from './terrainGeometry';
 import { distToBox, pickLod, TERRAIN_STEPS } from './lod';
-import { HAZE_FOG_FRAGMENT, HAZE_GLSL, NOISE_GLSL } from './glsl';
+import { HAZE_FOG_FRAGMENT, HAZE_GLSL, NOISE_GLSL, ROUGH_IBL_FRAGMENT } from './glsl';
 import { noiseLatticeTexture, TEX_NOISE_GLSL, TEX_NOISE_SWAP_GLSL } from './noiseTex';
 import type { WorldTier } from './settings';
 import type { SharedUniforms } from './uniforms';
@@ -98,6 +98,23 @@ const vec3 P_PLANT = vec3(0.115, 0.254, 0.050);
 const vec3 P_FOOT = vec3(0.791, 0.716, 0.597);
 const vec3 P_FOOT_EDGE = vec3(0.521, 0.445, 0.332);
 const vec3 P_PLAZA_EDGE = vec3(0.578, 0.509, 0.391);
+const vec3 P_WOOD = vec3(0.109, 0.147, 0.045);   // woodland floor (creek corridors, groves)
+const vec3 P_BANK = vec3(0.091, 0.120, 0.050);   // creek bank
+const vec3 P_BED = vec3(0.153, 0.202, 0.188);    // creek bed
+const vec3 P_DIRT = vec3(0.485, 0.323, 0.150);   // dirt paths
+// Lawn edge: the map's green excess where lawn turns to anything else (lawn ~0.22, paving ~-0.07).
+const float LAWN_T = 0.075;
+// Pale paving: the smallest linear channel (paving ~0.45+, natural ground and road under ~0.2).
+const float PALE_T = 0.28;
+float greenEx(vec3 c) { return c.g - max(c.r, c.b); }
+/** Paving or lawn? The bake leaves pale-green blend texels along lawn edges; each goes to the closer side. */
+bool paleSide(vec3 c) { return (min(c.r, min(c.g, c.b)) - 0.084) / 0.45 > greenEx(c) / 0.22 && min(c.r, min(c.g, c.b)) > 0.2; }
+/** A pale blend texel as clean paving: its brightness in the warm grey of the plazas. */
+vec3 paveTone(vec3 c) {
+  if (greenEx(c) < -0.03) return c;
+  vec3 n = dot(c, vec3(0.3, 0.55, 0.15)) * vec3(1.1, 0.99, 0.81);
+  return mix(c, n, smoothstep(-0.03, 0.0, greenEx(c)));
+}
 // Relief of the ground near the camera (grass grain, slab joints), for the shading normal.
 float gGroundH = 0.0;
 float gGroundBump = 0.0;
@@ -192,6 +209,86 @@ vec2 dryDetail(vec2 p, float aa) {
   }
   return vec2(m, hi);
 }
+/**
+ * Woodland floor at one projection (creek banks, groves under trees): ivy drifts and leaf litter on dark soil.
+ * Patches read from a distance; near the camera every leaf is a crisp little ellipse, each its own shade.
+ * aa = metres per pixel along the surface. Returns linear colour.
+ */
+vec3 woodFloor(vec2 p, float aa, vec2 pw) {
+  // patches and tones from the world xz (once per pixel), the leaves in the surface projection p
+  float pn = wNoise(pw * 0.32 + 4.0) * 0.65 + wNoise(pw * 1.3 + 9.0) * 0.35;
+  float ivy = smoothstep(0.34, 0.48, pn);
+  float tn = wNoise(pw * 2.3);
+  vec3 ivyC = mix(vec3(0.042, 0.082, 0.026), vec3(0.07, 0.12, 0.035), tn);
+  vec3 litC = mix(vec3(0.12, 0.085, 0.05), vec3(0.17, 0.125, 0.07), 1.0 - tn);
+  vec3 soil = mix(vec3(0.075, 0.058, 0.04), vec3(0.05, 0.04, 0.03), smoothstep(0.35, 0.8, pn) * (1.0 - ivy));
+  // Far: the patch colours, a little of the soil showing through.
+  vec3 col = mix(mix(litC, soil, 0.3), mix(ivyC, soil, 0.15), ivy);
+  float fadeL = 1.0 - smoothstep(0.01, 0.025, aa);
+  if (fadeL > 0.0) {
+    // Two staggered layers of leaves, one candidate per 0.1 m cell each.
+    vec3 near = soil;
+    // the second, staggered layer only right at the camera
+    int layers = aa < 0.006 ? 2 : 1;
+    for (int k = 0; k < 2; k++) {
+      if (k >= layers) break;
+      float cell = k == 0 ? 0.1 : 0.085;
+      vec2 q = p / cell + float(k) * vec2(0.5, 0.31);
+      vec2 c = floor(q);
+      vec2 h = wHash22(c + float(k) * 17.0);
+      float a = h.x * 6.2832;
+      vec2 d = fract(q) - 0.5 - (h - 0.5) * 0.4;
+      vec2 r = vec2(dot(d, vec2(cos(a), sin(a))), dot(d, vec2(-sin(a), cos(a))));
+      float isIvy = step(wHash12(c + 5.0 + float(k)), ivy);
+      vec2 rad = isIvy > 0.5 ? vec2(0.34, 0.3) : vec2(0.38, 0.17);
+      float e = length(r / rad);
+      float w = aa / cell / min(rad.x, rad.y) * 1.2;
+      float leaf = (1.0 - smoothstep(1.0 - w, 1.0 + w, e)) * step(0.18, h.y);
+      float hv = wHash12(c + 11.0 + float(k));
+      vec3 lc = isIvy > 0.5 ? ivyC * (0.75 + 0.6 * hv) : mix(litC, vec3(0.22, 0.16, 0.09), hv * 0.5) * (0.8 + 0.3 * hv);
+      // a darker rim and a pale midrib
+      lc *= 1.0 - 0.25 * smoothstep(0.6, 1.0, e);
+      lc *= 1.0 + 0.18 * (1.0 - smoothstep(0.0, 0.06 + w * 0.3, abs(r.y))) * step(e, 0.85) * (1.0 - smoothstep(0.004, 0.012, aa));
+      near = mix(near, lc, leaf);
+    }
+    col = mix(col, near, fadeL);
+  }
+  return col;
+}
+/** Creek bed: gravel with scattered rounded cobbles of mixed size and colour, silt and damp dark hollows. */
+vec3 creekBed(vec2 p, float aa) {
+  float silt = smoothstep(0.45, 0.7, wNoise(p * 0.6 + 3.0));
+  vec3 col = mix(vec3(0.095, 0.1, 0.085), vec3(0.14, 0.13, 0.105), wNoise(p * 1.7));
+  col = mix(col, vec3(0.12, 0.11, 0.08), silt * 0.6);
+  float fadeS = 1.0 - smoothstep(0.012, 0.03, aa);
+  if (fadeS > 0.0) {
+    // gravel grain
+    col *= 0.88 + 0.24 * wNoise(p * 22.0);
+    vec3 near = col;
+    for (int k = 0; k < 2; k++) {
+      float cell = k == 0 ? 0.34 : 0.17;
+      vec2 q = p / cell + float(k) * vec2(0.37, 0.71);
+      vec2 c = floor(q);
+      vec2 h = wHash22(c + 2.0 + float(k) * 13.0);
+      float keep = step(k == 0 ? 0.72 : 0.58, wHash12(c + 7.0 + float(k)) + (1.0 - silt) * 0.2);
+      float a = h.x * 6.2832;
+      vec2 d = fract(q) - 0.5 - (h - 0.5) * 0.35;
+      vec2 r = vec2(dot(d, vec2(cos(a), sin(a))), dot(d, vec2(-sin(a), cos(a))));
+      vec2 rad = vec2(0.3 + 0.12 * h.y, 0.22 + 0.1 * fract(h.y * 7.1));
+      float e = length(r / rad);
+      float w = aa / cell / rad.y * 1.2;
+      float stone = (1.0 - smoothstep(1.0 - w, 1.0 + w, e)) * keep;
+      float hv = wHash12(c + 19.0 + float(k));
+      vec3 sc = hv < 0.4 ? vec3(0.2, 0.19, 0.17) : hv < 0.7 ? vec3(0.24, 0.2, 0.15) : vec3(0.15, 0.17, 0.15);
+      sc *= (0.85 + 0.3 * fract(hv * 13.7)) * 0.75;
+      // lit top, dark wet rim at the waterline
+      sc *= 1.08 - 0.4 * smoothstep(0.55, 1.0, e);
+      near = mix(near * (1.0 - 0.25 * smoothstep(1.0, 1.25, e) * keep * (1.0 - stone)), sc, stone);
+    }
+    col = mix(col, near, fadeS);
+  }
+  return col;
+}
 // Low-frequency variation, evaluated only by the surfaces that use it (v < 0: not yet).
 float bigAt(inout float v, vec2 p) { if (v < 0.0) v = wFbm3(p * 0.045); return v; }
 float midAt(inout float v, vec2 p) { if (v < 0.0) v = wNoise(p * 0.55); return v; }
@@ -204,15 +301,79 @@ const GROUND_MAP = /* glsl */ `
     // metre-wide smear), fading back to plain filtering once a texel is under a few pixels (no stair aliasing).
     float gMpp = length(fwidth(gp));
     float gSharp = 1.0 - smoothstep(0.12, 0.45, gMpp);
-    // Gentle domain warp: breaks the raster into organic edges, only where grass meets something (paving
-    // against asphalt keeps straight kerbs). Its +-0.3 m fades out (unevaluated) once it is under half a pixel.
-    float warpA = 1.0 - smoothstep(0.5, 0.8, gMpp);
-    vec2 warp = warpA > 0.0 ? (vec2(wNoise(gp * 0.45), wNoise(gp * 0.45 + 31.7)) - 0.5) * 0.6 * warpA : vec2(0.0);
+    // Near the camera every edge in the map is cut cleanly instead (below); the texel sharpening is for the
+    // middle distance only.
+    float eNear = 1.0 - smoothstep(0.035, 0.07, gMpp);
     float jn = gSharp > 0.0 ? wNoise(gp * 2.7) : 0.5;
-    vec3 g0 = groundSample(gp, gSharp, jn);
-    vec3 gw = groundSample(gp + warp, gSharp, jn);
-    float gr = max(g0.g - max(g0.r, g0.b), gw.g - max(gw.r, gw.b));
-    vec3 g = mix(g0, gw, smoothstep(0.0, 0.04, gr));
+    vec3 g = groundSample(gp, gSharp * (1.0 - eNear), jn);
+    // Edges near the camera. Every texel round the pixel is sorted into paving, lawn or other ground, and each
+    // class becomes a smooth field (quadratic B-spline over the 3 x 3 texels), cut at one half and antialiased
+    // in screen space: straight kerbs come out straight, diagonals without stair steps, corners gently rounded.
+    // Each side takes a clean colour of its class (the bake's ring of half-blended texels along every edge
+    // showed as a pale-green halo; the old edge warp made the lawns look like spilled paint).
+    float lawnD = 1e3;
+    float lawnEdge = 0.0;
+    {
+      vec2 eTs = vec2(textureSize(uGround, 0));
+      vec2 tp = vec2((gp.x - uTile.x) / uTile.z, 1.0 - (gp.y - uTile.y) / uTile.w) * eTs - 0.5;
+      vec2 tpx = dFdx(tp), tpy = dFdy(tp);
+      // Early out: the map averaged over ~4 x 4 texels round here is plainly one surface (clean paving, a lawn,
+      // or road): no edge to cut, only the blend clean-up (most of the near ground; saves the 9-texel pass).
+      vec3 eAvg = eNear > 0.0 ? textureLod(uGround, (tp + 0.5) / eTs, 1.3).rgb : vec3(0.0);
+      float eG = greenEx(eAvg), eMax = max(eAvg.r, max(eAvg.g, eAvg.b));
+      bool purePave = paleSide(eAvg) && eG < -0.045;
+      bool pureLawn = eG > 0.08 && eG > 0.4 * eMax && min(eAvg.r, min(eAvg.g, eAvg.b)) < 0.1;
+      bool pureRoad = eMax < 0.16 && abs(eG) < 0.025 && eMax - min(eAvg.r, min(eAvg.g, eAvg.b)) < 0.03;
+      // natural ground with no lawn or paving anywhere near (woodland, banks, beds, planting): soft blends only
+      // no paving anywhere round here (lawn, woodland, planting, banks): their meeting edges stay soft blends,
+      // only paving makes a hard edge, so the 9-texel pass is skipped (any pale texel lifts the darkest channel)
+      bool pureOther = min(eAvg.r, min(eAvg.g, eAvg.b)) < 0.11;
+      if (eNear > 0.0 && purePave) {
+        g = mix(g, paveTone(g), eNear);
+      } else if (eNear > 0.0 && (pureLawn || pureRoad || pureOther)) {
+        // nothing to do
+      } else if (eNear > 0.0) {
+        vec2 c = floor(tp + 0.5);
+        vec2 x = tp - c;
+        vec3 wu = vec3(0.5 * (0.5 - x.x) * (0.5 - x.x), 0.75 - x.x * x.x, 0.5 * (0.5 + x.x) * (0.5 + x.x));
+        vec3 wv = vec3(0.5 * (0.5 - x.y) * (0.5 - x.y), 0.75 - x.y * x.y, 0.5 * (0.5 + x.y) * (0.5 + x.y));
+        ivec2 ic = ivec2(c);
+        ivec2 mx = ivec2(eTs) - 1;
+        float fP = 0.0, fL = 0.0;
+        vec3 cP = vec3(0.0), cL = vec3(0.0), cO = vec3(0.0);
+        float nP = 0.0, nL = 0.0, nO = 0.0;
+        for (int j = 0; j < 3; j++) {
+          for (int i = 0; i < 3; i++) {
+            vec3 t = texelFetch(uGround, clamp(ic + ivec2(i - 1, j - 1), ivec2(0), mx), 0).rgb;
+            float w = wu[i] * wv[j];
+            float tG = greenEx(t);
+            if (paleSide(t)) {
+              fP += w; nP += 1.0; cP += paveTone(t) * w;
+            } else if (tG > 0.33 * max(t.r, max(t.g, t.b)) && tG > 0.025) {
+              fL += w; nL += 1.0; cL += mix(t, P_LAWN, smoothstep(0.15, 0.06, tG) * smoothstep(0.1, 0.18, min(t.r, min(t.g, t.b)))) * w;
+            } else { nO += 1.0; cO += t * w; }
+          }
+        }
+        float fO = 1.0 - fP - fL;
+        // Each class's colour: the spline-weighted mean of its own texels (continuous as the pixel moves).
+        cP /= max(fP, 1e-4); cL /= max(fL, 1e-4); cO /= max(fO, 1e-4);
+        // Across an edge a class field changes by about one per texel, so its screen gradient is about the
+        // texel's screen size (no per-texel gradient sums needed).
+        float tpw = max(length(vec2(tpx.x, tpy.x)), length(vec2(tpx.y, tpy.y))) * 1.4;
+        float sP = tpw;
+        float mP = nP > 0.0 ? (nP < 9.0 ? clamp((fP - 0.5) / max(sP, 1e-6) + 0.5, 0.0, 1.0) : 1.0) : 0.0;
+        // lawn against other ground (other = 1 - paving - lawn): a soft half-metre blend, lawn into rough grass,
+        // planting or woodland is a gradual change, not a kerb
+        float fLO = fL - fO;
+        float mL = nL > 0.0 ? (nO > 0.0 ? smoothstep(-0.3, 0.3, fLO / max(2.0 * tpw, 1e-6) * gMpp) : 1.0) : 0.0;
+        vec3 nat = nL + nO > 0.0 ? mix(cO, cL, mL) : cP;
+        g = mix(g, mix(nat, cP, mP), eNear);
+        if (nP > 0.0 && nL > 0.0) {
+          lawnEdge = eNear * mL;
+          lawnD = -(fP - 0.5) / max(sP, 1e-6) * gMpp;
+        }
+      }
+    }
   #else
     vec2 gUv = vec2((gp.x - uTile.x) / uTile.z, 1.0 - (gp.y - uTile.y) / uTile.w);
     vec3 g = texture2D(uGround, gUv).rgb;
@@ -221,13 +382,13 @@ const GROUND_MAP = /* glsl */ `
     g = unshadePaving(g);
     // The wavy blend threshold only shows while a map texel spans pixels; far off it stays at the middle.
     float th = gMpp > 1.5 ? 0.5 : -1.0;
-    g = sharpenPair(g, P_PLAZA, P_LAWN, th, vWPos.xz);
     g = sharpenPair(g, P_DEFAULT, P_YARD, th, vWPos.xz);
-    // Path and plaza kerbs against lawn: crisp, slightly wavy edges instead of a half-metre blur.
-    g = sharpenPair(g, P_FOOT, P_LAWN, th, vWPos.xz);
-    g = sharpenPair(g, P_FOOT_EDGE, P_LAWN, th, vWPos.xz);
-    g = sharpenPair(g, P_PLAZA_EDGE, P_LAWN, th, vWPos.xz);
-    g = sharpenPair(g, P_DEFAULT, P_LAWN, th, vWPos.xz);
+    // Lawn-to-paving texel blends far from the camera (near it the lawn edge above has already cut them).
+    if (lawnEdge <= 0.0) {
+      g = sharpenPair(g, P_PLAZA, P_LAWN, th, vWPos.xz);
+      g = sharpenPair(g, P_FOOT, P_LAWN, th, vWPos.xz);
+      g = sharpenPair(g, P_DEFAULT, P_LAWN, th, vWPos.xz);
+    }
     // Near the camera the 0.5 m raster's own blotches (lidar intensity) magnify into a smeared photo. Within one
     // surface, pull each texel toward its ~2 m average; across edges (big colour steps) nothing changes.
     float camD = length(vWPos - cameraPosition);
@@ -235,12 +396,15 @@ const GROUND_MAP = /* glsl */ `
     if (nearEven > 0.0) {
       vec3 gL = groundLow(gp);
       vec3 dg = g - gL;
-      float same = 1.0 - smoothstep(0.1, 0.22, length(dg));
+      // (near the camera only within a surface: the class edges above are already clean)
+      float same = 1.0 - smoothstep(mix(0.1, 0.03, eNear), mix(0.22, 0.07, eNear), length(dg));
       g = gL + dg * (1.0 - 0.75 * same * nearEven);
     }
     // A road-coloured scrap a few metres across with paving all round (a mapped service stub or vault the
     // street layer doesn't draw) showed as a dark square hole in the path: paint it as the paving round it.
-    if (camD < 150.0 && max(g.r, max(g.g, g.b)) < 0.16) {
+    // Only grey (road) texels: the dark natural palette colours (woodland, creek bank and bed) are tinted and never
+    // a road scrap, and they skip the twelve lookups (the whole of a creek corridor).
+    if (camD < 150.0 && max(g.r, max(g.g, g.b)) < 0.16 && max(g.r, max(g.g, g.b)) - min(g.r, min(g.g, g.b)) < 0.04) {
       // Each of the four directions must reach pale paving within 7 m (a road runs on in at least one).
       vec3 acc = vec3(0.0);
       float ok = 1.0;
@@ -313,8 +477,46 @@ const GROUND_MAP = /* glsl */ `
     float wAsph = dark * (1.0 - gold) * (1.0 - green);
     float wPave = pave * (1.0 - dark) * (1.0 - gold) * (1.0 - green);
     float wOther = (1.0 - pave) * (1.0 - dark) * (1.0 - gold) * (1.0 - green);
+    // Woodland floor, creek bed and dirt paths: palette colours of their own (the generic weights above smeared
+    // them into half asphalt, half dry grass). Their share is taken from the others.
+    float wWood = (1.0 - smoothstep(0.04, 0.09, min(length(g - P_WOOD), length(g - P_BANK)))) * (1.0 - smoothstep(0.06, 0.12, greenEx(g)));
+    float wBed = 1.0 - smoothstep(0.03, 0.07, length(g - P_BED));
+    float wDirt = 1.0 - smoothstep(0.05, 0.1, length(g - P_DIRT));
+    float wSpec = wWood + wBed + wDirt;
+    if (wSpec > 1.0) { wWood /= wSpec; wBed /= wSpec; wDirt /= wSpec; wSpec = 1.0; }
+    float keep = 1.0 - wSpec;
+    wLawn *= keep; wDry *= keep; wAsph *= keep; wPave *= keep; wOther *= keep;
     vec3 col = vec3(0.0);
     float bladeA = 0.0, bladeB = 0.0;
+    float woodH = 0.0;
+    // Slope-aware projection weights (biplanar on the banks and hills) and the along-surface pixel size.
+    float slopeAA = mpp / max(wn.y, 0.35);
+    vec3 bw3 = pow(abs(wn), vec3(4.0));
+    bw3 /= bw3.x + bw3.y + bw3.z;
+    // Bake shading (darker under canopy) carried over as a brightness ratio.
+    float bakeK = clamp(dot(g, vec3(0.3, 0.55, 0.15)) / 0.12, 0.6, 1.4);
+    if (wWood > 0.0) {
+      vec3 wf = woodFloor(vWPos.xz, slopeAA, vWPos.xz) * bw3.y;
+      if (bw3.y < 0.95) wf += woodFloor(bw3.x > bw3.z ? vWPos.zy : vWPos.xy, slopeAA, vWPos.xz) * (1.0 - bw3.y);
+      col += wf * bakeK * 1.15 * wWood;
+      woodH = dot(wf, vec3(0.3, 0.6, 0.1)) * 6.0;
+    }
+    if (wBed > 0.0) col += creekBed(vWPos.xz, slopeAA) * wBed;
+    if (wDirt > 0.0) {
+      // Packed earth: tone drifts, scuffed paler tracks, grit and small pebbles near the camera.
+      vec3 dirtC = g * 0.62 * (0.88 + 0.24 * midAt(mid, vWPos.xz)) * (1.0 + (fine - 0.5) * 0.12 * near);
+      dirtC = mix(dirtC, dirtC * vec3(1.12, 1.08, 1.02), smoothstep(0.55, 0.8, wNoise(vWPos.xz * vec2(0.9, 0.3) + 7.0)) * 0.6);
+      if (fadeA > 0.0) {
+        vec2 aq = vWPos.xz * 18.0;
+        vec2 ai = floor(aq);
+        vec2 ah = wHash22(ai + 5.0);
+        float ad = length(fract(aq) - 0.5 - (ah - 0.5) * 0.5);
+        float aw = mpp * 18.0;
+        float peb = (1.0 - smoothstep(0.2 + 0.15 * ah.y - aw, 0.2 + 0.15 * ah.y + aw, ad)) * step(0.6, ah.x);
+        dirtC *= 1.0 + peb * (ah.x > 0.85 ? 0.22 : -0.18) * fadeA;
+      }
+      col += dirtC * wDirt;
+    }
     if (wLawn > 0.0) {
       // Lawns: mown patches, clover-dark spots, fine grain near the camera.
       vec3 lawn = g * vec3(0.68, 0.64, 0.7) * (0.86 + 0.26 * bigAt(big, vWPos.xz));
@@ -377,9 +579,6 @@ const GROUND_MAP = /* glsl */ `
       if (near > 0.0) {
         // Straw and tufts projected on the slope (biplanar: the ground plane, plus the steep side planes on
         // hillsides), so the strokes keep their size on a 35 degree slope instead of stretching down it.
-        float slopeAA = mpp / max(wn.y, 0.35);
-        vec3 bw3 = pow(abs(wn), vec3(4.0));
-        bw3 /= bw3.x + bw3.y + bw3.z;
         vec2 dd = dryDetail(vWPos.xz, slopeAA) * bw3.y;
         if (bw3.x > 0.05) dd += dryDetail(vWPos.zy, slopeAA) * bw3.x;
         if (bw3.z > 0.05) dd += dryDetail(vWPos.xy, slopeAA) * bw3.z;
@@ -453,10 +652,41 @@ const GROUND_MAP = /* glsl */ `
       }
       col += asph * wAsph;
     }
-    if (wOther > 0.0) col += g * 0.78 * (0.9 + 0.2 * bigAt(big, vWPos.xz)) * (1.0 + (fine - 0.5) * 0.15 * near) * wOther;
+    if (wOther > 0.0) {
+      vec3 oc = g * 0.78 * (0.9 + 0.2 * bigAt(big, vWPos.xz)) * (1.0 + (fine - 0.5) * 0.15 * near);
+      // Olive lidar blends of grass and planting (banks, edges of beds): rough grass near the camera, blades
+      // projected on the slope so a bank doesn't smear into a blur.
+      float olive = smoothstep(-0.01, 0.03, greenEx(g)) * (1.0 - smoothstep(0.3, 0.45, gMin));
+      float fadeO = 1.0 - smoothstep(0.008, 0.02, slopeAA);
+      if (olive * fadeO > 0.0) {
+        vec2 bl = strokes(vWPos.xz, slopeAA, 0.06, 0.55, 3.1416) * bw3.y;
+        if (bw3.y < 0.95) bl += strokes(bw3.x > bw3.z ? vWPos.zy : vWPos.xy, slopeAA, 0.06, 0.55, 3.1416) * (1.0 - bw3.y);
+        float tuftN = wNoise(vWPos.xz * 1.7 + 2.0);
+        vec3 rough = oc * (0.92 + 0.2 * tuftN);
+        rough *= 1.0 - bl.x * 0.3;
+        rough = mix(rough, rough * vec3(1.2, 1.18, 0.9), bl.y * 0.5);
+        oc = mix(oc, rough, olive * fadeO);
+        bladeA = max(bladeA, bl.y * olive);
+      }
+      col += oc * wOther;
+    }
     // Relief for the shading normal: blades on grass, sunken joints on paving.
-    gGroundH = mix(-jline * jointFade * 0.6 + (fine - 0.5) * 0.1, bladeA * fadeA * 0.5 + bladeB * fadeB * 0.7, max(green, gold));
-    gGroundBump = near * (green * 0.55 + gold * 0.5 + pave * 0.35);
+    gGroundH = mix(-jline * jointFade * 0.6 + (fine - 0.5) * 0.1, bladeA * fadeA * 0.5 + bladeB * fadeB * 0.7, max(green, gold) * keep);
+    gGroundH = mix(gGroundH, woodH, wWood);
+    gGroundBump = near * ((green * 0.55 + gold * 0.5 + pave * 0.35) * keep + wWood * 0.6 + wBed * 0.5);
+    // Lawn kerb: a thin shadowed lip of grass along the edge and a clean, slightly paler concrete margin.
+    if (lawnEdge > 0.0) {
+      float kA = lawnEdge * (1.0 - smoothstep(0.02, 0.06, gMpp));
+      float aaK = gMpp;
+      // grass edge: darker toward the kerb (blades lean over and shade it), fading in over 12 cm
+      float lip = smoothstep(-aaK, aaK, lawnD) * (1.0 - smoothstep(0.0, 0.12 + aaK, lawnD));
+      // concrete margin: a clean, slightly paler 10 cm strip, then a soft grime line where the slabs start
+      float margin = smoothstep(-0.1 - aaK, -0.1 + aaK, lawnD) * (1.0 - smoothstep(-aaK, aaK, lawnD));
+      float grime = (1.0 - smoothstep(0.0, 0.05 + aaK * 2.0, abs(lawnD + 0.12)));
+      col *= 1.0 - 0.3 * lip * kA;
+      col *= 1.0 + 0.08 * margin * kA;
+      col *= 1.0 - 0.1 * grime * kA;
+    }
     {
       // Woodland floor: blue gum leaf litter, curls of shed bark, damp dark hollows; paths stay paths.
       vec2 lq = (vWPos.xz - uLitterRect.xy) / uLitterRect.zw;
@@ -548,9 +778,11 @@ function groundMaterial(tex: THREE.Texture | null, tile: GroundTile, shared: Sha
       .replace('#include <common>', `#include <common>\n${GROUND_PARS}`)
       .replace('#include <map_fragment>', GROUND_MAP)
       .replace('#include <normal_fragment_maps>', GROUND_NORMAL)
-      .replace('#include <emissivemap_fragment>', GROUND_EMISSIVE);
+      .replace('#include <emissivemap_fragment>', GROUND_EMISSIVE)
+      // roughness 0.97: the sky reflection from the irradiance lookup (see ROUGH_IBL_FRAGMENT)
+      .replace('#include <lights_fragment_maps>', ROUGH_IBL_FRAGMENT);
   };
-  mat.customProgramCacheKey = () => `ground-v8|${detail ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `ground-v10|${detail ? 1 : 0}`;
   return mat;
 }
 

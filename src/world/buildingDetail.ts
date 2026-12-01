@@ -52,6 +52,27 @@ export const FACADE_STYLES: readonly FacadeStyle[] = [
   { bay: 3.8, ww: 0.50, wb: 0.30, wt: 0.80, plinth: 0.5, corn: 0.4, edge: 0.16 }, // generic
 ];
 
+/**
+ * Tall concrete blocks (six floors and up, e.g. Evans Hall): a brutalist grid of narrow, deep-set windows
+ * between closely spaced fins, a tall recessed base and a deep top band, instead of ribbon windows.
+ */
+export const BRUTALIST_STYLE: FacadeStyle = { bay: 1.95, ww: 0.58, wb: 0.12, wt: 0.86, plinth: 3.2, corn: 1.3, edge: 0.3 };
+
+/** Is this a brutalist tower (the shader's test: concrete with a wall at least 5.5 floors high)? */
+export function isBrutalist(mat: number, fh: number, wh: number): boolean {
+  return mat === MAT.concrete && f32(wh) >= f32(f32(5.5) * f32(fh));
+}
+
+/** The style the shader uses for a building (its class's, or the brutalist grid). */
+export function facadeStyle(mat: number, fh: number, wh: number): FacadeStyle {
+  if (isBrutalist(mat, fh, wh)) return BRUTALIST_STYLE;
+  return FACADE_STYLES[mat] ?? FACADE_STYLES[MAT.generic];
+}
+
+/** How far the glass sits behind the wall face (m) per class; the shader draws the reveals by parallax. */
+export const GLASS_DEPTH: readonly number[] = [0.34, 0.26, 0.36, 0.22, 0, 0.12, 0.24];
+export const BRUTALIST_DEPTH = 0.6;
+
 const glslNum = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
 
 /** GLSL that sets bay, ww, wb, wt, plinth, corn and edge from the material class `m` (declared by the caller). */
@@ -63,6 +84,14 @@ export function facadeStyleGlsl(): string {
     if (m === last) return `else { ${body} }`;
     return `else if (m < ${m}.5) { ${body} }`;
   }).join('\n    ');
+}
+
+/** GLSL after the style chain: the brutalist override (declares \`brut\`) and the glass depth \`dep\`. */
+export function facadeDepthGlsl(): string {
+  return `float brut = step(1.5, m) * step(m, 2.5) * step(5.5 * fh, wh);
+    if (brut > 0.5) { bay = ${glslNum(BRUTALIST_STYLE.bay)}; ww = ${glslNum(BRUTALIST_STYLE.ww)}; wb = ${glslNum(BRUTALIST_STYLE.wb)}; wt = ${glslNum(BRUTALIST_STYLE.wt)}; plinth = ${glslNum(BRUTALIST_STYLE.plinth)}; corn = ${glslNum(BRUTALIST_STYLE.corn)}; edge = ${glslNum(BRUTALIST_STYLE.edge)}; }
+    float dep = ${GLASS_DEPTH.map((d, i) => (i === GLASS_DEPTH.length - 1 ? glslNum(d) : `m < ${i}.5 ? ${glslNum(d)} : `)).join('')};
+    if (brut > 0.5) dep = ${glslNum(BRUTALIST_DEPTH)};`;
 }
 
 /** Material classes whose facades leave some window columns blank (stucco, shingle, generic). */
@@ -86,8 +115,8 @@ export function shaderHash12(px: number, py: number): number {
 }
 
 /** The shader's bay width for a building: the style's bay stretched by its seed (`bay *= 0.9 + 0.22 * fract(seed * 7.13)`). */
-export function bayWidth(mat: number, seed: number): number {
-  const st = FACADE_STYLES[mat] ?? FACADE_STYLES[MAT.generic];
+export function bayWidth(mat: number, seed: number, style?: FacadeStyle): number {
+  const st = style ?? FACADE_STYLES[mat] ?? FACADE_STYLES[MAT.generic];
   return f32(f32(st.bay) * f32(f32(0.9) + f32(f32(0.22) * fract32(f32(f32(seed) * f32(7.13))))));
 }
 
@@ -113,12 +142,14 @@ export interface FacadeParams {
   bay: number;
   /** Floors that have windows (the shader's zone: above the base course, below the cornice). */
   floors: WindowFloor[];
+  /** The window layout the shader uses (the class's, or the brutalist grid on tall concrete). */
+  style: FacadeStyle;
 }
 
 export function facadeParams(b: Pick<Building, 'mat' | 'base' | 'eave' | 'levels'>, seed: number): FacadeParams {
   const mat = b.mat in FACADE_STYLES ? b.mat : MAT.generic;
-  const st = FACADE_STYLES[mat];
   const fh = f32(floorHeight(b)), wh = f32(Math.max(0.5, b.eave - b.base)), s = f32(seed);
+  const st = facadeStyle(mat, fh, wh);
   const floors: WindowFloor[] = [];
   const lo = f32(f32(st.plinth) + f32(0.15)), hi = f32(f32(f32(wh) - f32(st.corn)) - f32(0.05));
   for (let cv = 0; cv * fh < wh && cv < 64; cv++) {
@@ -126,7 +157,7 @@ export function facadeParams(b: Pick<Building, 'mat' | 'base' | 'eave' | 'levels
     const v0 = f32(base + f32(f32(st.wb) * fh)), v1 = f32(base + f32(f32(st.wt) * fh));
     if (v0 >= lo && hi >= v1) floors.push({ floor: cv, v0, v1 });
   }
-  return { mat, seed: s, fh, wh, bay: bayWidth(mat, s), floors };
+  return { mat, seed: s, fh, wh, bay: bayWidth(mat, s, st), floors, style: st };
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -390,7 +421,7 @@ export interface WindowCell {
  * windows that straddle a corner keep only their paint.
  */
 export function runWindows(r: WallRun, p: FacadeParams, margin: number, out: WindowCell[] = []): WindowCell[] {
-  const st = FACADE_STYLES[p.mat];
+  const st = p.style;
   const hw = st.ww * 0.5, bay = p.bay;
   const c0 = Math.max(0, Math.floor(r.u0 / bay) - 1), c1 = Math.floor(r.u1 / bay) + 1;
   for (let col = c0; col <= c1; col++) {
@@ -625,9 +656,7 @@ const scale = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
 const mixC = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 // Linear colours (the facade shader's frame/trim colours where pieces stand over its paint).
-const FRAME_BRONZE: RGB = [0.32, 0.30, 0.27];
 const FRAME_DARK: RGB = [0.16, 0.17, 0.18];
-const FRAME_LIGHT: RGB = [0.75, 0.73, 0.68];
 const PALE_STONE: RGB = [0.62, 0.58, 0.52];
 const STUCCO_TRIM: RGB = [0.78, 0.76, 0.72];
 const ALUMINIUM: RGB = [0.5, 0.51, 0.52];
@@ -695,7 +724,7 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
   const base = b.base;
   const layers = LAYERS.map(() => new PieceList(32));
   const mat = p.mat;
-  const st = FACADE_STYLES[mat];
+  const st = p.style;
   const seed = p.seed;
   const wall = s.wall;
 
@@ -737,11 +766,17 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
   // Per-class trim choices (seeded, stable per building).
   const stoneTrim = hashS(seed, 1) < 0.5; // brick: pale stone vs brick soldier course
   const stuccoTrim = fract32(f32(seed * f32(5.3))) >= 0.5; // the shader paints trim round these windows
-  const sliders = hashS(seed, 2) < 0.55;
   const woodTrim: RGB = s.house && s.house.kind !== 'apartment' ? linearRGB(s.house.trim) : [WOOD_WHITE, WOOD_DARK, WOOD_GREEN, WOOD_WHITE][Math.floor(hashS(seed, 3) * 4)];
   // Concrete: tall blocks are finned (Evans, Barker), lower ones half the time.
   const finned = b.levels >= 6 || hashS(seed, 4) < 0.5;
   const stucco: RGB = scale(wall, 1.04);
+  // Painted stucco blocks (shops, apartments): a trim colour for cornice, string course and casings — cream
+  // on coloured or darker walls, a deeper shade of the wall (or a dark green / oxblood) on pale ones.
+  const painted = (mat === MAT.stucco || mat === MAT.generic) && !isHouse(s) && !b.landmark;
+  const lum = wall[0] * 0.2126 + wall[1] * 0.7152 + wall[2] * 0.0722;
+  const accent: RGB = lum < 0.42 ? mixC(wall, [0.72, 0.68, 0.6], 0.8)
+    : hashS(seed, 12) < 0.55 ? scale(wall, 0.62) : hashS(seed, 13) < 0.5 ? [0.09, 0.16, 0.12] : [0.24, 0.07, 0.06];
+  const anyShop = runs.some((r) => shopsOn(r).length > 0);
 
   let windows = 0;
   const cells: WindowCell[] = [];
@@ -793,6 +828,11 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
         box(BAND.run, r, u, vLo, vHi, fw, IN, fd, scale(wall, 1.03), SURF.stone);
       }
     }
+    // String course at the first floor line on painted and brick blocks of two floors or more (the shop
+    // fascias do that job where there are shops).
+    if ((painted || (mat === MAT.brick && !b.name)) && p.wh > 1.6 * p.fh && !shopsOn(r).length && len > 2) {
+      ledge(p.fh - 0.16, p.fh + 0.04, 0.08, painted ? accent : stoneTrim ? PALE_STONE : scale(wall, 0.85), painted ? SURF.paint : SURF.stone);
+    }
     // Curtain-wall mullion grid.
     if (mat === MAT.modern && cells.length) curtainGrid(r, cells);
     // Cornice / eave / coping.
@@ -816,6 +856,15 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
         // Eave soffit and fascia under the pitched roof.
         if (mat === MAT.wood) ledge(wh - 0.2, wh + 0.04, 0.68, EAVE_WOOD, SURF.paint);
         else ledge(wh - 0.14, wh + 0.04, 0.34, scale(stucco, 0.92), SURF.paint);
+      } else if (painted && p.wh > 1.6 * p.fh) {
+        // A built-up cornice: frieze, bed moulding and a projecting corona, on brackets on the shop streets.
+        ledge(wh - 0.4, wh - 0.18, 0.03, accent, SURF.paint);
+        ledge(wh - 0.18, wh - 0.06, 0.15, accent, SURF.paint);
+        ledge(wh - 0.06, wh + 0.12, 0.38, scale(accent, 1.04), SURF.paint);
+        if (anyShop || hashS(seed, 14) < 0.4) {
+          const n = Math.floor((len - 0.4) / 0.75);
+          for (let k = 0; k <= n; k++) box(BAND.trim, r, r.u0 + 0.2 + ((len - 0.4) * k) / Math.max(1, n), wh - 0.36, wh - 0.06, 0.11, IN, 0.3, accent, SURF.paint);
+        }
       } else if (s.parapet <= 0) {
         ledge(wh - 0.22, wh, 0.05, mat === MAT.modern ? ALUMINIUM : scale(stucco, 0.95), mat === MAT.modern ? SURF.metal : SURF.paint);
       }
@@ -829,6 +878,9 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
 
   for (const d of doors) doorPieces(d);
   if (b.roof === ROOF.flat) roofPieces();
+  // Fire escapes on unnamed brick blocks of three floors and up (and some painted ones of four); the shop
+  // fronts hang their own on buildings with shops.
+  if (!anyShop && !b.name && b.levels >= 3 && (mat === MAT.brick || (painted && b.levels >= 4 && hashS(seed, 15) < 0.3))) fireEscape();
   if (s.house) {
     housePieces(s.house, s, runs, doors, {
       box,
@@ -841,9 +893,47 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
   return { layers, doors, windows };
 
   // ---------------------------------------------------------------------------------------------
+  function fireEscape() {
+    // On the longest level run, in front of a window column a third of the way along.
+    let best: WallRun | null = null;
+    for (const r of runs) if (r.level && r.u1 - r.u0 > 9 && (!best || r.u1 - r.u0 > best.u1 - best.u0)) best = r;
+    if (!best) return;
+    const r = best;
+    const cs = runWindows(r, p, st.edge);
+    if (!cs.length) return;
+    const cols = [...new Set(cs.map((c) => c.uc))].sort((a, z) => a - z);
+    const uc = cols[Math.floor(cols.length * (0.25 + 0.3 * hashS(seed, 16)))];
+    const w = Math.min(3.6, Math.max(2.6, p.bay * 1.1)), dep = 1.15, steel: RGB = [0.045, 0.045, 0.05];
+    const lo = uc - w / 2;
+    if (lo < r.u0 + 0.2 || uc + w / 2 > r.u1 - 0.2) return;
+    for (const f of p.floors) {
+      if (f.floor < 1) continue;
+      const y = f.v0 - 0.08; // the platform just under the sill
+      if (y + 1.1 > r.top) break;
+      box(BAND.run, r, uc, y - 0.06, y, w, IN, dep, steel, SURF.metal);
+      // Rails: top and mid rails along the front and ends, balusters.
+      box(BAND.trim, r, uc, y + 0.95, y + 1.0, w, dep - 0.04, dep, steel, SURF.metal);
+      box(BAND.trim, r, uc, y + 0.45, y + 0.49, w, dep - 0.035, dep - 0.005, steel, SURF.metal);
+      for (const e of [lo + 0.02, uc + w / 2 - 0.02]) box(BAND.trim, r, e, y, y + 1.0, 0.04, IN, dep, steel, SURF.metal);
+      for (let k = 1; k < 8; k++) box(BAND.frame, r, lo + (w * k) / 8, y, y + 0.95, 0.02, dep - 0.03, dep - 0.01, steel, SURF.metal);
+      // Stair down to the platform below (or a drop ladder over the street at the first floor): stepped treads.
+      if (f.floor >= 2) {
+        const rise = p.fh, n = 9, run = Math.min(w - 0.5, 2.5);
+        for (let k = 0; k < n; k++) {
+          const t = (k + 0.5) / n;
+          box(BAND.trim, r, lo + 0.3 + run * t, y - rise + rise * t - 0.03, y - rise + rise * t, run / n + 0.04, 0.3, dep - 0.08, steel, SURF.metal);
+        }
+      } else {
+        for (const e of [uc + w / 2 - 0.55, uc + w / 2 - 0.15]) box(BAND.trim, r, e, y - 2.2, y, 0.035, dep - 0.2, dep - 0.16, steel, SURF.metal);
+        for (let k = 1; k < 7; k++) box(BAND.frame, r, uc + w / 2 - 0.35, y - (2.2 * k) / 7 - 0.015, y - (2.2 * k) / 7 + 0.015, 0.4, dep - 0.2, dep - 0.16, steel, SURF.metal);
+      }
+    }
+  }
+
   function windowPieces(c: WindowCell, r: WallRun) {
     const { uc, w, v0, v1 } = c;
-    const tv = v0 + (v1 - v0) * 0.68; // the shader's transom line
+    // Sash frames, mullions and transoms are the shader's: they sit on the glass, behind the reveal it draws by
+    // parallax. The pieces here are what stands at the wall face: casings, sills, lintels and hoods.
     switch (mat) {
       case MAT.granite: {
         // Stone architrave, projecting sill and a cornice hood (some with a keystone), bronze mullions.
@@ -852,32 +942,23 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
         box(BAND.trim, r, uc, v0 - 0.22, v0 - 0.02, w + 2 * a + 0.24, IN, 0.18, stone, SURF.stone);
         box(BAND.trim, r, uc, v1 + a, v1 + a + 0.16, w + 2 * a + 0.36, IN, 0.23, scale(wall, 1.12), SURF.stone);
         if (hashS(seed, 6) < 0.6) box(BAND.trim, r, uc, v1 - 0.02, v1 + a + 0.06, 0.3, IN, 0.12, stone, SURF.stone);
-        box(BAND.frame, r, uc, v0, v1, 0.09, IN, 0.035, FRAME_BRONZE, SURF.metal);
-        box(BAND.frame, r, uc, tv - 0.045, tv + 0.045, w, IN, 0.035, FRAME_BRONZE, SURF.metal);
         break;
       }
       case MAT.brick: {
-        // Sill (pale stone or a brick rowlock), lintel (stone or a soldier course), white sash frame.
+        // Sill (pale stone or a brick rowlock), lintel (stone or a soldier course).
         box(BAND.trim, r, uc, v0 - 0.12, v0, w + 0.24, IN, 0.09, stoneTrim ? PALE_STONE : scale(wall, 0.78), SURF.stone);
         box(BAND.trim, r, uc, v1, v1 + 0.05 * p.fh, w + 0.08 * p.bay, IN, 0.025, stoneTrim ? PALE_STONE : scale(wall, 0.8), SURF.stone);
-        ring(BAND.frame, r, uc, v0, v1, w - 0.1, 0.07, IN, 0.035, FRAME_LIGHT, SURF.paint);
-        box(BAND.frame, r, uc, v0, v1, 0.06, IN, 0.03, FRAME_LIGHT, SURF.paint);
-        box(BAND.frame, r, uc, tv - 0.03, tv + 0.03, w, IN, 0.03, FRAME_LIGHT, SURF.paint);
         break;
       }
       case MAT.concrete: {
-        // Dark metal frame with a centre mullion; a precast sill where there are no fins.
-        ring(BAND.frame, r, uc, v0, v1, w - 0.1, 0.07, IN, 0.05, FRAME_DARK, SURF.metal);
-        box(BAND.frame, r, uc, v0, v1, 0.06, IN, 0.04, FRAME_DARK, SURF.metal);
+        // A precast sill where there are no fins.
         if (!finned) box(BAND.trim, r, uc, v0 - 0.08, v0, w + 0.1, IN, 0.1, scale(wall, 1.05), SURF.stone);
         break;
       }
       case MAT.stucco: {
-        // Painted trim (where the shader paints it), a stucco sill, aluminium sliders or painted sash.
-        if (stuccoTrim) ring(BAND.trim, r, uc, v0 - 0.04, v1 + 0.04, w + 0.08, 0.13, IN, 0.035, mixC(wall, STUCCO_TRIM, 0.5), SURF.paint);
+        // Painted trim (where the shader paints it) and a stucco sill.
+        if (stuccoTrim) ring(BAND.trim, r, uc, v0 - 0.04, v1 + 0.04, w + 0.08, 0.13, IN, 0.035, painted ? accent : mixC(wall, STUCCO_TRIM, 0.5), SURF.paint);
         box(BAND.trim, r, uc, v0 - 0.08, v0 - 0.01, w + 0.2, IN, 0.075, scale(stucco, 1.03), SURF.stone);
-        ring(BAND.frame, r, uc, v0, v1, w - 0.1, 0.05, IN, 0.03, sliders ? ALUMINIUM : FRAME_LIGHT, sliders ? SURF.metal : SURF.paint);
-        if (sliders) box(BAND.frame, r, uc, v0, v1, 0.05, IN, 0.04, ALUMINIUM, SURF.metal);
         break;
       }
       case MAT.wood: {
@@ -885,15 +966,10 @@ export function buildingPieces(s: BuildingStyle, runs: readonly WallRun[], doorS
         ring(BAND.trim, r, uc, v0, v1, w, 0.1, IN, 0.04, woodTrim, SURF.paint);
         box(BAND.trim, r, uc, v1 + 0.1, v1 + 0.19, w + 0.4, IN, 0.08, woodTrim, SURF.paint);
         box(BAND.trim, r, uc, v0 - 0.12, v0 - 0.05, w + 0.32, IN, 0.08, woodTrim, SURF.paint);
-        box(BAND.frame, r, uc, v0, v1, 0.05, IN, 0.025, FRAME_LIGHT, SURF.paint);
-        box(BAND.frame, r, uc, tv - 0.025, tv + 0.025, w, IN, 0.025, FRAME_LIGHT, SURF.paint);
         break;
       }
       default: {
         box(BAND.trim, r, uc, v0 - 0.08, v0 - 0.01, w + 0.18, IN, 0.07, scale(wall, 1.05), SURF.stone);
-        ring(BAND.frame, r, uc, v0, v1, w - 0.1, 0.06, IN, 0.03, FRAME_LIGHT, SURF.paint);
-        box(BAND.frame, r, uc, v0, v1, 0.05, IN, 0.025, FRAME_LIGHT, SURF.paint);
-        box(BAND.frame, r, uc, tv - 0.025, tv + 0.025, w, IN, 0.025, FRAME_LIGHT, SURF.paint);
       }
     }
   }

@@ -96,6 +96,69 @@ function stoneMaterial(ctx: LandmarkCtx, flood: { value: number }): THREE.MeshSt
   return m;
 }
 
+/**
+ * The observation deck inside: Sierra granite with its salt-and-pepper grain (black biotite flecks, white
+ * feldspar), ashlar courses on the walls and square slabs on the floor, and occlusion where floor meets wall,
+ * in the corners and under the bell frame (computed from the tower-local position: the room is a box).
+ */
+function deckMaterial(ctx: LandmarkCtx, flood: { value: number }): THREE.MeshStandardMaterial {
+  const m = stoneMaterial(ctx, flood);
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (shader, r) => {
+    prev.call(m, shader, r);
+    shader.vertexShader = 'varying vec3 vDeckP;\nvarying vec3 vDeckN;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vDeckP = position;\n  vDeckN = normal;');
+    shader.fragmentShader = 'varying vec3 vDeckP;\nvarying vec3 vDeckN;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  {
+    vec3 P = vDeckP;
+    vec3 N = normalize(vDeckN);
+    float hw = ${B.innerHw.toFixed(3)}, deck = ${H.deck.toFixed(3)}, ceil = ${H.ceiling.toFixed(3)};
+    bool floorF = N.y > 0.5, ceilF = N.y < -0.5;
+    // along-surface coordinates: floor/ceiling use x,z; walls use the horizontal along the wall and y
+    vec2 uv = (floorF || ceilF) ? P.xz : vec2(abs(N.x) > 0.5 ? P.z : P.x, P.y);
+    float mpp = length(fwidth(uv));
+    // granite grain: round biotite flecks and paler feldspar, a fleck or two per centimetre-scale cell; crisp
+    // close up, averaged into the mean tone a few metres off (no shimmering squares)
+    vec2 q = uv * 55.0;
+    vec2 qi = floor(q);
+    float h1 = fract(sin(dot(qi, vec2(12.9898, 78.233))) * 43758.5453);
+    float h2 = fract(sin(dot(qi, vec2(39.3468, 11.135))) * 24634.6345);
+    vec2 fo = vec2(h2, fract(h1 * 7.31)) * 0.5 + 0.25;
+    float fr = 0.16 + 0.18 * fract(h1 * 3.7);
+    float fw = mpp * 55.0;
+    float dot1 = 1.0 - smoothstep(fr - fw, fr + fw, length(fract(q) - fo));
+    float grainA = 1.0 - smoothstep(0.004, 0.012, mpp);
+    float fleck = dot1 * (h1 > 0.72 ? -0.38 : (h1 < 0.3 ? 0.1 : 0.0)) * grainA;
+    float mott = fract(sin(dot(floor(uv * 6.0), vec2(7.13, 3.71))) * 9137.1);
+    float tone = 1.0 + fleck - 0.035 * (1.0 - grainA) + (mott - 0.5) * 0.05;
+    // joints: ashlar courses 0.46 m high, blocks 0.92 m long staggered; floor slabs 0.92 m square
+    vec2 cell = (floorF || ceilF) ? uv / 0.92 : vec2(uv.x / 0.92 + 0.5 * mod(floor(uv.y / 0.46), 2.0), uv.y / 0.46);
+    vec2 jd = abs(fract(cell) - 0.5);
+    vec2 jw = fwidth(cell);
+    float joint = max(smoothstep(0.5 - jw.x * 1.2 - 0.008, 0.5, jd.x), smoothstep(0.5 - jw.y * 1.2 - 0.008, 0.5, jd.y));
+    joint *= 1.0 - smoothstep(0.06, 0.2, max(jw.x, jw.y));
+    float blockK = fract(sin(dot(floor(cell), vec2(5.17, 9.31))) * 7514.3);
+    tone *= (1.0 - 0.3 * joint) * (0.95 + 0.1 * blockK);
+    // occlusion: where floor meets the walls, in the vertical corners, under the ceiling, under the bells
+    float dWall = hw - max(abs(P.x), abs(P.z));
+    float dCorner = hw - min(abs(P.x), abs(P.z));
+    float ao = 1.0;
+    if (floorF) {
+      ao *= 1.0 - 0.45 * exp(-dWall / 0.35);
+      ao *= 1.0 - 0.3 * (1.0 - smoothstep(1.2, 2.2, max(abs(P.x), abs(P.z))));
+    } else if (ceilF) {
+      ao *= 1.0 - 0.5 * exp(-dWall / 0.5);
+    } else {
+      ao *= 1.0 - 0.45 * exp(-(P.y - deck) / 0.35);
+      ao *= 1.0 - 0.35 * exp(-(ceil - P.y) / 0.45);
+      ao *= 1.0 - 0.4 * exp(-dCorner / 0.35);
+    }
+    diffuseColor.rgb *= tone * ao;
+  }`);
+  };
+  m.customProgramCacheKey = () => 'campanile-deck-granite';
+  return m;
+}
+
 function colliders(ctx: LandmarkCtx, p: Placement): number {
   let n = 0;
   const add = (c: Collider) => {
@@ -208,7 +271,7 @@ const campanile: Landmark = {
 
     const parts = {
       stone: new MeshBuilder(), metal: new MeshBuilder(), bells: new MeshBuilder(), glass: new MeshBuilder(),
-      hedge: new MeshBuilder(), copper: new MeshBuilder(),
+      hedge: new MeshBuilder(), copper: new MeshBuilder(), inner: new MeshBuilder(),
     };
     const stoneHex = (ctx.mats.granite as THREE.MeshStandardMaterial).color?.getHex?.() ?? 0xd9d3c5;
     buildTower(parts, {
@@ -241,7 +304,11 @@ const campanile: Landmark = {
     };
     const stone = add(parts.stone, stoneMat, 'campanile-stone')!;
     add(parts.metal, metalMat, 'campanile-bronze');
-    add(parts.bells, ctx.mats.bronze, 'campanile-bells');
+    add(parts.inner, deckMaterial(ctx, flood), 'campanile-deck');
+    // Cast bronze, warm and fairly glossy (the bells catch the light from the arches).
+    const bellMat = new THREE.MeshStandardMaterial({ color: 0x9a7444, vertexColors: true, roughness: 0.38, metalness: 0.55 });
+    bellMat.name = 'campanile bells';
+    add(parts.bells, bellMat, 'campanile-bells');
     add(parts.glass, ctx.mats.glass, 'campanile-lantern');
     add(parts.hedge, hedgeMat, 'campanile-hedge');
     add(parts.copper, ctx.mats.copper, 'campanile-lincoln');

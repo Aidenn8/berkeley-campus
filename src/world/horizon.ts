@@ -276,6 +276,111 @@ function lightMaterial(shared: SharedUniforms): THREE.ShaderMaterial {
   });
 }
 
+/**
+ * Lights over San Francisco's land (x -20 to -11.7 km, z 6.4 to 17.5 km): a jittered 150 m grid kept where the
+ * ground is above water, thinned away from downtown. Deterministic.
+ */
+export function cityCarpet(ground: (x: number, z: number) => number): { p: V3; c: [number, number, number]; s: number }[] {
+  const out: { p: V3; c: [number, number, number]; s: number }[] = [];
+  const step = 150;
+  let k = 0;
+  for (let z = 6400; z < 17500; z += step) {
+    for (let x = -20000; x < -11700; x += step) {
+      k++;
+      const jx = x + (hash1(k * 3 + 1) - 0.5) * step, jz = z + (hash1(k * 3 + 2) - 0.5) * step;
+      const y = ground(jx, jz);
+      if (!(y > 1.5)) continue;
+      const dDown = Math.hypot(jx + 12350, jz - 9150);
+      if (hash1(k * 3 + 3) > 0.35 + 0.6 * Math.exp(-dDown / 3500)) continue;
+      const h = hash1(k * 7 + 5);
+      const c: [number, number, number] = h < 0.55 ? [1.0, 0.6, 0.28] : h < 0.9 ? [1.0, 0.86, 0.66] : [0.8, 0.88, 1.0];
+      out.push({ p: [jx, y + 6, jz], c: [c[0] * 0.4, c[1] * 0.4, c[2] * 0.4], s: 1.3 + 0.8 * hash1(k * 11 + 9) });
+    }
+  }
+  return out;
+}
+
+/** One moving headlight / taillight speck: a segment it drives along, its phase and laps per second. */
+export interface Speck { ax: number; ay: number; az: number; bx: number; by: number; bz: number; phase: number; rate: number }
+
+/**
+ * Specks of traffic on the arterials for night aerials: on every 'major' line, both directions (offset to their
+ * side of the centre line), one speck per ~`spacing` m, each driving its segment at 10-15 m/s and looping.
+ * Deterministic (hashed), so a view looks the same on every load.
+ */
+export function arterialSpecks(paths: readonly { kind: string; width: number; points: readonly (readonly [number, number])[] }[],
+  heightAt: (x: number, z: number) => number, spacing = 70): Speck[] {
+  const out: Speck[] = [];
+  let k = 0;
+  for (const p of paths) {
+    if (p.kind !== 'major') continue;
+    const off = Math.max(1.5, p.width / 4);
+    for (let i = 1; i < p.points.length; i++) {
+      const [x0, z0] = p.points[i - 1], [x1, z1] = p.points[i];
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      if (len < 8) continue;
+      const nx = -(z1 - z0) / len, nz = (x1 - x0) / len;
+      for (const dir of [1, -1]) {
+        const [sx, sz, ex, ez] = dir > 0 ? [x0, z0, x1, z1] : [x1, z1, x0, z0];
+        const ox = nx * off * dir, oz = nz * off * dir;
+        const n = Math.max(1, Math.round(len / spacing));
+        for (let j = 0; j < n; j++) {
+          k++;
+          const speed = 10 + 5 * hash1(k * 13 + 5);
+          out.push({
+            ax: sx + ox, ay: heightAt(sx, sz) + 0.9, az: sz + oz, bx: ex + ox, by: heightAt(ex, ez) + 0.9, bz: ez + oz,
+            phase: (j + hash1(k * 7 + 1) * 0.8) / n, rate: speed / len,
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Night traffic specks (see arterialSpecks): moving in the vertex shader, white when heading toward the camera and
+ * red going away, faded in only beyond ~250 m, where the real vehicles stop being drawn.
+ */
+function speckMaterial(shared: SharedUniforms): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    name: 'arterial traffic specks',
+    uniforms: { uNight: shared.env.uNight, uTime: shared.env.uTime, uPixelRatio: { value: 1 } },
+    vertexShader: /* glsl */ `
+      attribute vec3 aB;
+      attribute vec2 aP;
+      uniform float uTime, uPixelRatio;
+      varying vec3 vColor;
+      varying float vFade;
+      void main() {
+        float t = fract(aP.x + uTime * aP.y);
+        vec3 wp = mix(position, aB, t);
+        vec4 mv = viewMatrix * vec4(wp, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float dist = -mv.z;
+        // Toward the camera: the headlights show; away: the tail lights.
+        vec3 dir = aB - position;
+        float toward = step(dot(dir, cameraPosition - wp), 0.0);
+        vColor = mix(vec3(1.0, 0.86, 0.66), vec3(1.0, 0.08, 0.04), toward);
+        gl_PointSize = mix(2.6, 2.0, toward) * uPixelRatio;
+        // In from 250 m (real cars are drawn nearer), out at the ends of each segment, thinned by haze far off.
+        vFade = smoothstep(250.0, 450.0, dist) * smoothstep(0.0, 0.06, t) * smoothstep(1.0, 0.94, t) * exp(-dist / 9000.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uNight;
+      varying vec3 vColor;
+      varying float vFade;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        float a = smoothstep(0.5, 0.1, d);
+        gl_FragColor = vec4(vColor * a * vFade * smoothstep(0.3, 0.8, uNight) * 2.2, 1.0);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+}
+
 export function createHorizon(world: World, shared: SharedUniforms): Horizon {
   const group = new THREE.Group();
   group.name = 'horizon';
@@ -456,6 +561,10 @@ export function createHorizon(world: World, shared: SharedUniforms): Horizon {
     }
   }
 
+  // San Francisco's lights across the water: a faint carpet of street and window lights over the city's land
+  // (sodium amber and white, denser toward downtown), so the far shore reads as a line of light at night.
+  for (const q of cityCarpet(ground)) lights.push(q);
+
   // Tall towers' aviation lights.
   for (const t of SF_TOWERS.filter((t) => t.h > 180)) lights.push({ p: [t.x, Math.max(2, ground(t.x, t.z)) + t.h + 2, t.z], c: red, s: 2.4 });
 
@@ -500,17 +609,39 @@ export function createHorizon(world: World, shared: SharedUniforms): Horizon {
   lightPts.renderOrder = 4;
   group.add(lightPts);
 
+  // Night traffic on the arterials (aerials).
+  const specks = arterialSpecks(world.paths, ground);
+  const spA = new Float32Array(specks.length * 3), spB = new Float32Array(specks.length * 3), spP = new Float32Array(specks.length * 2);
+  specks.forEach((q, i) => {
+    spA[i * 3] = q.ax; spA[i * 3 + 1] = q.ay; spA[i * 3 + 2] = q.az;
+    spB[i * 3] = q.bx; spB[i * 3 + 1] = q.by; spB[i * 3 + 2] = q.bz;
+    spP[i * 2] = q.phase; spP[i * 2 + 1] = q.rate;
+  });
+  const speckGeo = new THREE.BufferGeometry();
+  speckGeo.setAttribute('position', new THREE.BufferAttribute(spA, 3));
+  speckGeo.setAttribute('aB', new THREE.BufferAttribute(spB, 3));
+  speckGeo.setAttribute('aP', new THREE.BufferAttribute(spP, 2));
+  speckGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
+  const speckMat = speckMaterial(shared);
+  const speckPts = new THREE.Points(speckGeo, speckMat);
+  speckPts.name = 'arterial traffic specks';
+  speckPts.frustumCulled = false;
+  speckPts.renderOrder = 4;
+  speckPts.visible = false;
+  group.add(speckPts);
+
   return {
     group,
     towers: towers.length,
     update(night: number, pixelRatio?: number) {
       ggMat.emissiveIntensity = 0.35 * THREE.MathUtils.smoothstep(night, 0.3, 0.8);
       lightPts.visible = night > 0.2;
-      if (pixelRatio) lightMat.uniforms.uPixelRatio.value = pixelRatio;
+      speckPts.visible = night > 0.3 && specks.length > 0;
+      if (pixelRatio) { lightMat.uniforms.uPixelRatio.value = pixelRatio; speckMat.uniforms.uPixelRatio.value = pixelRatio; }
     },
     dispose() {
       skyGeo.dispose(); skyMat.dispose(); bridgeGeo.dispose(); bridgeMat.dispose(); ggGeo.dispose(); ggMat.dispose();
-      lineGeo.dispose(); lineMat.dispose(); lightGeo.dispose(); lightMat.dispose();
+      lineGeo.dispose(); lineMat.dispose(); lightGeo.dispose(); lightMat.dispose(); speckGeo.dispose(); speckMat.dispose();
     },
   };
 }

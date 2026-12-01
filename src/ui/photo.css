@@ -1,0 +1,18 @@
+/* Photo mode shots row: golden-hour flyovers and depth of field, shown with the time bar. */
+.bk-photo-shots {
+  position: absolute; left: 50%; bottom: calc(96px + var(--bk-sb)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center;
+  width: max-content; max-width: calc(100% - 32px); pointer-events: auto;
+  opacity: 0; visibility: hidden; transition: opacity 0.45s ease, visibility 0s linear 0.45s;
+}
+.bk-photo-shots.bk-placard { padding: 10px 14px 10px 18px; }
+.bk-photo-shots.bk-placard::after { display: none; }
+.bk-photo-shots.bk-placard::before { inset: 5px; }
+.bk-photo-shots.is-on { opacity: 1; visibility: visible; transition: opacity 0.3s ease, visibility 0s; }
+.bk-photo-shots .bk-set-label { white-space: nowrap; font-size: 15px; }
+.bk-photo-shots .bk-button { height: 32px; padding: 0 12px; font-size: 14px; }
+.bk-photo-shots .bk-button[aria-pressed='true'] { background: var(--bk-ink, #182740); color: var(--bk-paper, #fbf6ea); }
+.bk-photo-shots .bk-button[hidden] { display: none; }
+@media (max-width: 640px), (max-height: 500px) {
+  .bk-photo-shots { bottom: auto; top: calc(150px + var(--bk-st)); }
+}

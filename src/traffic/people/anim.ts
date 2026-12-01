@@ -154,13 +154,98 @@ function standPose(o: Float32Array, inp: PoseInput): void {
   o[P.headPitch] = 0.04 * Math.sin(t * 0.4 + s * 3);
   o[P.dy] = -0.012 * (1 + shift * 0.2) * relax / 0.1;
   o[P.dz] = 0; o[P.armOut] = 0.08; o[P.roll] = 0.035 * shift;
+  // Idle business now and then: a look round, a glance at the watch, hitching the bag straps, a stretch.
+  if (inp.mode !== MODE.chat) idleGesture(o, inp, 1 - inp.talk);
+  else if (inp.talk < 0.5) {
+    // Listening: nods along, and now and then a laugh (head back, shoulders up).
+    const k = 1 - inp.talk * 2;
+    o[P.headPitch] += 0.06 * Math.max(0, Math.sin(t * 2.2 + s * 13)) * k;
+    const laugh = gestureEnvelope(t * 0.11 + s * 3.7) * (hash01(Math.floor(t * 0.11 + s * 3.7) + s * 91) < 0.3 ? 1 : 0) * k;
+    if (laugh > 0) {
+      o[P.headPitch] -= 0.22 * laugh * (0.8 + 0.2 * Math.sin(t * 14));
+      o[P.pitch] -= 0.05 * laugh;
+      o[P.shL] += 0.08 * laugh; o[P.shR] += 0.08 * laugh;
+      o[P.dy] += 0.01 * laugh * Math.abs(Math.sin(t * 11));
+    }
+  }
   if (inp.talk > 0) {
-    // Talking with the hands: one forearm comes up and moves with the words, a little nodding.
+    // Talking with the hands: one forearm comes up and moves with the words, a little nodding; the more
+    // animated talkers use both hands.
     const k = inp.talk, side = s < 0.5 ? P.elR : P.elL, sh = s < 0.5 ? P.shR : P.shL;
     o[side] = lerp(o[side], 1.25 + 0.45 * Math.sin(t * 3.1 + s * 7), k);
     o[sh] = lerp(o[sh], 0.32 + 0.12 * Math.sin(t * 1.9 + s * 4), k);
+    if (s > 0.3 && s < 0.75) {
+      const side2 = s < 0.5 ? P.elL : P.elR, sh2 = s < 0.5 ? P.shL : P.shR;
+      const k2 = k * Math.max(0, Math.sin(t * 0.9 + s * 17));
+      o[side2] = lerp(o[side2], 1.1 + 0.35 * Math.sin(t * 2.7 + s * 3), k2);
+      o[sh2] = lerp(o[sh2], 0.25 + 0.1 * Math.sin(t * 2.3 + s * 8), k2);
+    }
     o[P.headPitch] += 0.07 * Math.sin(t * 2.6 + s * 11) * k;
     o[P.headYaw] *= 1 - 0.6 * k;
+  }
+}
+
+/** A repeatable 0..1 hash. */
+function hash01(x: number): number {
+  const v = Math.sin(x * 127.1 + 311.7) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+/** 0..1 bump over one unit of `u`: eases in, holds, eases out (a gesture inside its slot). */
+function gestureEnvelope(u: number): number {
+  const f = u - Math.floor(u);
+  if (f < 0.15 || f > 0.75) return 0;
+  const a = clamp((f - 0.15) / 0.12, 0, 1), b = clamp((0.75 - f) / 0.12, 0, 1);
+  const e = Math.min(a, b);
+  return e * e * (3 - 2 * e);
+}
+
+export const IDLE = { none: 0, lookRound: 1, watch: 2, straps: 3, stretch: 4, pockets: 5 } as const;
+
+/** The idle gesture a standing person is doing at time t (slots of ~7 s, one gesture or none per slot). */
+export function idleAt(t: number, seed: number): { kind: number; k: number } {
+  const u = t / (6 + 3 * seed) + seed * 7.3;
+  const slot = Math.floor(u);
+  const r = hash01(slot + seed * 53);
+  const kind = r < 0.3 ? IDLE.none : r < 0.5 ? IDLE.lookRound : r < 0.64 ? IDLE.watch : r < 0.78 ? IDLE.straps : r < 0.88 ? IDLE.stretch : IDLE.pockets;
+  return { kind, k: kind === IDLE.none ? 0 : gestureEnvelope(u) };
+}
+
+function idleGesture(o: Float32Array, inp: PoseInput, amount: number): void {
+  if (amount <= 0) return;
+  const { kind, k: k0 } = idleAt(inp.t, inp.seed);
+  const k = k0 * amount, t = inp.t, s = inp.seed;
+  if (k <= 0) return;
+  if (kind === IDLE.lookRound) {
+    // A proper look round: head and a little of the chest turn one way, then the other.
+    const a = Math.sin(t * 0.9 + s * 6);
+    o[P.headYaw] = lerp(o[P.headYaw], 0.95 * a, k);
+    o[P.twist] += 0.08 * a * k;
+    o[P.headPitch] += 0.05 * k;
+  } else if (kind === IDLE.watch) {
+    // Glance at the watch (or the phone in the left hand): forearm up across the body, head down.
+    o[P.shL] = lerp(o[P.shL], 0.42, k);
+    o[P.elL] = lerp(o[P.elL], 1.55, k);
+    o[P.headPitch] = lerp(o[P.headPitch], 0.45, k);
+    o[P.headYaw] = lerp(o[P.headYaw], 0.2, k);
+  } else if (kind === IDLE.straps) {
+    // Thumbs under the bag straps, hitching them up once.
+    const hitch = Math.max(0, Math.sin(t * 5 + s)) * 0.5;
+    o[P.shL] = lerp(o[P.shL], 0.12, k); o[P.shR] = lerp(o[P.shR], 0.12, k);
+    o[P.elL] = lerp(o[P.elL], 1.75 + 0.1 * hitch, k); o[P.elR] = lerp(o[P.elR], 1.75 + 0.1 * hitch, k);
+    o[P.armOut] = lerp(o[P.armOut], 0.2, k);
+    o[P.dy] += 0.008 * hitch * k;
+  } else if (kind === IDLE.stretch) {
+    // Rolling the neck and leaning back a touch.
+    o[P.headPitch] -= 0.25 * k;
+    o[P.roll] += 0.05 * Math.sin(t * 1.3 + s * 4) * k;
+    o[P.pitch] -= 0.05 * k;
+    o[P.shL] -= 0.12 * k; o[P.shR] -= 0.12 * k;
+  } else if (kind === IDLE.pockets) {
+    // Hands in the pockets: arms in and slightly back, elbows soft.
+    o[P.shL] = lerp(o[P.shL], -0.08, k); o[P.shR] = lerp(o[P.shR], -0.08, k);
+    o[P.elL] = lerp(o[P.elL], 0.42, k); o[P.elR] = lerp(o[P.elR], 0.42, k);
+    o[P.armOut] = lerp(o[P.armOut], 0.16, k);
   }
 }
 
@@ -216,18 +301,22 @@ function walkPose(o: Float32Array, inp: PoseInput): void {
     solve2(ay - hipY, az, J.thigh, J.shin, true);
     o[side === 0 ? P.hipL : P.hipR] = ik.a;
     o[side === 0 ? P.kneeL : P.kneeR] = ik.b;
-    // Arm swings against the same-side leg.
-    const armAmp = lerp(0.2 + 0.12 * clamp(v - 1, 0, 1.2), 0.62, run);
-    const sw = clamp((az - c) / (A / 2), -1, 1);
+    // Arm swings against the same-side leg, a beat behind it (the arm hangs from the shoulder and follows),
+    // the forearm bending more on the way forward.
+    const armAmp = lerp(0.3 + 0.14 * clamp(v - 1, 0, 1.2), 0.66, run);
+    const sw = -Math.cos(TAU * (u - 0.045));
     const sh = armAmp * sw;
     o[side === 0 ? P.shL : P.shR] = sh;
-    o[side === 0 ? P.elL : P.elR] = lerp(0.22 + 0.22 * Math.max(0, sw), 1.45, run);
+    o[side === 0 ? P.elL : P.elR] = lerp(0.24 + 0.34 * Math.max(0, Math.sin(TAU * (u - 0.3))), 1.45, run);
   }
   o[P.pitch] = lerp(-0.03 - 0.02 * v, -0.17, run);
   o[P.twist] = lerp(0.07, 0.12, run) * Math.sin(ph * TAU);
   o[P.headYaw] = -0.6 * o[P.twist];
-  o[P.headPitch] = lerp(0.02, 0.12, run);
-  o[P.dy] = hipY - J.hipY;
+  // Landing on each step: the body settles a little more and the head nods after it (secondary motion).
+  const sinceStrike = (ph * 2) % 1;
+  const land = Math.exp(-sinceStrike / 0.07) * (1 - run * 0.5);
+  o[P.headPitch] = lerp(0.02, 0.12, run) + 0.035 * Math.exp(-((sinceStrike - 0.12) ** 2) / 0.006);
+  o[P.dy] = hipY - J.hipY - 0.01 * land;
   o[P.dz] = 0;
   o[P.armOut] = lerp(0.07, 0.12, run);
   o[P.roll] = 0.025 * Math.sin(ph * TAU);

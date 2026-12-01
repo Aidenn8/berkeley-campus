@@ -12,6 +12,8 @@ export interface Parts {
   glass: MeshBuilder; // lantern glazing (lit at night)
   hedge: MeshBuilder;
   copper: MeshBuilder; // the Lincoln bust (green patina)
+  /** Observation deck interior (walls, floor, ceiling): granite with joints and corner occlusion in its shader. */
+  inner: MeshBuilder;
 }
 
 export interface TowerOptions {
@@ -28,7 +30,6 @@ export interface TowerOptions {
 const MARBLE = 0xd2dbc9; // spire: white marble with a faint green bloom from the bronze lantern
 const DARK = 0x2b2f31; // window and doorway shadows
 const BRONZE = 0x3b4640; // patinated cast bronze
-const STEEL = 0x34373a;
 
 /** Night floodlight weight on the stone: uplit shaft, lit cornice and spire base, dim soffits. */
 export function floodGlow(y: number, ny: number): number {
@@ -272,8 +273,8 @@ function upperShaft(s: MeshBuilder, o: TowerOptions): void {
 // ---------------------------------------------------------------------------------------------- belfry
 
 const OPEN_C = [-B.bay, 0, B.bay];
-/** Inside the belfry: warm granite (daylight bounced off the floor). */
-const INNER_STONE = 0xc9b49a;
+/** Inside the belfry: the same pale Sierra granite, a touch warmer (daylight bounced off the floor). */
+const INNER_STONE = 0xd6cebd;
 const ARCH_SEG = 10;
 
 function belfry(p: Parts, o: TowerOptions): void {
@@ -308,10 +309,12 @@ function belfry(p: Parts, o: TowerOptions): void {
     grilles(p.metal, k);
     // interior face of the walls
     // inside: lit by daylight bouncing off the floor and walls (warm), not a black box
+    const inn = p.inner;
+    inn.glow = 0.3;
+    arcadeWall(inn, k, B.innerHw, H.parapetTop, H.ceiling, -B.innerHw, B.innerHw, true, INNER_STONE, 0.9);
+    inn.color(INNER_STONE, 0.86);
+    inn.faceRect(k, -B.innerHw, B.innerHw, H.deck, H.parapetTop, B.innerHw, true);
     s.glow = 0.3;
-    arcadeWall(s, k, B.innerHw, H.parapetTop, H.ceiling, -B.innerHw, B.innerHw, true, INNER_STONE, 0.62);
-    s.color(INNER_STONE, 0.55);
-    s.faceRect(k, -B.innerHw, B.innerHw, H.deck, H.parapetTop, B.innerHw, true);
     // reveals and arch soffits through the 1.2 m wall
     for (const c of OPEN_C) archReveal(s, k, c, o.stone);
     s.glow = floodGlow;
@@ -321,12 +324,13 @@ function belfry(p: Parts, o: TowerOptions): void {
     balustrade(s, k, o.stone);
   }
   // deck floor and ceiling
-  s.glow = 0.28;
-  s.color(INNER_STONE, 0.6);
+  const inn = p.inner;
+  inn.glow = 0.28;
+  inn.color(INNER_STONE, 0.9);
   const i = B.innerHw;
-  s.quad([-i, H.deck, i], [i, H.deck, i], [i, H.deck, -i], [-i, H.deck, -i]);
-  s.color(INNER_STONE, 0.42);
-  s.quad([-i, H.ceiling, -i], [i, H.ceiling, -i], [i, H.ceiling, i], [-i, H.ceiling, i]);
+  inn.quad([-i, H.deck, i], [i, H.deck, i], [i, H.deck, -i], [-i, H.deck, -i]);
+  inn.color(INNER_STONE, 0.7);
+  inn.quad([-i, H.ceiling, -i], [i, H.ceiling, -i], [i, H.ceiling, i], [-i, H.ceiling, i]);
   s.glow = floodGlow;
 }
 
@@ -575,42 +579,62 @@ function spire(p: Parts): void {
 
 // ---------------------------------------------------------------------------------------------- bells
 
+/** Bell frame beams (heights above the base): the big bells hang from the first, the trebles from the next. */
+export const BELL_BEAMS = [64.6, 66.55, 68.1] as const;
+
+
 function bells(p: Parts): void {
   const m = p.metal;
-  m.color(STEEL, 1);
+  // The carillon frame: riveted steel painted a dark bronze-green, hung so the big bells sit at eye level and
+  // above as you walk round the deck (from the deck they are the thing you see first, the view the second).
+  m.color(0x4a564d, 1);
   const f = 1.45;
-  for (const [sx, sz] of [[1, 1], [1, -1], [-1, -1], [-1, 1]]) m.box(sx * f, (H.deck + H.ceiling) / 2, sz * f, 0.08, (H.ceiling - H.deck) / 2, 0.08);
-  for (const y of [63.3, 66.55, 68.1]) {
+  for (const [sx, sz] of [[1, 1], [1, -1], [-1, -1], [-1, 1]]) m.box(sx * f, (H.deck + H.ceiling) / 2, sz * f, 0.07, (H.ceiling - H.deck) / 2, 0.07);
+  for (const y of BELL_BEAMS) {
     m.box(0, y, f, f, 0.07, 0.07);
     m.box(0, y, -f, f, 0.07, 0.07);
     m.box(f, y, 0, 0.07, 0.07, f);
     m.box(-f, y, 0, 0.07, 0.07, f);
   }
-  m.box(0, 66.55, 0, f, 0.06, 0.06);
-  m.box(0, 66.55, 0, 0.06, 0.06, f);
-  const prof: [number, number][] = [[1.0, 0], [0.97, 0.06], [0.86, 0.16], [0.72, 0.32], [0.64, 0.55], [0.6, 0.78], [0.55, 0.92], [0.4, 0.99], [0.0, 1.03]];
+  // diagonal braces and the cross beams the big bells hang from
+  for (const [sx, sz] of [[1, 1], [1, -1], [-1, -1], [-1, 1]]) {
+    m.box(sx * f, H.deck + 0.35, 0, 0.04, 0.04, f * 0.98);
+    m.box(0, H.deck + 0.35, sz * f, f * 0.98, 0.04, 0.04);
+  }
+  m.box(0, BELL_BEAMS[0], 0, f, 0.06, 0.06);
+  m.box(0, BELL_BEAMS[0], 0, 0.06, 0.06, f);
+  m.box(0, BELL_BEAMS[1], 0, f, 0.05, 0.05);
+  m.box(0, BELL_BEAMS[1], 0, 0.05, 0.05, f);
+  const prof: [number, number][] = [[1.0, 0], [0.97, 0.06], [0.9, 0.12], [0.8, 0.22], [0.71, 0.36], [0.65, 0.52], [0.61, 0.7], [0.58, 0.84], [0.5, 0.95], [0.32, 1.01], [0.0, 1.03]];
   const b = p.bells;
   /** A bell with its lip at `lip`, hung on a rod up to the beam at `beam`. */
   const bell = (x: number, lip: number, z: number, r: number, beam: number) => {
-    b.lathe(prof.map(([pr, py]) => [pr * r, lip + py * r * 1.55] as [number, number]), 12, x, z);
-    b.lathe([[0, lip + 0.35 * r], [0.93 * r, lip + 0.03 * r]], 12, x, z);
+    b.color(0xffffff, 1);
+    b.lathe(prof.map(([pr, py]) => [pr * r, lip + py * r * 1.55] as [number, number]), 28, x, z);
+    // the dark mouth
+    b.color(0x5a4a38, 1);
+    b.lathe([[0, lip + 0.4 * r], [0.95 * r, lip + 0.02 * r]], 28, x, z);
     const crown = lip + 1.55 * 1.03 * r;
+    m.color(0x4a564d, 1);
     m.box(x, crown + 0.05, z, 0.08 + 0.22 * r, 0.05, 0.08 + 0.1 * r);
     if (beam > crown + 0.1) m.box(x, (crown + beam) / 2, z, 0.03, (beam - crown) / 2, 0.03);
+    // the clapper hanging in the mouth
+    m.color(0x2f2f2c, 1);
+    m.box(x, lip + 0.1 * r, z, 0.06 * r + 0.015, 0.09 * r + 0.02, 0.06 * r + 0.015);
   };
   // the Great Bear bell in the middle, four large bells at the frame corners, trebles above
-  bell(0, 64.9, 0, 0.95, 66.55);
+  bell(0, 62.85, 0, 0.95, BELL_BEAMS[0]);
   for (let i = 0; i < 4; i++) {
     const a = Math.PI / 4 + (i * Math.PI) / 2;
-    bell(Math.cos(a) * 1.41, 65.2 + 0.08 * i, Math.sin(a) * 1.41, 0.4 - i * 0.03, 66.55);
+    bell(Math.cos(a) * 1.41, 63.15 + 0.08 * i, Math.sin(a) * 1.41, 0.4 - i * 0.03, BELL_BEAMS[0]);
   }
   for (let i = 0; i < 8; i++) {
     const a = (i * Math.PI) / 4;
-    bell(Math.cos(a) * 1.05, 67.0 - 0.06 * (i % 2), Math.sin(a) * 1.05, 0.22 - 0.012 * i, 68.1);
+    bell(Math.cos(a) * 1.05, 65.3 - 0.06 * (i % 2), Math.sin(a) * 1.05, 0.22 - 0.012 * i, BELL_BEAMS[1]);
   }
   for (let i = 0; i < 6; i++) {
     const a = 0.3 + (i * Math.PI) / 3;
-    bell(Math.cos(a) * 0.5, 67.55, Math.sin(a) * 0.5, 0.13, 68.1);
+    bell(Math.cos(a) * 0.5, 65.85, Math.sin(a) * 0.5, 0.13, BELL_BEAMS[1]);
   }
 }
 

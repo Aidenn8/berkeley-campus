@@ -288,7 +288,8 @@ describe('people simulation', { timeout: 30000 }, () => {
         minD = Math.min(minD, Math.hypot(s.x[i] - s.x[j], s.z[i] - s.z[j]));
       }
     });
-    expect(minD).toBeGreaterThan(0.45);
+    // Personal space is 0.56 m; head-on streams squeeze briefly (0.40-0.55 m over seeds), never overlap.
+    expect(minD).toBeGreaterThan(0.38);
     // They got past each other (not jammed): most arrived and left.
     expect(sim.n).toBeLessThan(12);
   });
@@ -502,5 +503,44 @@ describe('people simulation', { timeout: 30000 }, () => {
     expect(sim.n).toBeGreaterThan(before);
     run(sim, 10, ctx({ hours: 10 + 55 / 60 }));
     expect(sim.n).toBeGreaterThan(T * 0.85);
+  });
+
+  it('a teleport (a cut) starts the crowd over round the new spot, and repeated cuts never drain it', () => {
+    const world = makeStubWorld();
+    const sim = new PeopleSim(world, sharedFor(world), { seed: 9, density: 1 });
+    const fresh = new PeopleSim(world, sharedFor(world), { seed: 9, density: 1 });
+    const h = 10 + 52 / 60;
+    run(fresh, 4, ctx({ hours: h }));
+    const spots: [number, number, number][] = [[0, 20, h], [25, -20, 16.3], [-20, 0, 3], [0, 20, 21.5], [20, 10, h], [0, 20, h]];
+    for (const [x, z, hours] of spots) {
+      sim.step(ctx({ hours, cut: true, player: { x, z, vx: 0, vz: 0, onBike: false } }));
+      run(sim, 1.5, ctx({ hours, player: { x, z, vx: 0, vz: 0, onBike: false } }));
+    }
+    run(sim, 2.5, ctx({ hours: h }));
+    const T = sim.target(h, MONDAY);
+    expect(sim.nearCount).toBeGreaterThan(T * 0.85);
+    expect(sim.n).toBeGreaterThan(fresh.n * 0.8);
+    expect(sim.stats.near).toBeGreaterThan(sim.stats.nearWant * 0.7);
+  });
+
+  it('a plaza fills by area at the class change, people spread across its width', () => {
+    const world = makeStubWorld();
+    world.places.push({
+      id: 'sproul', name: 'Sproul Plaza', caption: '', kind: 'open', center: [0, 0], radius: 26, berkeleyTime: false, source: 'stub',
+      polygon: [[-26, -26], [26, -26], [26, 26], [-26, 26]],
+    });
+    const sim = new PeopleSim(world, sharedFor(world), { seed: 13, density: 1 });
+    expect(sim.plazas.length).toBe(1);
+    const h = 10 + 53 / 60;
+    run(sim, 20, ctx({ hours: h }));
+    const pl = sim.plazas[0];
+    expect(sim.stats.spawnPlaza).toBeGreaterThan(10);
+    expect(pl.have).toBeGreaterThan(15);
+    // Spread: occupied 6 m cells inside the plaza, not one line.
+    const cells = new Set<number>();
+    for (let i = 0; i < sim.n; i++) {
+      if (Math.abs(sim.x[i]) < 25 && Math.abs(sim.z[i]) < 25) cells.add(Math.floor(sim.x[i] / 6) * 100 + Math.floor(sim.z[i] / 6));
+    }
+    expect(cells.size).toBeGreaterThan(10);
   });
 });

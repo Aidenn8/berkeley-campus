@@ -11,6 +11,7 @@
  * its joint, and the bus route number sign.
  */
 import * as THREE from 'three';
+import { indexGeometry } from '../../world/indexGeometry';
 import type { Engine, Quality } from '../../engine/types';
 import { frustumHalfAngle, makeCone, setCone, sphereInCone } from '../../world/cull';
 import { buildModels, FAR_SHAPE, triangles, type FarShape } from './models';
@@ -423,7 +424,10 @@ interface Pool {
   tris: number;
 }
 
-function makePool(geo: THREE.BufferGeometry, mat: THREE.Material, cap: number, name: string, sign: boolean): Pool {
+function makePool(model: THREE.BufferGeometry, mat: THREE.Material, cap: number, name: string, sign: boolean): Pool {
+  const tris = triangles(model);
+  // Indexed: shared corners run the vertex shader once (about a third of the corners on a car); same triangles.
+  const geo = indexGeometry(model);
   const paint = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
   const state = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
   paint.setUsage(THREE.DynamicDrawUsage);
@@ -442,7 +446,7 @@ function makePool(geo: THREE.BufferGeometry, mat: THREE.Material, cap: number, n
   mesh.frustumCulled = false;
   mesh.count = 0;
   mesh.receiveShadow = true;
-  return { mesh, paint, state, row, n: 0, tris: triangles(geo) };
+  return { mesh, paint, state, row, n: 0, tris };
 }
 
 /** Writes a yaw/pitch/scale transform (column-major) at offset o. */
@@ -482,6 +486,8 @@ export function createVehicleRenderer(engine: Engine, sim: VehicleSim, group: TH
   group.add(far.car.mesh, far.box.mesh);
   const beams = headlightBeams(engine);
   group.add(beams.mesh);
+  const streaks = lightStreaks();
+  group.add(streaks.mesh);
 
   // Paint colours in linear space (0.62 linear is about 0.81 sRGB).
   const PAINT_MAX = 0.62;
@@ -609,6 +615,7 @@ export function createVehicleRenderer(engine: Engine, sim: VehicleSim, group: TH
       for (const k of KINDS) near[k].n = 0;
       far.car.n = 0; far.box.n = 0;
       beams.begin(n);
+      streaks.begin(n);
       nearTris = 0;
       const far2 = tier.far * tier.far;
 
@@ -625,6 +632,7 @@ export function createVehicleRenderer(engine: Engine, sim: VehicleSim, group: TH
         if (!seen && d > 30) continue;
         drawVehicle(v, d, seen);
         if (seen && n > 0.02 && d < BEAM_FAR) beams.push(v);
+        if (seen && n > 0.02 && d < STREAK_FAR) streaks.push(v);
       }
 
       // Parked cars: nearest first.
@@ -654,6 +662,7 @@ export function createVehicleRenderer(engine: Engine, sim: VehicleSim, group: TH
       flush(far.car);
       flush(far.box);
       beams.end();
+      streaks.end();
     },
     stats() {
       let nn = 0;
@@ -667,6 +676,7 @@ export function createVehicleRenderer(engine: Engine, sim: VehicleSim, group: TH
       carMat.dispose();
       busMat.dispose();
       beams.dispose();
+      streaks.dispose();
       sign.tex.dispose();
       group.removeFromParent();
     },
@@ -763,3 +773,145 @@ function headlightBeams(engine: Engine) {
   };
 }
 
+
+/** Head and tail light glows are drawn for vehicles closer than this (m). */
+const STREAK_FAR = 600;
+const STREAK_CAP = 1200;
+/** Tail light trail: metres of trail per m/s of speed, and its longest. */
+export const TRAIL_SECONDS = 0.16;
+export const TRAIL_MAX = 4.5;
+
+/** Length of the red trail behind a vehicle moving at v m/s (0 when stopped; grows smoothly with speed). */
+export function trailLength(v: number): number {
+  return Math.min(TRAIL_MAX, Math.max(0, v - 0.5) * TRAIL_SECONDS);
+}
+
+/**
+ * Night glows on vehicle lights: a soft halo on each headlight and a red trail stretched back from each tail light
+ * in proportion to speed, so traffic reads as moving streaks of light (steady: no flicker, no per-frame noise). One
+ * additive instanced draw of camera-facing capsules built in view space.
+ */
+function lightStreaks() {
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
+  g.setIndex([0, 1, 2, 2, 1, 3]);
+  const STRIDE = 12;
+  const data = new Float32Array(STREAK_CAP * STRIDE);
+  const ib = new THREE.InstancedInterleavedBuffer(data, STRIDE, 1);
+  ib.setUsage(THREE.DynamicDrawUsage);
+  g.setAttribute('iP', new THREE.InterleavedBufferAttribute(ib, 4, 0)); // light position, trail length
+  g.setAttribute('iB', new THREE.InterleavedBufferAttribute(ib, 4, 4)); // trail direction, radius
+  g.setAttribute('iC', new THREE.InterleavedBufferAttribute(ib, 4, 8)); // colour, intensity
+  g.instanceCount = 0;
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
+  const mat = new THREE.ShaderMaterial({
+    name: 'vehicle light streaks',
+    uniforms: { uK: { value: 0 }, uH: { value: 1080 } },
+    vertexShader: /* glsl */ `
+      attribute vec4 iP;
+      attribute vec4 iB;
+      attribute vec4 iC;
+      varying vec4 vC;
+      varying vec3 vL; // along (m from the light), across (m), trail length
+      varying float vR;
+      uniform float uH;
+      void main() {
+        vec3 a = (viewMatrix * vec4(iP.xyz, 1.0)).xyz;
+        vec3 b = (viewMatrix * vec4(iP.xyz + iB.xyz * iP.w, 1.0)).xyz;
+        // Radius held to a steady size on screen: no wider than about 2 degrees near the eye (a lamp's glow,
+        // not a lit disc filling the view), and never under ~2 pixels far off, where a smaller quad would
+        // shimmer as it crosses pixels; widened glows keep their light by dimming with the area.
+        float depth = max(-a.z, 0.05);
+        float px = 2.0 * depth / (projectionMatrix[1][1] * uH);
+        float r0 = iB.w;
+        float r = clamp(r0, 2.0 * px, max(depth * 0.035, 2.0 * px));
+        float e = r > r0 ? (r0 * r0) / (r * r) : 1.0;
+        // Pulled toward the eye by a radius so the glow is not cut by the body it sits on.
+        a += normalize(-a) * r * 1.2;
+        b += normalize(-b) * r * 1.2;
+        vec2 d = b.xy - a.xy;
+        float dl = length(d);
+        vec2 dn = dl > 1e-4 ? d / dl : vec2(1.0, 0.0);
+        vec2 pn = vec2(-dn.y, dn.x);
+        vec3 p = mix(a, b, position.y);
+        p.xy += pn * r * position.x + dn * r * (position.y * 2.0 - 1.0);
+        vL = vec3(position.y * (dl + 2.0 * r) - r, position.x * r, dl);
+        vR = r;
+        vC = vec4(iC.rgb, iC.a * e);
+        gl_Position = projectionMatrix * vec4(p, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uK;
+      varying vec4 vC;
+      varying vec3 vL;
+      varying float vR;
+      void main() {
+        float along = vL.x, len = vL.z;
+        float dA = along < 0.0 ? -along : max(along - len, 0.0);
+        float dd = length(vec2(dA, vL.y)) / vR;
+        // Gaussian core windowed to reach exactly zero at the quad's edge (dd = 1), so no square shows
+        // however bright the glow is or however much bloom picks it up.
+        float w = max(1.0 - dd * dd, 0.0);
+        float core = exp(-dd * dd * 3.5) * w * w;
+        // The trail fades from the lamp to its end.
+        float t = len > 1e-3 ? clamp(along / len, 0.0, 1.0) : 0.0;
+        float k = core * (1.0 - t) * (1.0 - t);
+        gl_FragColor = vec4(vC.rgb * vC.a * k * uK, 1.0);
+      }`,
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const mesh = new THREE.Mesh(g, mat);
+  mesh.name = 'vehicle light streaks';
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  const bufSize = new THREE.Vector2();
+  mesh.onBeforeRender = (renderer) => {
+    const rt = renderer.getRenderTarget();
+    mat.uniforms.uH.value = rt ? rt.height : renderer.getDrawingBufferSize(bufSize).y;
+  };
+  let n = 0;
+  const put = (x: number, y: number, z: number, len: number, bx: number, bz: number, r: number, cr: number, cg: number, cb: number, k: number) => {
+    if (n >= STREAK_CAP) return;
+    const o = n++ * STRIDE;
+    data[o] = x; data[o + 1] = y; data[o + 2] = z; data[o + 3] = len;
+    data[o + 4] = bx; data[o + 5] = 0; data[o + 6] = bz; data[o + 7] = r;
+    data[o + 8] = cr; data[o + 9] = cg; data[o + 10] = cb; data[o + 11] = k;
+  };
+  return {
+    mesh,
+    begin(night: number) {
+      n = 0;
+      mat.uniforms.uK.value = night;
+      mesh.visible = night > 0.02;
+    },
+    push(v: Vehicle) {
+      const sp = v.spec;
+      const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
+      const rx = -fz, rz = fx;
+      const half = sp.length / 2;
+      const bus = v.kind === 'bus' || v.kind === 'bus18';
+      const hy = bus ? 0.85 : Math.min(0.9, Math.max(0.6, sp.height * 0.45));
+      const ty = bus ? 1.3 : Math.min(1.1, Math.max(0.7, sp.height * 0.57));
+      const lx = sp.width / 2 - 0.3;
+      const tl = trailLength(v.v);
+      const brake = Math.min(1, Math.max(0, v.brake));
+      for (const side of [-1, 1]) {
+        const ox = rx * side * lx, oz = rz * side * lx;
+        // headlight halo
+        put(v.x + fx * (half + 0.05) + ox, v.y + hy, v.z + fz * (half + 0.05) + oz, 0, 0, 0, 0.24, 1.0, 0.88, 0.7, 0.75);
+        // tail light trail (the articulated bus's rear unit swings; leave its tails as lamps only)
+        if (v.kind === 'bus18') continue;
+        put(v.x - fx * (half + 0.05) + ox, v.y + ty, v.z - fz * (half + 0.05) + oz, tl, -fx, -fz, 0.2, 1.0, 0.05, 0.03, 1.6 + 1.4 * brake);
+      }
+    },
+    end() {
+      g.instanceCount = n;
+      ib.clearUpdateRanges();
+      if (n > 0) { ib.addUpdateRange(0, n * STRIDE); ib.needsUpdate = true; }
+    },
+    dispose() { g.dispose(); mat.dispose(); },
+  };
+}

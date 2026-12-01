@@ -389,7 +389,13 @@ interface PaneP { x: number; y: number; z: number; yaw: number; w: number; h: nu
 interface SignP { x: number; y: number; z: number; yaw: number; w: number; h: number; mode: number; glow: number; uv: readonly number[]; aspect: number; bg: readonly number[]; fg: readonly number[] }
 interface AwningP { s0: number; s1: number; y: number; depth: number; drop: number; c: readonly number[]; stripes: boolean; barrel: boolean; front: FrontLine; base: number }
 
-interface FrontPieces { boxes: BoxP[]; panes: PaneP[]; signs: SignP[]; awnings: AwningP[]; colliders: Collider[] }
+/**
+ * Light thrown on the sidewalk at night: a flat decal from the wall outward (x, z: its middle at the wall; d along
+ * the front, n outward; w wide, depth deep; y0..y3 the ground at its corners: wall-left, wall-right, out-left,
+ * out-right). streak 0: a soft window pool; 1: a neon sign's coloured glow with a broken reflection streak.
+ */
+export interface SpillP { x: number; z: number; dx: number; dz: number; nx: number; nz: number; w: number; depth: number; k: number; streak: number; y: [number, number, number, number]; c: readonly number[] }
+interface FrontPieces { boxes: BoxP[]; panes: PaneP[]; signs: SignP[]; awnings: AwningP[]; colliders: Collider[]; spills: SpillP[] }
 
 const lin = (hex: number) => linearRGB(hex);
 const shade = (c: readonly number[], k: number) => [c[0] * k, c[1] * k, c[2] * k];
@@ -459,7 +465,16 @@ export function bladeClear(placed: readonly (readonly [number, number])[], x: nu
 /** Every piece of one front. */
 export function frontPieces(fi: FrontInput): FrontPieces {
   const L = fi.line;
-  const out: FrontPieces = { boxes: [], panes: [], signs: [], awnings: [], colliders: [] };
+  const out: FrontPieces = { boxes: [], panes: [], signs: [], awnings: [], colliders: [], spills: [] };
+  // A pool of light on the sidewalk in front of [s0, s1] (night only, full fronts).
+  const spill = (s0: number, s1: number, depth: number, k: number, c: readonly number[], streak: number) => {
+    if (!(depth > 0.6 && s1 - s0 > 0.3 && k > 0.01)) return;
+    const sm = (s0 + s1) / 2, w = s1 - s0;
+    const [x, z] = at(sm, 0.1);
+    const y = (s: number, o: number) => fi.heightAt(...at(s, o)) + 0.035;
+    out.spills.push({ x, z, dx: L.dx, dz: L.dz, nx: L.nx, nz: L.nz, w, depth, k, streak, c,
+      y: [y(s0, 0.15), y(s1, 0.15), y(s0, depth), y(s1, depth)] });
+  };
   const yaw = Math.atan2(L.nx, L.nz);
   const Y = fi.base + L.top;
   const at = (s: number, o: number): [number, number] => [L.ax + L.dx * s + L.nx * o, L.az + L.dz * s + L.nz * o];
@@ -556,6 +571,8 @@ export function frontPieces(fi: FrontInput): FrontPieces {
           const [x, z] = at(ns, fi.full ? 0.035 : PIL_O + 0.02);
           const nc = lin(NEON_COLOURS[Math.floor(h(9) * NEON_COLOURS.length)]);
           out.signs.push({ x, y: Math.min(glazeTop - 0.35, gy + 2.0), z, yaw, w: nw, h: nh, mode: 1, glow: st.open ? 1 : 0, uv: ne.uv, aspect: ne.aspect, bg: [0, 0, 0], fg: nc });
+          // its coloured glow and a broken reflection on the pavement below
+          if (fi.full && st.open && st.night) spill(ns - nw / 2 - 0.9, ns + nw / 2 + 0.9, Math.min(3.2, fi.sidewalk(mid) - 0.3), 1, nc, 1);
         }
       }
     }
@@ -601,7 +618,8 @@ export function frontPieces(fi: FrontInput): FrontPieces {
     const room = { rx0: -0.0, rx1: innerW, ry0: -0.5, ry1: 3.2 };
     const depth = 3.2 + 2.5 * h(10);
     const wallC = INTERIOR_WALL[catCode], floorC = INTERIOR_FLOOR[catCode];
-    const light = shop || plain ? (st.open ? 1 : st.night ? (h(11) < 0.35 ? 0.18 : 0.03) : 0.12) : 0.05;
+    // Closed at night: about half keep their display lights on (the street never goes fully dark).
+    const light = shop || plain ? (st.open ? 1 : st.night ? (h(11) < 0.55 ? 0.3 : 0.03) : 0.12) : 0.05;
     if (kind === 'vacant' && h(20) < 0.5 && innerW > 2.4) {
       const t = fi.text(LEASE_KEY);
       if (t) {
@@ -610,7 +628,12 @@ export function frontPieces(fi: FrontInput): FrontPieces {
         out.signs.push({ x, y: gy + 1.55, z, yaw, w: Math.min(innerW * 0.6, t.aspect * lh), h: lh, mode: 2, glow: 0, uv: t.uv, aspect: t.aspect, bg: [0, 0, 0], fg: [0.85, 0.12, 0.08] });
       }
     }
-    const shutter = (shop && !st.open && st.night && h(12) < 0.45 && !FOOD.has(shop.cat)) || (plain && !st.open && st.night && h(12) < 0.6) ? 1 : 0;
+    const shutter = (shop && !st.open && st.night && h(12) < 0.3 && !FOOD.has(shop.cat)) || (plain && !st.open && st.night && h(12) < 0.45) ? 1 : 0;
+    // window light thrown out over the sidewalk, warm with a little of the room's colour
+    if (st.night && !shutter && light > 0.1) {
+      const wc = mixc([1.0, 0.78, 0.52], wallC, 0.25);
+      spill(inner0 - 0.4, inner1 + 0.4, Math.min(4.2, fi.sidewalk(mid) - 0.25), light, wc, 0);
+    }
     const door = doorAt(innerW, key);
     const DW = 1.0;
     const dsC = inner0 + door;
@@ -1194,7 +1217,65 @@ export interface ShopfrontsInput {
   lines?: FrontLine[];
 }
 
-const CAP_BOX = 24000, CAP_PANE = 3000, CAP_SIGN = 3000, CAP_AWN = 800;
+const CAP_BOX = 24000, CAP_PANE = 3000, CAP_SIGN = 3000, CAP_AWN = 800, CAP_SPILL = 1200;
+
+/** Sidewalk light spill (see SpillP): flat decal laid on the corner heights, drawn additively. */
+const SPILL_VERT = /* glsl */ `
+attribute vec4 iA; // x z (middle, at the wall) dx dz
+attribute vec4 iB; // nx nz w depth
+attribute vec4 iC; // k streak seed -
+attribute vec4 iD; // corner heights
+attribute vec3 iE; // colour
+varying vec2 vUv;
+varying vec3 vC;
+varying vec3 vS; // k streak seed
+varying vec3 vW;
+void main() {
+  vUv = uv;
+  float a = (uv.x - 0.5) * iB.z, o = 0.15 + uv.y * (iB.w - 0.15);
+  float y = mix(mix(iD.x, iD.y, uv.x), mix(iD.z, iD.w, uv.x), uv.y);
+  vec3 wp = vec3(iA.x + iA.z * a + iB.x * o, y, iA.y + iA.w * a + iB.y * o);
+  vW = wp;
+  vC = iE;
+  vS = iC.xyz;
+  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+}
+`;
+const SPILL_FRAG = /* glsl */ `
+uniform float uNight;
+varying vec2 vUv;
+varying vec3 vC;
+varying vec3 vS;
+varying vec3 vW;
+float sHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float sNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(sHash(i), sHash(i + vec2(1.0, 0.0)), u.x), mix(sHash(i + vec2(0.0, 1.0)), sHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+void main() {
+  vec3 toEye = cameraPosition - vW;
+  float dist = length(toEye);
+  // Polished-pavement sheen: reflections grow toward grazing angles; all of it fades out past ~150 m.
+  float graze = 1.0 - clamp(toEye.y / max(dist, 1e-3), 0.0, 1.0);
+  float fade = (1.0 - smoothstep(90.0, 170.0, dist)) * uNight;
+  float x = clamp(abs(vUv.x - 0.5) * 2.0, 0.0, 1.0), v = clamp(vUv.y, 0.0, 1.0);
+  float edge = 1.0 - smoothstep(0.55, 1.0, x);
+  float col;
+  if (vS.y < 0.5) {
+    // window pool: bright at the glass, a long soft fall-off, light shapes of the panes broken by the door
+    col = 0.5 * exp(-2.2 * v) * smoothstep(0.0, 0.08, v) * edge * (0.85 + 0.15 * graze);
+  } else {
+    // neon: a soft coloured glow plus a vertical reflection streak, broken by the pavement grain
+    float glow = 0.3 * exp(-2.6 * v) * edge;
+    float grain = 0.45 + 0.55 * sNoise(vec2(vW.x + vW.z, v * 9.0) * vec2(6.0, 1.0) + vS.z * 40.0);
+    float xs = x / 0.28;
+    float streak = exp(-xs * xs) * pow(max(1.0 - v, 1e-4), 1.6) * grain * (0.12 + 0.5 * graze * graze);
+    col = glow + 0.7 * streak;
+  }
+  gl_FragColor = vec4(max(vC * vS.x * col * fade, vec3(0.0)), 1.0);
+}
+`;
 
 export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
   const { world, shared } = input;
@@ -1348,6 +1429,29 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
   awnings.receiveShadow = true;
   group.add(awnings);
 
+  // night light spill on the sidewalk: one additive instanced draw of flat decals (no lights)
+  const SPILL_STRIDE = 19;
+  const spillBuf = instGeo(SPILL_STRIDE, CAP_SPILL, [['iA', 4, 0], ['iB', 4, 4], ['iC', 4, 8], ['iD', 4, 12], ['iE', 3, 16]]);
+  const spillMat = new THREE.ShaderMaterial({
+    name: 'shop light spill',
+    uniforms: { uNight },
+    vertexShader: SPILL_VERT,
+    fragmentShader: SPILL_FRAG,
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const spills = new THREE.Mesh(spillBuf.geo, spillMat);
+  spills.name = 'shop light spill';
+  spills.frustumCulled = false;
+  spills.renderOrder = 1;
+  spills.visible = false;
+  group.add(spills);
+
   // ---- state
   const openNow = new Map<Shop, boolean>();
   let night = false;
@@ -1495,6 +1599,26 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
     signBuf.ib.addUpdateRange(0, Math.max(1, ns) * SIGN_STRIDE);
     signBuf.ib.needsUpdate = true;
     signs.visible = ns > 0 && !!atlas.texture;
+    // light spill
+    let nl = 0;
+    const ld = spillBuf.data;
+    for (const p of pieces) {
+      for (const l of p.spills) {
+        if (nl >= CAP_SPILL) break;
+        const o = nl * SPILL_STRIDE;
+        ld[o] = l.x; ld[o + 1] = l.z; ld[o + 2] = l.dx; ld[o + 3] = l.dz;
+        ld[o + 4] = l.nx; ld[o + 5] = l.nz; ld[o + 6] = l.w; ld[o + 7] = l.depth;
+        ld[o + 8] = l.k; ld[o + 9] = l.streak; ld[o + 10] = hash1(nl * 17 + l.x * 3.1); ld[o + 11] = 0;
+        ld[o + 12] = l.y[0]; ld[o + 13] = l.y[1]; ld[o + 14] = l.y[2]; ld[o + 15] = l.y[3];
+        ld[o + 16] = l.c[0]; ld[o + 17] = l.c[1]; ld[o + 18] = l.c[2];
+        nl++;
+      }
+    }
+    spillBuf.geo.instanceCount = nl;
+    spillBuf.ib.clearUpdateRanges();
+    spillBuf.ib.addUpdateRange(0, Math.max(1, nl) * SPILL_STRIDE);
+    spillBuf.ib.needsUpdate = true;
+    spills.visible = nl > 0;
     // awnings
     let na = 0;
     for (const p of pieces) for (const a of p.awnings) { if (na < CAP_AWN) writeAwning(a, na++); }
@@ -1517,7 +1641,7 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
     }
     st.fronts = active.length; st.shops = nShops; st.boxes = nb; st.panes = np; st.signs = ns; st.awnings = na;
     st.triangles = nb * 12 + np * 2 + ns * 2 + na * (AWN_V / 3);
-    st.drawCalls = [boxes, panes, signs, awnings].filter((m) => m.visible).length;
+    st.drawCalls = [boxes, panes, signs, awnings, spills].filter((m) => m.visible).length;
     st.colliders = colliderHandles.length;
     st.rebuilds++;
     st.buildMs = +(performance.now() - t0).toFixed(2);
@@ -1590,7 +1714,7 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
     dispose() {
       if (input.removeCollider) for (const h of colliderHandles) input.removeCollider(h);
       boxGeo.dispose(); boxMat.dispose(); quad.dispose(); paneBuf.geo.dispose(); signBuf.geo.dispose();
-      paneMat.dispose(); signMat.dispose(); awnGeo.dispose(); awnMat.dispose(); atlas.dispose(); boxes.dispose();
+      paneMat.dispose(); signMat.dispose(); spillBuf.geo.dispose(); spillMat.dispose(); awnGeo.dispose(); awnMat.dispose(); atlas.dispose(); boxes.dispose();
     },
   };
 }

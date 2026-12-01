@@ -27,3 +27,24 @@ describe('follow camera framing', () => {
     expect(viewPitch(0.85)).toBeGreaterThan(0.85 - AIM_UP);
   });
 });
+
+import { OCC_KEEP, occluderSolid, occluderUniform, setOccluder } from './nearFade';
+
+describe('foliage between the follow camera and the player', () => {
+  const P = { x: 0, y: -0.5, z: -6 };
+  it('dissolves leaves on the line to the player and keeps those off to the side, behind or right at the player', () => {
+    expect(occluderSolid({ x: 0, y: -0.25, z: -3 }, P)).toBe(0);
+    expect(occluderSolid({ x: 3, y: 0, z: -3 }, P)).toBe(1);
+    expect(occluderSolid({ x: 0, y: -0.5, z: -8 }, P)).toBe(1);
+    expect(occluderSolid({ x: 0, y: -0.5, z: -6 + OCC_KEEP / 2 }, P)).toBe(1);
+    expect(occluderSolid({ x: 0, y: 0, z: 2 }, P)).toBe(1);
+  });
+  it('turns off outside follow mode and for a target too close', () => {
+    setOccluder(P);
+    expect(occluderUniform.value.w).toBe(1);
+    setNearFade('free');
+    expect(occluderUniform.value.w).toBe(0);
+    setOccluder({ x: 0, y: 0, z: -0.5 });
+    expect(occluderUniform.value.w).toBe(0);
+  });
+});

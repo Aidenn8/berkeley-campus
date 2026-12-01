@@ -73,7 +73,12 @@ const hex = (s: string): number => parseInt(s.slice(1), 16);
 const SKINS = SKIN_TONES.map(hex);
 /** Natural hair colours mostly; the customiser's dyed blue and pink only now and then. */
 const HAIRS = HAIR_COLORS.map(hex);
-const NATURAL_HAIR = [0x1d1917, 0x1d1917, 0x2a1d16, 0x3f2a1f, 0x3f2a1f, 0x6e4428, 0xb98249, 0xe2c07c, 0xa3462a, 0xb9b6b3];
+const NATURAL_HAIR = [
+  0x1d1917, 0x1d1917, 0x15110f, 0x2a1d16, 0x3f2a1f, 0x3f2a1f, 0x4b3324, 0x6e4428, 0x8a5a36, 0xb98249, 0xcfa468, 0xe2c07c,
+  0xa3462a, 0x7d3a22, 0xb9b6b3, 0x8e8b88,
+];
+/** Dyed now and then: the customiser's blue and pink plus a few campus favourites. */
+const DYED_HAIR = [0x4d6fb8, 0xd97d9e, 0x7a5aa8, 0x3f8f7d, 0xc4413a, 0xece6d6];
 const NEUTRAL_TOPS = [0x1f2024, 0x2c2e34, 0x3a3d44, 0x6c7178, 0x9aa0a6, 0xf2eee6, 0xe4ded3, 0x1f3a5f, 0x24324a, 0x4a3b33, 0x5b6352];
 const CAL_TOPS = [0x003262, 0x0b2a4e, 0xfdb515, 0xf0b43c];
 const CLOTHES = CLOTH_COLORS.map(hex);
@@ -111,6 +116,14 @@ export function saturation(c: number): number {
   return mx <= 0 ? 0 : (mx - mn) / mx;
 }
 
+/** Lighter or darker (`light`, a fraction) and warmer or cooler (`warm`) version of a colour. */
+export function shiftTone(c: number, light: number, warm: number): number {
+  const [r, g, b] = unpackRGB(c);
+  const m = (x: number) => Math.min(1, Math.max(0, x));
+  const k = 1 + light;
+  return packRGB(m(r * k * (1 + warm)), m(g * k), m(b * k * (1 - warm)));
+}
+
 function gauss(rnd: Rng): number {
   return (rnd() + rnd() + rnd() + rnd() - 2) / 0.577;
 }
@@ -132,14 +145,18 @@ export function randomAppearance(rnd: Rng): Appearance {
   const pr = rnd();
   const phone = pr < 0.14, cup = !phone && pr < 0.24;
   const style = packStyle({ hair, hat, top, bottom, bag, phone, cup });
-  const hairColor = rnd() < 0.05 ? pick(rnd, HAIRS) : pick(rnd, NATURAL_HAIR);
+  const hr = rnd();
+  const hairColor = hr < 0.03 ? pick(rnd, HAIRS) : hr < 0.08 ? pick(rnd, DYED_HAIR) : pick(rnd, NATURAL_HAIR);
+  // Skin: the customiser's tones with a little individual warmth and lightness on top.
+  const skin = shiftTone(pick(rnd, SKINS), (rnd() - 0.5) * 0.12, (rnd() - 0.5) * 0.06);
   const bottomColor = bottom === BOTTOM.joggers ? pick(rnd, JOGGERS)
     : bottom === BOTTOM.jeans ? (rnd() < 0.7 ? pick(rnd, DARK_BOTTOMS) : pick(rnd, BOTTOMS)) : pick(rnd, BOTTOMS);
   // Shoes: mostly neutral trainers; now and then a muted echo of the top or the trousers.
   const s = rnd();
-  const shoes = s < 0.8 ? pick(rnd, SHOE_NEUTRALS) : s < 0.9 ? mute(topColor, 0.35) : mute(bottomColor, 0.45, 0.9);
+  let shoes = s < 0.8 ? pick(rnd, SHOE_NEUTRALS) : s < 0.9 ? mute(topColor, 0.35) : mute(bottomColor, 0.45, 0.9);
+  if (saturation(shoes) > 0.42) shoes = mute(shoes, 0.4);
   return {
-    skin: pick(rnd, SKINS),
+    skin,
     hair: hairColor,
     top: topColor,
     bottom: bottomColor,

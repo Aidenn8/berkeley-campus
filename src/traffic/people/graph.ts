@@ -55,7 +55,7 @@ function segSegDist(ax: number, az: number, bx: number, bz: number, cx: number, 
   ));
 }
 
-function pointInRing(ring: readonly (readonly [number, number])[], x: number, z: number): boolean {
+export function pointInRing(ring: readonly (readonly [number, number])[], x: number, z: number): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, zi] = ring[i], [xj, zj] = ring[j];
@@ -192,8 +192,8 @@ function inZones(zones: ReturnType<typeof plazaZones>, x: number, z: number): bo
   return false;
 }
 
-/** How far to either side of an edge's centre line people may walk, by kind. */
-const LAT_MAX = [0.9, 1.0, 0.9, 0.9, 1.4, 0.55, 0.35];
+/** How far to either side of an edge's centre line people may walk, by kind (footways and paths as wide as the walls and roads beside them allow, so a stream walks two or three abreast). */
+const LAT_MAX = [1.5, 1.5, 0.9, 1.1, 1.4, 0.55, 0.35];
 
 export interface WalkGraphOptions {
   /** Longest door-to-walkway link, m. */

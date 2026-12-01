@@ -4,7 +4,7 @@ import { MAT, PART, ROOF, type Building, type MeshChunk } from '../data/types';
 import { makeStubWorld } from '../data/stub';
 import {
   BAND, BAND_HYST, bandWanted, createBuildingDetail, bayWidth, blankColumn, buildingPieces, chooseDoorSpots, distToBox, extractWalls,
-  FACADE_STYLES, facadeParams, facadeStyleGlsl, LAYERS, PagePool, placeDoor, ringGeometry, runForEntrance,
+  BRUTALIST_STYLE, facadeDepthGlsl, FACADE_STYLES, facadeParams, facadeStyleGlsl, GLASS_DEPTH, isBrutalist, LAYERS, PagePool, placeDoor, ringGeometry, runForEntrance,
   runPoint, runWindows, SegmentGrid, shaderHash12, splitSpan, STRIDE, wallRunRanges, type WallRun,
 } from './buildingDetail';
 import { facadeMaterial } from './buildings';
@@ -196,7 +196,7 @@ describe('wall stretch ranges for the shader', () => {
 
 describe('frames line up with the painted windows', () => {
   for (const mat of [MAT.granite, MAT.brick, MAT.concrete, MAT.stucco, MAT.wood, MAT.generic]) {
-    it(`class ${mat}: every frame ring sits on a painted window, every whole window gets one`, () => {
+    it(`class ${mat}: every frame ring sits on a painted window, every whole window gets its pieces`, () => {
       const b = building(0, [[0, 0], [41, 0], [41, 15], [0, 15]], { mat, eave: 10 + 17, top: 27, levels: 5 });
       const runs = extractWalls([b], bake([b])).runs.get(0)!;
       const p = facadeParams(b, buildingSeed(b));
@@ -223,7 +223,8 @@ describe('frames line up with the painted windows', () => {
       const cells = runs.flatMap((r) => runWindows(r, p, FACADE_STYLES[mat].edge));
       expect(cells.length).toBeGreaterThan(0);
       expect(pieces.windows).toBe(cells.length);
-      expect(rings).toBeGreaterThanOrEqual(cells.length);
+      // Sash frames are painted on the inset glass now; stone architraves and wood casings stay as rings.
+      if (mat === MAT.granite || mat === MAT.wood) expect(rings).toBeGreaterThanOrEqual(cells.length);
       for (const c of cells) {
         expect(shaderWindowAt(b, c.uc, (c.v0 + c.v1) / 2)).toBe(true);
         expect(c.w).toBeCloseTo(FACADE_STYLES[mat].ww * p.bay, 4);
@@ -465,5 +466,74 @@ describe('building detail from inside a shell', () => {
     detail.update(cam, { scale: 1, shadows: true }, true);
     expect(onWalls()).toBe(outside);
     detail.dispose();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+
+describe('round 3 facades: brutalist towers, inset glass, cornices, fire escapes', () => {
+  const ring: [number, number][] = [[0, 0], [30, 0], [30, 14], [0, 14]];
+
+  it('tall concrete takes the brutalist grid, on the CPU as in the shader', () => {
+    const tower = building(0, ring, { mat: MAT.concrete, eave: 10 + 40, top: 50, levels: 11 });
+    const low = building(1, ring, { mat: MAT.concrete, eave: 10 + 12, top: 22, levels: 3 });
+    const pt = facadeParams(tower, buildingSeed(tower)), pl = facadeParams(low, buildingSeed(low));
+    expect(isBrutalist(pt.mat, pt.fh, pt.wh)).toBe(true);
+    expect(pt.style).toBe(BRUTALIST_STYLE);
+    expect(pt.bay).toBeCloseTo(bayWidth(MAT.concrete, pt.seed, BRUTALIST_STYLE), 6);
+    expect(isBrutalist(pl.mat, pl.fh, pl.wh)).toBe(false);
+    expect(pl.style).toBe(FACADE_STYLES[MAT.concrete]);
+    expect(isBrutalist(MAT.stucco, 3, 40)).toBe(false);
+    const g = facadeDepthGlsl();
+    expect(g).toContain('step(5.5 * fh, wh)');
+    expect(g).toContain(`bay = ${BRUTALIST_STYLE.bay}`);
+    // One depth per class, curtain walls flush.
+    expect(GLASS_DEPTH.length).toBe(FACADE_STYLES.length);
+    expect(GLASS_DEPTH[MAT.modern]).toBe(0);
+    for (let m = 0; m < GLASS_DEPTH.length - 1; m++) expect(g).toContain(`m < ${m}.5 ? `);
+  });
+
+  it('window frames on the tower line up with its brutalist windows', () => {
+    const tower = building(0, ring, { mat: MAT.concrete, eave: 10 + 40, top: 50, levels: 11 });
+    const runs = extractWalls([tower], bake([tower])).runs.get(0)!;
+    const p = facadeParams(tower, buildingSeed(tower));
+    const cells = runs.flatMap((r) => runWindows(r, p, p.style.edge));
+    expect(cells.length).toBeGreaterThan(40);
+    for (const c of cells) expect(c.w).toBeCloseTo(BRUTALIST_STYLE.ww * p.bay, 4);
+  });
+
+  const count = (pc: ReturnType<typeof buildingPieces>) => pc.layers.reduce((n, l) => n + l.n, 0);
+  const near = (pc: ReturnType<typeof buildingPieces>, test: (y: number, sz: number, sy: number) => boolean) => {
+    let n = 0;
+    for (const L of pc.layers) for (let i = 0; i < L.n; i++) if (test(L.data[i * STRIDE + 1], L.data[i * STRIDE + 6], L.data[i * STRIDE + 5])) n++;
+    return n;
+  };
+
+  it('painted blocks get a projecting cornice and a string course; houses-style bare walls do not', () => {
+    const b = building(0, ring, { mat: MAT.stucco, eave: 10 + 13, top: 23, levels: 4 });
+    const runs = extractWalls([b], bake([b])).runs.get(0)!;
+    const p = facadeParams(b, buildingSeed(b));
+    const pc = buildingPieces({ b, p, wall: [0.5, 0.3, 0.2], parapet: 0 }, runs, [], flat);
+    // Corona: projects 0.38 m at the top of the wall.
+    expect(near(pc, (y, sz) => y > b.eave - 0.1 && sz > 0.35)).toBeGreaterThanOrEqual(4);
+    // String course at the first floor line.
+    expect(near(pc, (y) => Math.abs(y - (b.base + p.fh - 0.06)) < 0.02)).toBeGreaterThanOrEqual(4);
+    const named = building(0, ring, { mat: MAT.granite, eave: 10 + 13, top: 23, levels: 4, name: 'Hall' });
+    const pn = buildingPieces({ b: named, p: facadeParams(named, buildingSeed(named)), wall: [0.5, 0.5, 0.5], parapet: 0 }, runs, [], flat);
+    expect(near(pn, (y, sz) => y > named.eave - 0.1 && sz > 0.35 && sz < 0.4)).toBe(0);
+  });
+
+  it('unnamed brick blocks of three floors and up get a fire escape, named ones do not', () => {
+    const b = building(0, ring, { mat: MAT.brick, eave: 10 + 13, top: 23, levels: 4 });
+    const runs = extractWalls([b], bake([b])).runs.get(0)!;
+    const p = facadeParams(b, buildingSeed(b));
+    const with_ = buildingPieces({ b, p, wall: [0.4, 0.2, 0.15], parapet: 0 }, runs, [], flat);
+    const named = { ...b, name: 'Old Hall' };
+    const without = buildingPieces({ b: named, p, wall: [0.4, 0.2, 0.15], parapet: 0 }, runs, [], flat);
+    // Platforms 1.15 m deep, one per upper floor.
+    const platforms = (pc: ReturnType<typeof buildingPieces>) => near(pc, (_y, sz, sy) => Math.abs(sz - 1.18) < 0.01 && Math.abs(sy - 0.06) < 0.01);
+    expect(platforms(with_)).toBe(p.floors.filter((f) => f.floor >= 1).length);
+    expect(platforms(without)).toBe(0);
+    expect(count(with_)).toBeGreaterThan(count(without) + 30);
   });
 });

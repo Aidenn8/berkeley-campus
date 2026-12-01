@@ -6,6 +6,7 @@
  * near shadow casters stay. Instances keep their slots, so a re-pick uploads only what changed.
  */
 import * as THREE from 'three';
+import { indexGeometry } from './indexGeometry';
 import type { Points, World } from '../data/types';
 import { hash1 } from './glsl';
 import { waterMaterial } from './water';
@@ -46,7 +47,8 @@ function painted(parts: [THREE.BufferGeometry, THREE.Color][]): THREE.BufferGeom
   out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   out.setAttribute('color', new THREE.Float32BufferAttribute(cs, 3));
   out.computeBoundingSphere();
-  return out;
+  // Indexed: shared corners run the vertex shader once per instance (same triangles).
+  return indexGeometry(out);
 }
 
 function at<T extends THREE.BufferGeometry>(g: T, x: number, y: number, z: number): T { g.translate(x, y, z); return g; }

@@ -12,12 +12,13 @@
 import * as THREE from 'three';
 import { injectNearFade } from '../engine/nearFade';
 import type { Trees as TreeData } from '../data/types';
-import { hash1, NOISE_GLSL } from './glsl';
+import { hash1, NOISE_GLSL, ROUGH_IBL_FRAGMENT } from './glsl';
 import { CARD_ALPHA_GLSL, instanceTint, leafTexture, SPECIES_IDS, treeModels } from './treeShapes';
 import type { SharedUniforms } from './uniforms';
 import type { WorldTier } from './settings';
 import { distToRect, frustumHalfAngle, makeCone, setCone, sphereInCone } from './cull';
 import { SlotList, uploadSlots } from './instances';
+import { indexGeometry } from './indexGeometry';
 
 export interface TreesView {
   group: THREE.Group;
@@ -169,12 +170,21 @@ const TREE_FRAG_COLOR = /* glsl */ `
     diffuseColor.rgb = barkCol * clamp(lum, 0.5, 1.2);
   }
   if (mottle > 0.0) {
-    // London plane bark: camouflage patches of grey, cream and olive where the old bark flaked off.
-    vec3 bp = vLocalT * vec3(2.2, 1.1, 2.2);
-    float m = tNoise3(bp) * 0.65 + tNoise3(bp * 2.1 + 3.0) * 0.35;
-    vec3 pc = mix(vec3(0.27, 0.27, 0.23), vec3(0.55, 0.53, 0.43), smoothstep(0.44, 0.56, m));
-    pc = mix(pc, vec3(0.30, 0.33, 0.21), smoothstep(0.6, 0.7, tNoise3(bp * 1.4 + 9.0)) * 0.7);
-    pc *= 1.0 - 0.35 * (1.0 - smoothstep(0.2, 1.5, vHgtT));
+    // London plane bark: camouflage jigsaw of grey, cream and olive where the old bark flaked off, each patch
+    // crisp-edged with a thin darker rim (the lip of the flake), smaller patches up the limbs.
+    vec3 bp = vLocalT * vec3(3.2, 1.5, 3.2);
+    float m = tNoise3(bp) * 0.65 + tNoise3(bp * 2.3 + 3.0) * 0.35;
+    float m2 = tNoise3(bp * 1.6 + 9.0);
+    float aaB = clamp(distT * 0.004, 0.012, 0.08);
+    float cream = smoothstep(0.5 - aaB, 0.5 + aaB, m);
+    float olive = smoothstep(0.6 - aaB, 0.6 + aaB, m2) * (1.0 - cream * 0.6);
+    vec3 pc = mix(vec3(0.30, 0.30, 0.26), vec3(0.62, 0.59, 0.47), cream);
+    pc = mix(pc, vec3(0.36, 0.38, 0.24), olive * 0.85);
+    // a pale yellow-cream freshly exposed now and then
+    pc = mix(pc, vec3(0.70, 0.66, 0.44), smoothstep(0.7 - aaB, 0.7 + aaB, m) * 0.6);
+    float rimB = (1.0 - smoothstep(0.0, 0.025 + aaB, abs(m - 0.5))) * (1.0 - smoothstep(8.0, 25.0, distT));
+    pc *= 1.0 - 0.22 * rimB;
+    pc *= 1.0 - 0.3 * (1.0 - smoothstep(0.2, 1.5, vHgtT));
     diffuseColor.rgb = pc * clamp(lum, 0.5, 1.2);
   }
 }
@@ -230,10 +240,11 @@ function treeMaterial(shared: SharedUniforms): THREE.MeshStandardMaterial {
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${TREE_FRAG_PARS}\n${CARD_ALPHA_GLSL}`)
       .replace('#include <color_fragment>', TREE_FRAG_COLOR)
-      .replace('#include <emissivemap_fragment>', TREE_FRAG_EMIT);
+      .replace('#include <emissivemap_fragment>', TREE_FRAG_EMIT)
+      .replace('#include <lights_fragment_maps>', ROUGH_IBL_FRAGMENT);
     injectNearFade(s);
   };
-  mat.customProgramCacheKey = () => 'trees-v3';
+  mat.customProgramCacheKey = () => 'trees-v4';
   return mat;
 }
 
@@ -241,10 +252,11 @@ function treeMaterial(shared: SharedUniforms): THREE.MeshStandardMaterial {
  * Shadow pass: a tree whose crown lies wholly outside the shadow camera's box (in light space) can't throw a shadow
  * into it, so all its vertices go outside the clip volume and nothing of it is rasterised. The near level draws
  * trees up to ~230 m away (and some behind) while the near shadow box is 180 m across, so on wooded hills most of
- * them are skipped there; the far cascade's box is large enough to keep them all.
+ * them are skipped there; the far cascade's box is large enough to keep them all. The test runs first (one per
+ * vertex, the same answer for a whole instance), so a culled tree also skips its sway and card set-up.
  */
-const TREE_DEPTH_CULL = /* glsl */ `
-#include <project_vertex>
+const TREE_DEPTH_TEST = /* glsl */ `
+bool treeOut;
 {
   vec4 oc = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(0.0, 0.5, 0.0, 1.0);
   float rx = length(vec3(instanceMatrix[0][0], instanceMatrix[0][1], instanceMatrix[0][2]));
@@ -252,8 +264,12 @@ const TREE_DEPTH_CULL = /* glsl */ `
   // Crown bound (unit crown radius ~1 across, height 0..1 scaled), padded; clip units per metre from the ortho box.
   float rad = max(rx * 1.6, ry * 0.6) + 2.0;
   vec2 lim = 1.0 + rad * vec2(abs(projectionMatrix[0][0]), abs(projectionMatrix[1][1]));
-  if (abs(oc.x / oc.w) > lim.x || abs(oc.y / oc.w) > lim.y) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  treeOut = abs(oc.x / oc.w) > lim.x || abs(oc.y / oc.w) > lim.y;
 }
+`;
+const TREE_DEPTH_CULL = /* glsl */ `
+#include <project_vertex>
+if (treeOut) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 `;
 
 /** Depth material for shadows: same sway so shadows move with the crowns; leaf cards cut out by their alpha. */
@@ -266,13 +282,13 @@ function treeDepthMaterial(shared: SharedUniforms): THREE.MeshDepthMaterial {
     s.uniforms.uLeafTexT = { value: tex };
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\n#define CARD_FLIP -1.0\n${TREE_VERT_PARS}`)
-      .replace('#include <begin_vertex>', TREE_VERT)
+      .replace('#include <begin_vertex>', TREE_DEPTH_TEST + TREE_VERT.replace('#include <begin_vertex>\n{', '#include <begin_vertex>\nif (!treeOut) {'))
       .replace('#include <project_vertex>', TREE_DEPTH_CULL);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\nuniform sampler2D uLeafTexT;\nvarying float vLeaf;\nvarying vec2 vUvT;\n${CARD_ALPHA_GLSL}`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\nif (vLeaf > 1.5 && cardAlpha(texture2D(uLeafTexT, vUvT), vUvT) < 0.5) discard;`);
   };
-  mat.customProgramCacheKey = () => 'trees-depth-v4';
+  mat.customProgramCacheKey = () => 'trees-depth-v5';
   return mat;
 }
 
@@ -345,7 +361,9 @@ export function createTrees(data: TreeData, shared: SharedUniforms, tier: WorldT
       instanceTint(data.species[i], hx, hz, c);
       tints[k * 3] = c.r; tints[k * 3 + 1] = c.g; tints[k * 3 + 2] = c.b;
     });
-    const models = treeModels(sp);
+    // Indexed: a card's six corners shade as four vertices, shared trunk rings once (same triangles).
+    const raw = treeModels(sp);
+    const models = { close: indexGeometry(raw.close), near: indexGeometry(raw.near), far: indexGeometry(raw.far) };
     geos.push(models.close, models.near, models.far);
     const close = new THREE.InstancedMesh(models.close, material, ln);
     const near = new THREE.InstancedMesh(models.near, material, ln);

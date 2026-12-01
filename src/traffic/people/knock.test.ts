@@ -196,3 +196,28 @@ describe('knockdowns in the crowd', () => {
     expect(maxDown).toBeLessThan(MAX_KNOCK * 2.2);
   });
 });
+
+import { squashSpring, knockBody as kbFn, knockAt as kaFn } from './knock';
+
+describe('knockdown squash and stretch', () => {
+  it('squashes at the impact, overshoots into a stretch and settles', () => {
+    expect(squashSpring(0.3, 0)).toBeCloseTo(0.7, 6);
+    let maxS = 0;
+    for (let t = 0; t < 0.3; t += 0.01) maxS = Math.max(maxS, squashSpring(0.3, t));
+    expect(maxS).toBeGreaterThan(1.02);
+    expect(Math.abs(squashSpring(0.3, 0.6) - 1)).toBeLessThan(0.02);
+    expect(squashSpring(0, 0.1)).toBe(1);
+  });
+  it('the body stretch stays in a sane range through every knockdown and ends at 1', () => {
+    const out = { tilt: 0, roll: 0, air: 0, spin: 0 } as { tilt: number; roll: number; air: number; spin: number; stretch?: number };
+    for (const sev of [0.1, 0.4, 0.7, 0.95]) {
+      for (let t = 0; t < 7; t += 0.02) {
+        kbFn(sev, 0.3, kaFn(sev, 0.3, t), 0, out);
+        expect(out.stretch).toBeGreaterThan(0.5);
+        expect(out.stretch).toBeLessThan(1.3);
+      }
+      kbFn(sev, 0.3, kaFn(sev, 0.3, 20), 0, out);
+      expect(out.stretch).toBe(1);
+    }
+  });
+});

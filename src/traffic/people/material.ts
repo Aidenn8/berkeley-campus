@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { DIM } from '../../character/skeleton';
 import type { SharedUniforms } from '../../world/uniforms';
 import { BIKE } from './anim';
-import { HEAD_CENTER } from './body';
+import { BROW_CENTERS, EYE_CENTERS, HEAD_CENTER } from './body';
 
 const f = (x: number) => x.toFixed(4);
 
@@ -45,6 +45,16 @@ const float WAIST_Y = ${f(DIM.spineY)};
 const float NECK_Y = 1.42;
 const vec3 HEAD_C = vec3(${f(HEAD_CENTER[0])}, ${f(HEAD_CENTER[1])}, ${f(HEAD_CENTER[2])});
 const vec3 HEAD_R = vec3(${f(DIM.headR[0])}, ${f(DIM.headR[1])}, ${f(DIM.headR[2])});
+const vec3 EYE_L = vec3(${EYE_CENTERS[0].map(f).join(', ')});
+const vec3 EYE_R = vec3(${EYE_CENTERS[1].map(f).join(', ')});
+const vec3 BROW_L = vec3(${BROW_CENTERS[0].map(f).join(', ')});
+const vec3 BROW_R = vec3(${BROW_CENTERS[1].map(f).join(', ')});
+
+// Two per-person 0..1 numbers for the face, from the colours (no spare instance attribute needed).
+vec2 faceSeed() {
+  float a = fract(mod(iCol0.x, 997.0) * 0.6180 + mod(iCol0.y, 991.0) * 0.4142 + mod(iCol1.y, 983.0) * 0.2710);
+  return vec2(a, fract(a * 7.13 + mod(iCol0.z, 977.0) * 0.1732));
+}
 
 // Style word (appearance.ts): bits 0-2 hair, 3-4 hat, 5-6 top, 7-8 bottoms, 9-10 bag, 11 phone, 12 cup.
 int cStyle() { return int(iCol1.z + 0.5); }
@@ -65,6 +75,7 @@ bool crowdShown(int v, int st) {
   if (v == 12) return bag == 2;
   if (v == 13) return (st & 2048) != 0;
   if (v == 14) return (st & 4096) != 0;
+  if (v == 8) { vec2 fs = faceSeed(); return fract(fs.x * 3.71 + fs.y) < 0.16; }
   return false;
 }
 
@@ -149,6 +160,41 @@ void crowdPose(inout vec3 p, inout vec3 n) {
     vec2 ax = vec2(p.x < 0.0 ? -HIP_X : HIP_X, 0.0);
     p.xz = ax + (p.xz - ax) * f;
   }
+  // Faces differ close up: eye size and shape, brow height, thickness and slant.
+  if (slot == 6 || slot == 16 || slot == 17) {
+    vec2 fs = faceSeed();
+    bool l = p.x < 0.0;
+    if (slot == 17) {
+      vec3 c = l ? BROW_L : BROW_R;
+      float tilt = (fs.x - 0.5) * 0.55 * (l ? -1.0 : 1.0);
+      vec3 q = p - c;
+      q.y *= 0.7 + 0.8 * fract(fs.x * 3.7);
+      q.xy = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * q.xy;
+      p = c + q + vec3(0.0, 0.014 * (fs.y - 0.35), 0.0);
+    } else {
+      vec3 c = l ? EYE_L : EYE_R;
+      float es = 0.8 + 0.4 * fs.x, eh = 0.82 + 0.32 * fs.y;
+      p = c + (p - c) * vec3(es, es * eh, 1.0);
+    }
+  }
+  // Secondary motion. Walkers' hips bob (iD.x); the bag hangs from the straps and follows a little behind, and
+  // turns less than the chest; a ponytail or long hair swings after the head.
+  bool upright = iD.x > -0.12;
+  if (part == 13 && upright) {
+    float back = smoothstep(0.06, 0.16, p.z);
+    float lag = (iD.x + 0.03) * back;
+    p.y -= 0.5 * lag;
+    p.z += 0.25 * lag;
+    mat3 T = cRotY(-iC.y * 0.45 * back);
+    vec3 sp = vec3(0.0, SH_Y, 0.0);
+    p = T * (p - sp) + sp; n = T * n;
+  }
+  if ((v == 5 || v == 3) && upright) {
+    vec3 piv = HEAD_C + vec3(0.0, 0.03, HEAD_R.z * 0.9);
+    float wt = clamp((piv.y - p.y) / 0.28, 0.0, 1.0) * (p.z > HEAD_C.z ? 1.0 : 0.35) * (v == 5 ? 1.0 : 0.45);
+    mat3 S = cRotY(-iC.y * 2.4 * wt) * cRotX((iD.x + 0.03) * 3.5 * wt - iC.w * 0.3 * wt);
+    p = S * (p - piv) + piv; n = S * n;
+  }
   float w = aRig.z;
   if (part >= 7 && part <= 12) {
     bool left = part <= 9;
@@ -185,6 +231,12 @@ void crowdPose(inout vec3 p, inout vec3 n) {
     vec3 wp = vec3(0.0, WAIST_Y, 0.0);
     mat3 R = cRotY(iC.y * k) * cRotX(iC.x * k);
     p = R * (p - wp) + wp; n = R * n;
+    // A slight squash as the body settles onto each step (lowest hips), a stretch at the top of the stride.
+    if (upright) {
+      float sq = clamp(iD.x + 0.03, -0.04, 0.02) * 0.8 * k;
+      p.y = wp.y + (p.y - wp.y) * (1.0 + sq);
+      p.xz *= 1.0 - 0.45 * sq;
+    }
   }
   p.y += iD.x;
   p.z += iD.y;
@@ -338,9 +390,24 @@ export function crowdMaterial(shared: SharedUniforms): THREE.MeshStandardMateria
       .replace('#include <emissivemap_fragment>', FRAG_EMIT)
       .replace('#include <lights_fragment_end>', FRAG_RIM);
   };
-  m.customProgramCacheKey = () => 'crowd-2';
+  m.customProgramCacheKey = () => 'crowd-3';
   return m;
 }
+
+/**
+ * Shadow pass: a person (or bike) standing outside the shadow camera's box can't throw a shadow into it. The test
+ * runs before the pose (the same answer for every vertex of an instance), so the crowd beyond the near box skips
+ * its skinning in that pass and is moved outside the clip volume.
+ */
+const SHADOW_BOX_TEST = /* glsl */ `
+bool shadowOut;
+{
+  vec4 oc = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(0.0, 1.0, 0.0, 1.0);
+  vec2 lim = 1.0 + 3.0 * vec2(abs(projectionMatrix[0][0]), abs(projectionMatrix[1][1]));
+  shadowOut = abs(oc.x / oc.w) > lim.x || abs(oc.y / oc.w) > lim.y;
+}
+`;
+const SHADOW_BOX_CULL = '#include <project_vertex>\nif (shadowOut) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);';
 
 /** Shadow pass material: same pose, depth only. */
 export function crowdDepthMaterial(): THREE.MeshDepthMaterial {
@@ -349,9 +416,10 @@ export function crowdDepthMaterial(): THREE.MeshDepthMaterial {
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\n${POSE_GLSL}`)
-      .replace('#include <begin_vertex>', 'vec3 transformed = vec3(position);\n{ vec3 nn = vec3(normal); crowdPose(transformed, nn); }');
+      .replace('#include <begin_vertex>', `vec3 transformed = vec3(position);\n${SHADOW_BOX_TEST}\nif (!shadowOut) { vec3 nn = vec3(normal); crowdPose(transformed, nn); }`)
+      .replace('#include <project_vertex>', SHADOW_BOX_CULL);
   };
-  m.customProgramCacheKey = () => 'crowd-depth-2';
+  m.customProgramCacheKey = () => 'crowd-depth-4';
   return m;
 }
 
@@ -380,8 +448,9 @@ export function bikeDepthMaterial(): THREE.MeshDepthMaterial {
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\n${BIKE_GLSL}`)
-      .replace('#include <begin_vertex>', 'vec3 transformed = vec3(position);\n{ vec3 nn = vec3(0.0, 1.0, 0.0); bikePose(transformed, nn); }');
+      .replace('#include <begin_vertex>', `vec3 transformed = vec3(position);\n${SHADOW_BOX_TEST}\nif (!shadowOut) { vec3 nn = vec3(0.0, 1.0, 0.0); bikePose(transformed, nn); }`)
+      .replace('#include <project_vertex>', SHADOW_BOX_CULL);
   };
-  m.customProgramCacheKey = () => 'crowd-bike-depth-1';
+  m.customProgramCacheKey = () => 'crowd-bike-depth-2';
   return m;
 }

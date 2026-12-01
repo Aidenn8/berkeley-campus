@@ -32,6 +32,14 @@ export interface EngineInternals {
    * fixed-size benches.
    */
   setAdaptiveResolution(on: boolean, fixedDpr?: number): void;
+  /**
+   * Bench only: runs `n` frames back to back outside the display loop (simulated 60 Hz clock), each waited out on
+   * the GPU with a one-pixel read, and returns each frame's milliseconds (CPU to submit, and to GPU done). Free of
+   * vsync rounding, so A/B toggles show their real cost.
+   */
+  timeFrames(n: number): { cpu: number[]; total: number[] };
+  /** Bench only: stops (true) or restarts the display loop, so a second tab's bench has the GPU to itself. */
+  suspend(on: boolean): void;
 }
 
 const LOWER: Record<Quality, Quality> = { high: 'medium', medium: 'low', low: 'low' };
@@ -379,6 +387,31 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
       res = makeRes();
       applyDpr(targetDpr());
       res.reset();
+    },
+    timeFrames(n: number) {
+      const gl = renderer.getContext();
+      const px = new Uint8Array(4);
+      const cpu: number[] = [], total: number[] = [];
+      renderer.setRenderTarget(null);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      let now = lastMs < 0 ? performance.now() : lastMs;
+      for (let i = 0; i < n; i++) {
+        now += 1000 / 60;
+        const t0 = performance.now();
+        frame(now);
+        const t1 = performance.now();
+        renderer.setRenderTarget(null);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        cpu.push(t1 - t0);
+        total.push(performance.now() - t0);
+      }
+      lastMs = -1;
+      return { cpu, total };
+    },
+    suspend(on: boolean) {
+      if (!running || disposed) return;
+      lastMs = -1;
+      renderer.setAnimationLoop(on ? null : frame);
     },
     dispose() {
       if (disposed) return;

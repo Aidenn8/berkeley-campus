@@ -274,7 +274,9 @@ export class CrowdRenderer {
     A.multiply(B.makeRotationX(b.tilt));
     if (b.roll !== 0) A.multiply(B.makeRotationZ(b.roll));
     A.multiply(B.makeTranslation(0, -piv, 0));
-    A.multiply(B.makeScale(w, h, w));
+    // Squash and stretch along the body, width the other way (volume kept).
+    const st = b.stretch ?? 1, sw = 1 / Math.sqrt(st);
+    A.multiply(B.makeScale(w * sw, h * st, w * sw));
     const e = A.elements;
     for (let k = 0; k < 16; k++) M[m + k] = e[k];
   }

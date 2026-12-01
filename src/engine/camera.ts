@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import type { CameraRig } from './types';
 import type { PhysicsWorld } from './physics';
-import { setNearFade } from './nearFade';
+import { setNearFade, setOccluder } from './nearFade';
 import { makeWallHit } from './physics/world';
 
 export const ZOOM_MIN = 2.5;
@@ -30,6 +30,8 @@ const FREE_MARGIN = 0.35;
  */
 export const AIM_UP = 0.13;
 export const DEFAULT_PITCH = 0.18;
+/** The occluder cone aims this far below the camera pivot: the player's middle, m. */
+const OCC_DROP = 0.65;
 
 /** View pitch (down positive) for an orbit pitch: the aim lift, eased out between 0.6 and 1.1 rad of orbit pitch. */
 export function viewPitch(orbitPitch: number): number {
@@ -92,6 +94,8 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, physics: Physic
   const origin = new THREE.Vector3();
   const tmp = new THREE.Vector3();
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const occView = new THREE.Vector3();
+  const invQ = new THREE.Quaternion();
 
   function lookDir(y: number, p: number, out: THREE.Vector3) {
     // Direction the camera looks: forward rotated down by pitch.
@@ -156,6 +160,11 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, physics: Physic
     if (camera.position.y < g) camera.position.y = g;
     euler.set(-viewPitch(pitch), yaw, 0, 'YXZ');
     camera.quaternion.setFromEuler(euler);
+    // Leaves between the lens and the player's middle dissolve (shrubs, hedges, low crowns).
+    occView.copy(pivot);
+    occView.y -= OCC_DROP;
+    occView.sub(camera.position).applyQuaternion(invQ.copy(camera.quaternion).invert());
+    setOccluder(curDist > 1.2 ? occView : null);
   }
 
   const whiskDir = new THREE.Vector3();

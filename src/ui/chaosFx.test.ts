@@ -35,3 +35,24 @@ describe('blade signs', () => {
     expect(bladeClear([], 0, 0)).toBe(true);
   });
 });
+
+import { BURST_SCREEN, RIBBON_LIFE, burstWorldSize, ribbonPoint } from './chaosFx';
+
+describe('chaos effects: screen-sized burst and dust ribbon', () => {
+  it('holds the starburst between a sixth and a third of the screen height at any distance', () => {
+    for (const d of [2, 6, 15, 40]) {
+      const viewH = 2 * d * Math.tan((60 * Math.PI) / 360);
+      const s = burstWorldSize(4, d, 60) / viewH;
+      expect(s).toBeGreaterThanOrEqual(BURST_SCREEN[0] - 1e-9);
+      expect(s).toBeLessThanOrEqual(BURST_SCREEN[1] + 1e-9);
+    }
+  });
+  it('a ribbon point widens and lifts with age and fades to nothing at the end of its life', () => {
+    const a = ribbonPoint(0.05, 1), b = ribbonPoint(0.5, 1);
+    expect(b.half).toBeGreaterThan(a.half);
+    expect(b.lift).toBeGreaterThan(a.lift);
+    expect(ribbonPoint(RIBBON_LIFE, 1).alpha).toBe(0);
+    expect(ribbonPoint(0, 1).alpha).toBe(0);
+    expect(ribbonPoint(0.1, 1).alpha).toBeLessThanOrEqual(0.6);
+  });
+});

@@ -20,9 +20,10 @@ import * as THREE from 'three';
 import { injectNearFade } from '../engine/nearFade';
 import type { Building, Details, GroundTile, PathLine, Trees, XZ } from '../data/types';
 import type { Collider, Physics } from '../engine/types';
-import { hash1, linearRGB, NOISE_GLSL } from './glsl';
+import { hash1, linearRGB, NOISE_GLSL, ROUGH_IBL_FRAGMENT } from './glsl';
 import { CARD_ALPHA_GLSL, cellRect, LEAF_CELL, leafTexture } from './treeShapes';
 import { distToPolygonEdge, pointInPolygon } from './grove';
+import { indexGeometry } from './indexGeometry';
 import { frustumHalfAngle, makeCone, setCone, sphereInCone } from './cull';
 import type { SharedUniforms } from './uniforms';
 import type { WorldTier } from './settings';
@@ -988,11 +989,12 @@ export function plantMaterial(shared: SharedUniforms, name: string, far: number,
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG_PARS}`)
       .replace('#include <color_fragment>', FRAG_COLOR)
-            .replace('#include <emissivemap_fragment>', LAMP_EMIT('P', 'vWPosP'));
+      .replace('#include <emissivemap_fragment>', LAMP_EMIT('P', 'vWPosP'))
+      .replace('#include <lights_fragment_maps>', ROUGH_IBL_FRAGMENT);
     injectNearFade(s);
   };
   // One program for every plant material (the uniforms differ, the code does not).
-  mat.customProgramCacheKey = () => 'plants-v2';
+  mat.customProgramCacheKey = () => 'plants-v3';
   return mat;
 }
 
@@ -1101,7 +1103,8 @@ export function createPlants(src: PlantSource, tiles: readonly GroundTile[], sha
   const ground = tileCache(tiles);
   const env: PlantEnv = { classify: ground.classify, heightAt: opts.heightAt, blocked: opts.blocked };
 
-  const geos = { hedge: hedgeGeometry(), shrub: shrubGeometry(), shrubFar: shrubGeometry(true), flower: flowerGeometry() };
+  // Indexed copies (shared corners shade once; same triangles).
+  const geos = { hedge: indexGeometry(hedgeGeometry()), shrub: indexGeometry(shrubGeometry()), shrubFar: indexGeometry(shrubGeometry(true)), flower: indexGeometry(flowerGeometry()) };
   const shrubMat = plantMaterial(shared, 'shrubs', tier.plantFar, 0.09, 6.5);
   const mats = {
     hedge: plantMaterial(shared, 'hedges', tier.plantFar, 0.04, 6.0),

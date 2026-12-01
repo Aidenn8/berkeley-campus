@@ -371,6 +371,11 @@ export interface GameAudio {
   readonly strikes: number;
   /** Context times of the last hour's strikes. */
   readonly strikeTimes: readonly number[];
+  /**
+   * Calls `fn(strikes)` when the Campanile strikes the hour (also with the sound off or not yet unlocked, so
+   * things in the world can react, e.g. the belfry pigeons). Returns an unsubscribe.
+   */
+  onHour?(fn: (strikes: number) => void): () => void;
   dispose(): void;
 }
 
@@ -440,6 +445,7 @@ export function createGameAudio(opts: GameAudioOptions): GameAudio {
   let resuming = false;
   let strikes = 0;
   let strikeTimes: number[] = [];
+  const hourFns = new Set<(n: number) => void>();
   let crickets: Cricket[] = [];
   let nextBird = 0;
   let gust = 0.7, gustTarget = 0.7, gustClock = 0;
@@ -641,6 +647,7 @@ export function createGameAudio(opts: GameAudioOptions): GameAudio {
     update(dt, h) {
       if (disposed) return;
       const due = striker.update(h.hours, h.live, now());
+      if (due) for (const fn of hourFns) fn(due);
       sync();
       if (!ready() || !graph) return;
       if (due) strikeHour(due);
@@ -690,7 +697,12 @@ export function createGameAudio(opts: GameAudioOptions): GameAudio {
     get context() { return ctx; },
     get strikes() { return strikes; },
     get strikeTimes() { return strikeTimes; },
+    onHour(fn) {
+      hourFns.add(fn);
+      return () => { hourFns.delete(fn); };
+    },
     dispose() {
+      hourFns.clear();
       if (disposed) return;
       disposed = true;
       for (const t of GESTURES) events?.removeEventListener(t, onGesture);

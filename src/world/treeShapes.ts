@@ -304,6 +304,9 @@ const sides = (b: Builder, near: number) => (b.close ? Math.round(near * 1.5) : 
  * (over the lowest `flareH` of the tree), tapering to r1 at `top`.
  */
 export function flaredTrunk(top: THREE.Vector3, r0: number, r1: number, flare: number, flareH: number, sidesN: number, rings: number, ph: number): THREE.BufferGeometry {
+  // One ring (the far level, 230 m and more away): a plain taper. The root flare there is a fraction of a pixel,
+  // and without the extra ring a far tree is about half as many vertices (14k of them in a view over campus).
+  if (rings <= 1) { rings = 1; flare = 1; }
   const pos: number[] = [];
   const ringAt = (t: number) => {
     // Rings packed toward the base, where the flare changes fastest.
@@ -340,6 +343,23 @@ const trunkNormal = (top: THREE.Vector3) => {
     const t = Math.min(1, p.y / Math.max(top.y, 1e-3));
     return n.set(p.x - top.x * t, 0.12, p.z - top.z * t).normalize();
   };
+};
+
+/** Smooth normals of a limb from a to b: away from its axis (no facets on a few sides). */
+const limbNormal = (a: THREE.Vector3, b: THREE.Vector3) => {
+  const ab = b.clone().sub(a), n = new THREE.Vector3();
+  const l2 = Math.max(ab.lengthSq(), 1e-9);
+  return (p: THREE.Vector3) => {
+    const t = Math.max(0, Math.min(1, n.copy(p).sub(a).dot(ab) / l2));
+    n.copy(p).sub(a).addScaledVector(ab, -t);
+    return n.lengthSq() > 1e-12 ? n.normalize() : n.set(0, 1, 0);
+  };
+};
+
+/** Smooth normals of a lump centred on c with radii (rx, ry, rz). */
+const lumpNormal = (c: THREE.Vector3, rx: number, ry: number, rz: number) => {
+  const n = new THREE.Vector3();
+  return (p: THREE.Vector3) => n.set((p.x - c.x) / (rx * rx), (p.y - c.y) / (ry * ry), (p.z - c.z) / (rz * rz)).normalize();
 };
 
 const woodColour = (base: THREE.Color, _r: RNG, vary = 0.1) => {
@@ -524,7 +544,7 @@ function oak(seed: number, lod: TreeLod): THREE.BufferGeometry {
   const r = b.r;
   const wood = lin(0x3f342a);
   const top = V(0.02, 0.3, 0);
-  b.add(flaredTrunk(top, 0.085, 0.06, 1.6, 0.03, sides(b, 7), b.far ? 2 : 5, r() * 6), 0, woodColour(wood, r), trunkNormal(top));
+  b.add(flaredTrunk(top, 0.085, 0.06, 1.6, 0.03, sides(b, 7), b.far ? 1 : 5, r() * 6), 0, woodColour(wood, r), trunkNormal(top));
   if (!b.far) {
     for (const [x, y, z] of [[0.45, 0.52, 0.12], [-0.4, 0.5, -0.25], [-0.05, 0.56, 0.42], [0.12, 0.6, -0.4]]) {
       const mid = V(x * 0.45, 0.36 + (y - 0.3) * 0.3, z * 0.45);
@@ -548,7 +568,7 @@ function broadleaf(seed: number, lod: TreeLod): THREE.BufferGeometry {
   const r = b.r;
   const wood = lin(0x4f4233);
   const top = V(0, 0.42, 0);
-  b.add(flaredTrunk(top, 0.07, 0.045, 1.5, 0.03, sides(b, 6), b.far ? 2 : 5, r() * 6), 0, woodColour(wood, r), trunkNormal(top));
+  b.add(flaredTrunk(top, 0.07, 0.045, 1.5, 0.03, sides(b, 6), b.far ? 1 : 5, r() * 6), 0, woodColour(wood, r), trunkNormal(top));
   if (!b.far) {
     for (const [x, y, z] of [[0.35, 0.62, 0.1], [-0.3, 0.6, -0.22], [-0.05, 0.7, 0.32]]) {
       b.add(limb(V(0, 0.38, 0), V(x, y, z), 0.04, 0.015, sides(b, 4)), 0, woodColour(wood, r));
@@ -574,7 +594,10 @@ function plane(seed: number, lod: TreeLod): THREE.BufferGeometry {
   const r = b.r;
   const bark = lin(0x9c9a88);
   const top = V(0, 0.4, 0);
-  b.add(flaredTrunk(top, 0.075, 0.06, 1.45, 0.03, sides(b, 7), b.far ? 2 : 6, r() * 6), -2, woodColour(bark, r, 0.05), trunkNormal(top));
+  // Close up the trunk and limbs get many more sides with smooth normals (they read as round, not as
+  // grey prisms); the near and far levels keep their counts.
+  const tSides = b.close ? 16 : sides(b, 7), lSides = b.close ? 12 : sides(b, 5);
+  b.add(flaredTrunk(top, 0.075, 0.06, 1.45, 0.03, tSides, b.far ? 1 : b.close ? 10 : 6, r() * 6), -2, woodColour(bark, r, 0.05), trunkNormal(top));
   const knuckles: THREE.Vector3[] = [];
   const nk = 5;
   const ph = r() * 6.283;
@@ -587,14 +610,25 @@ function plane(seed: number, lod: TreeLod): THREE.BufferGeometry {
   for (const k of knuckles) {
     if (!b.far) {
       const mid = V(k.x * 0.45, 0.47 + (k.y - 0.4) * 0.35, k.z * 0.45);
-      b.add(limb(V(0, 0.37, 0), mid, 0.05, 0.038, sides(b, 5)), -2, woodColour(bark, r, 0.05));
-      b.add(limb(mid, k, 0.038, 0.03, sides(b, 5)), -2, woodColour(bark, r, 0.05));
-      // The knuckle (pollard head) and a couple of shoots up into the foliage.
+      const base = V(0, 0.37, 0);
+      b.add(limb(base, mid, 0.05, 0.038, lSides), -2, woodColour(bark, r, 0.05), limbNormal(base, mid));
+      b.add(limb(mid, k, 0.038, 0.03, lSides), -2, woodColour(bark, r, 0.05), limbNormal(mid, k));
+      // The knuckle (pollard head): a knobbly fist, wider than the limb, of a few fused lumps where the
+      // shoots are cut back each winter, then a couple of shoots up into the foliage.
       const rd = b.rd;
-      b.add(ellipsoid(k, 0.05, 0.05 / b.aspect * 1.3, 0.05, 0, 0.15, rd() * 6), -2, woodColour(bark, r, 0.05));
+      const kr = 0.055, ky = kr / b.aspect * 1.4;
+      b.add(ellipsoid(k, kr, ky, kr, b.close ? 2 : 0, b.close ? 0.22 : 0.15, rd() * 6), -2, woodColour(bark, r, 0.05), lumpNormal(k, kr, ky, kr));
+      if (!b.far) {
+        for (let j = 0; j < (b.close ? 4 : 2); j++) {
+          const a = rd() * Math.PI * 2;
+          const c = V(k.x + Math.cos(a) * kr * 0.75, k.y + (0.2 + rd() * 0.6) * ky, k.z + Math.sin(a) * kr * 0.75);
+          const lr = kr * (0.4 + rd() * 0.25), ly = lr / b.aspect * 1.4;
+          b.add(ellipsoid(c, lr, ly, lr, b.close ? 1 : 0, 0.15, rd() * 6), -2, woodColour(bark, r, 0.05), lumpNormal(c, lr, ly, lr));
+        }
+      }
       for (let s = 0; s < 2; s++) {
         const tip = V(k.x * (1.15 + rd() * 0.15) + (rd() - 0.5) * 0.12, k.y + 0.1 + rd() * 0.05, k.z * (1.15 + rd() * 0.15) + (rd() - 0.5) * 0.12);
-        b.add(limb(k, tip, 0.016, 0.006, 3), -2, woodColour(bark, r, 0.05));
+        b.add(limb(k, tip, 0.016, 0.006, b.close ? 5 : 3), -2, woodColour(bark, r, 0.05), limbNormal(k, tip));
       }
     }
     lobes.push(lobe(b, k.x * 1.12, k.y + 0.11, k.z * 1.12, 0.34 + r() * 0.06, 1.0));
@@ -620,7 +654,7 @@ function eucalyptus(seed: number, lod: TreeLod): THREE.BufferGeometry {
   const ph = r() * 6.283;
   const trunkTop = V(0.03, 0.64, 0);
   // ~1.8 m across at the ground on a grove tree (crown radius ~7 m), ~0.9 m at chest height.
-  b.add(flaredTrunk(trunkTop, 0.072, 0.034, 1.75, 0.022, sides(b, 8), b.close ? 12 : b.far ? 3 : 6, ph), -1, bark, trunkNormal(trunkTop));
+  b.add(flaredTrunk(trunkTop, 0.072, 0.034, 1.75, 0.022, sides(b, 8), b.close ? 12 : b.far ? 1 : 6, ph), -1, bark, trunkNormal(trunkTop));
   const leaders: THREE.Vector3[] = [];
   for (let i = 0; i < 3; i++) {
     const a = ph + (i / 3) * Math.PI * 2 + (r() - 0.5) * 0.8;
@@ -662,7 +696,7 @@ function redwood(seed: number, lod: TreeLod): THREE.BufferGeometry {
   const r = b.r;
   const wood = lin(0x6a3a26);
   const top = V(0, 0.95, 0);
-  b.add(flaredTrunk(top, 0.13, 0.03, 1.5, 0.03, sides(b, 7), b.far ? 2 : 6, r() * 6), 0, woodColour(wood, r), trunkNormal(top));
+  b.add(flaredTrunk(top, 0.13, 0.03, 1.5, 0.03, sides(b, 7), b.far ? 1 : 6, r() * 6), 0, woodColour(wood, r), trunkNormal(top));
   const base = lin(0x30503a);
   // Three overlapping cones: a narrow spire with a slightly ragged outline.
   const lobes: Lobe[] = [
@@ -680,7 +714,7 @@ function pine(seed: number, lod: TreeLod): THREE.BufferGeometry {
   const r = b.r;
   const wood = lin(0x5a4130);
   const top = V(0.05, 0.72, 0);
-  b.add(flaredTrunk(top, 0.08, 0.035, 1.45, 0.03, sides(b, 6), b.far ? 2 : 5, r() * 6), 0, woodColour(wood, r), trunkNormal(top));
+  b.add(flaredTrunk(top, 0.08, 0.035, 1.45, 0.03, sides(b, 6), b.far ? 1 : 5, r() * 6), 0, woodColour(wood, r), trunkNormal(top));
   const lobes: Lobe[] = [];
   for (let i = 0; i < 7; i++) {
     const a = (i / 7) * Math.PI * 2 + r() * 0.8;

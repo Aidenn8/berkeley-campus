@@ -21,6 +21,7 @@ import { createPanel, creditsPage, helpPage, pausePage, settingsPage } from './m
 import { createTitle } from './title';
 import { createCharacterPanel, type CharacterDeps } from './character';
 import { createPhotoUI } from './photo';
+import { createPigeons } from '../world/pigeons';
 import { h, reducedMotion } from './dom';
 import { createBerkeleyTimeUI, type BerkeleyTimeUI } from './berkeleyTime';
 import { bindAudio, campanileBells, createGameAudio, type GameAudio } from '../game/audio';
@@ -108,6 +109,9 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
     onLeave: () => leaveChaos(),
   });
   disposers.push(bindAudio(audio, engine, world, () => mode === 'pause' || mode === 'map' || mode === 'character'));
+  // Pigeons: the belfry flock takes off when the hour strikes; a few peck on Sproul and scatter.
+  const pigeons = createPigeons(engine, world);
+  disposers.push(audio.onHour?.(() => pigeons.takeOff()) ?? (() => {}), () => pigeons.dispose());
   const title = createTitle(root, {
     touch,
     play: () => play(),
@@ -128,7 +132,7 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
     classTarget,
   });
   const charPanel = opts.character ? createCharacterPanel(root, engine, opts.character, () => closeCharacter()) : null;
-  const photoUI = createPhotoUI(root, engine, settings, { touch, onDone: () => exitPhoto(true) });
+  const photoUI = createPhotoUI(root, engine, settings, { touch, world, onDone: () => exitPhoto(true) });
   if (!charPanel) title.el.querySelectorAll('.bk-row').forEach((b) => { if (b.textContent === 'Character') (b.parentElement as HTMLElement).hidden = true; });
 
   const tracker = new PlaceTracker(world.places);
