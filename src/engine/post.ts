@@ -50,7 +50,11 @@ uniform vec3 uShadowTint, uHighTint;
 varying vec2 vUv;
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 void main() {
-  vec3 src = texture2D(tDiffuse, vUv).rgb + texture2D(tBloom, vUv).rgb;
+  vec3 scene = texture2D(tDiffuse, vUv).rgb, glow = texture2D(tBloom, vUv).rgb;
+  // A NaN from any material must stay one dark pixel, never a block (GLSL ES 1.0 has no isnan: NaN != NaN).
+  if (any(notEqual(scene, scene)) || any(greaterThan(abs(scene), vec3(1e30)))) scene = vec3(0.0);
+  if (any(notEqual(glow, glow)) || any(greaterThan(abs(glow), vec3(1e30)))) glow = vec3(0.0);
+  vec3 src = scene + glow;
   vec3 c = ACESFilmicToneMapping(src);
   c = sRGBTransferOETF(vec4(c, 1.0)).rgb;
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -65,6 +69,21 @@ void main() {
 }
 `,
 };
+
+
+/**
+ * The bloom blurs its bright pass over many pixels, so a single NaN pixel from any material would spread into a
+ * hard-edged black block. Zero non-finite texels before they enter the blur.
+ */
+export const BLOOM_SCRUB_FROM = 'vec4 texel = texture2D( tDiffuse, vUv );';
+export const BLOOM_SCRUB_TO = 'vec4 texel = texture2D( tDiffuse, vUv ); if ( any( notEqual( texel, texel ) ) || any( greaterThan( abs( texel ), vec4( 1e30 ) ) ) ) texel = vec4( 0.0 );';
+export function scrubBloomInput(bloom: UnrealBloomPass): boolean {
+  const m = bloom.materialHighPassFilter;
+  if (!m.fragmentShader.includes(BLOOM_SCRUB_FROM)) return false;
+  m.fragmentShader = m.fragmentShader.replace(BLOOM_SCRUB_FROM, BLOOM_SCRUB_TO);
+  m.needsUpdate = true;
+  return true;
+}
 
 export interface Post {
   render(dt: number, t: number): void;
@@ -101,6 +120,7 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   if (tier.bloomScale > 0) {
     const [bw, bh] = bloomSize(w, h, dpr, tier.bloomScale);
     bloom = new UnrealBloomPass(new THREE.Vector2(bw, bh), 0.32, 0.55, 1.15);
+    scrubBloomInput(bloom);
   }
   const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   black.needsUpdate = true;

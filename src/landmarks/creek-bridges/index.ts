@@ -77,7 +77,8 @@ export const BRIDGES: BridgeSpec[] = [
   // North fork.
   { osm: 'w109187414', name: 'North Fork footbridge by University House', kind: 'wood', a: [-351.6, -230.7], b: [-344.7, -226.5], w: 1.8 },
   { osm: 'w1224670953', name: 'North Fork footbridge east of Giannini', kind: 'wood', a: [-323.5, -141.0], b: [-315.2, -137.2], w: 1.8, lift: 0.2 },
-  { osm: 'w109187427', name: 'Wickson Road bridge', kind: 'woodCar', a: [-352.8, -70.5], b: [-342.2, -66.7], w: 4.8 },
+  // 5.3 m (not the 4.8 estimated): Wickson Road's two traffic lanes run over it, ±1.6 m off the centre line.
+  { osm: 'w109187427', name: 'Wickson Road bridge', kind: 'woodCar', a: [-352.8, -70.5], b: [-342.2, -66.7], w: 5.3 },
   { osm: 'w1236396874', name: 'Wickson Road footbridge', kind: 'wood', a: [-354.6, -67.5], b: [-343.2, -63.3], w: 1.6 },
   { osm: 'w109187411', name: 'North Fork footbridge by Moffitt', kind: 'wood', a: [-361.4, -45.0], b: [-369.9, -45.1], w: 1.8, lift: 0.2 },
 ];

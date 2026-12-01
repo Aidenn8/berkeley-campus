@@ -12,6 +12,8 @@ export const PITCH_MIN = -0.55; // looking up from below the shoulder
 export const PITCH_MAX = 1.3; // looking down steeply
 const PIVOT_HEIGHT = 1.55;
 const MARGIN = 0.3;
+/** How close the free (photo) camera may come to a wall or roof, m. */
+const FREE_MARGIN = 0.35;
 
 export interface RigInput {
   /** Look delta in radians (sensitivity + invert already applied): +x turns right, +y looks down. */
@@ -86,6 +88,23 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, physics: Physic
     return best;
   }
 
+  /**
+   * Free camera step that stops short of walls and roofs and slides along them (each axis on its own), so
+   * photo mode never flies into a building: shells are single-sided, and from inside one the walls vanish.
+   */
+  function moveFree(dt: number) {
+    const p = camera.position;
+    for (let axis = 0; axis < 3; axis++) {
+      const d = freeVel.getComponent(axis) * dt;
+      if (d === 0) continue;
+      tmp.set(0, 0, 0).setComponent(axis, Math.sign(d));
+      const hit = physics.raycast(p, tmp, Math.abs(d) + FREE_MARGIN);
+      const allowed = hit === null ? Math.abs(d) : Math.max(0, hit - FREE_MARGIN);
+      if (allowed < Math.abs(d)) freeVel.setComponent(axis, 0);
+      p.setComponent(axis, p.getComponent(axis) + Math.sign(d) * Math.min(Math.abs(d), allowed));
+    }
+  }
+
   function placeFollow() {
     lookDir(yaw, pitch, dir);
     camera.position.copy(pivot).addScaledVector(dir, -curDist);
@@ -151,7 +170,7 @@ export function createCameraRig(camera: THREE.PerspectiveCamera, physics: Physic
         if (tmp.lengthSq() > 1) tmp.normalize();
         tmp.multiplyScalar(speed);
         freeVel.lerp(tmp, 1 - Math.exp(-dt * 8));
-        camera.position.addScaledVector(freeVel, dt);
+        moveFree(dt);
         const g = heightAt(camera.position.x, camera.position.z) + 0.4;
         if (camera.position.y < g) camera.position.y = g;
         return;

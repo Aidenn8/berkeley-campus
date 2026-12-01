@@ -46,6 +46,14 @@ interface TileRec {
 /** Levels at or beyond this index can be drawn as one mesh per tile. */
 const MERGE_LEVEL = 3;
 
+/**
+ * Opaque draw order of the ground: after everything standing on it (buildings, landmarks, trees, props, people,
+ * street surfaces), so the depth test skips the ground shader wherever something covers it. Drawn first, the
+ * ground shader ran under every wall and crown as well (the GPU's own hidden-surface removal didn't catch it):
+ * 5-8 ms a frame at player height and from the hill. The Bay goes after the ground; the sky last of all.
+ */
+export const GROUND_RENDER_ORDER = 500_000;
+
 export interface Terrain {
   group: THREE.Group;
   heights: RenderHeights;
@@ -103,15 +111,22 @@ vec3 unshadePaving(vec3 g) {
 /**
  * The untagged ground comes from lidar intensity as soft blends of paving and grass. Where a texel lies on the
  * line between two palette colours, push it to one side with a noisy threshold: crisp, organic patches.
+ * The threshold noise n is only needed on such blend texels (most of the ground is a pure palette colour), so
+ * it is evaluated there, once (n < 0: not yet).
  */
-vec3 sharpenPair(vec3 g, vec3 A, vec3 B, float n) {
+vec3 sharpenPair(vec3 g, vec3 A, vec3 B, inout float n, vec2 p) {
   vec3 ab = B - A;
   float t = clamp(dot(g - A, ab) / dot(ab, ab), 0.0, 1.0);
   float res = length(g - (A + ab * t));
   float hit = (1.0 - smoothstep(0.02, 0.06, res)) * smoothstep(0.03, 0.1, t) * (1.0 - smoothstep(0.9, 0.97, t));
+  if (hit <= 0.0) return g;
+  if (n < 0.0) n = 0.5 + (wFbm3(p * 0.35) - 0.5) * 0.7;
   float t2 = smoothstep(n - 0.08, n + 0.08, t);
   return g + ab * (t2 - t) * hit;
 }
+// Low-frequency variation, evaluated only by the surfaces that use it (v < 0: not yet).
+float bigAt(inout float v, vec2 p) { if (v < 0.0) v = wFbm3(p * 0.045); return v; }
+float midAt(inout float v, vec2 p) { if (v < 0.0) v = wNoise(p * 0.55); return v; }
 `;
 
 const GROUND_MAP = /* glsl */ `
@@ -125,14 +140,14 @@ const GROUND_MAP = /* glsl */ `
   vec3 g = texture2D(uGround, gUv).rgb;
   #ifdef DETAIL
     g = unshadePaving(g);
-    float th = 0.5 + (wFbm3(vWPos.xz * 0.35) - 0.5) * 0.7;
-    g = sharpenPair(g, P_PLAZA, P_LAWN, th);
-    g = sharpenPair(g, P_DEFAULT, P_YARD, th);
+    float th = -1.0;
+    g = sharpenPair(g, P_PLAZA, P_LAWN, th, vWPos.xz);
+    g = sharpenPair(g, P_DEFAULT, P_YARD, th, vWPos.xz);
     // Path and plaza kerbs against lawn: crisp, slightly wavy edges instead of a half-metre blur.
-    g = sharpenPair(g, P_FOOT, P_LAWN, th);
-    g = sharpenPair(g, P_FOOT_EDGE, P_LAWN, th);
-    g = sharpenPair(g, P_PLAZA_EDGE, P_LAWN, th);
-    g = sharpenPair(g, P_DEFAULT, P_LAWN, th);
+    g = sharpenPair(g, P_FOOT, P_LAWN, th, vWPos.xz);
+    g = sharpenPair(g, P_FOOT_EDGE, P_LAWN, th, vWPos.xz);
+    g = sharpenPair(g, P_PLAZA_EDGE, P_LAWN, th, vWPos.xz);
+    g = sharpenPair(g, P_DEFAULT, P_LAWN, th, vWPos.xz);
   #endif
   #ifdef DETAIL
   {
@@ -160,8 +175,7 @@ const GROUND_MAP = /* glsl */ `
     // noise calls. Screen-space derivatives stay outside the branches.
     float dist = length(vWPos - cameraPosition);
     float near = 1.0 - smoothstep(25.0, 110.0, dist);
-    float big = wFbm3(vWPos.xz * 0.045);
-    float mid = wNoise(vWPos.xz * 0.55);
+    float big = -1.0, mid = -1.0;
     float fine = 0.5;
     if (near > 0.0) fine = wNoise(vWPos.xz * 3.1) * 0.6 + wNoise(vWPos.xz * 7.3) * 0.4;
     vec2 bp = vWPos.xz;
@@ -182,8 +196,9 @@ const GROUND_MAP = /* glsl */ `
     float bladeA = 0.0, bladeB = 0.0;
     if (wLawn > 0.0) {
       // Lawns: mown patches, clover-dark spots, fine grain near the camera.
-      vec3 lawn = g * vec3(0.68, 0.64, 0.7) * (0.86 + 0.26 * big);
-      lawn *= vec3(1.0 + 0.12 * (mid - 0.5), 1.0, 1.0 - 0.2 * (mid - 0.5));
+      vec3 lawn = g * vec3(0.68, 0.64, 0.7) * (0.86 + 0.26 * bigAt(big, vWPos.xz));
+      float md = midAt(mid, vWPos.xz);
+      lawn *= vec3(1.0 + 0.12 * (md - 0.5), 1.0, 1.0 - 0.2 * (md - 0.5));
       lawn *= 1.0 + (fine - 0.5) * 0.3 * near;
       // Grass grain at blade scale: two streaky octaves turned different ways, each faded out once a pixel
       // covers more than a few streaks (no shimmer), plus soft mowing stripes on the big lawns.
@@ -204,7 +219,7 @@ const GROUND_MAP = /* glsl */ `
     if (wDry > 0.0) {
       // Dry grass: streaky gold with olive hollows.
       vec3 dry = g * 0.72 * (0.84 + 0.3 * wFbm3(vWPos.xz * vec2(0.09, 0.22)));
-      dry = mix(dry, dry * vec3(0.78, 0.86, 0.62), smoothstep(0.55, 0.8, big) * 0.6);
+      dry = mix(dry, dry * vec3(0.78, 0.86, 0.62), smoothstep(0.55, 0.8, bigAt(big, vWPos.xz)) * 0.6);
       dry *= 1.0 + (fine - 0.5) * 0.22 * near;
       col += dry * wDry;
     }
@@ -217,8 +232,8 @@ const GROUND_MAP = /* glsl */ `
       col += paved * wPave;
     }
     // Asphalt: speckle, a little lighter and warmer than the map.
-    if (wAsph > 0.0) col += g * vec3(1.18, 1.15, 1.08) * (0.9 + 0.2 * mid) * (1.0 + (fine - 0.5) * 0.25 * near) * wAsph;
-    if (wOther > 0.0) col += g * 0.78 * (0.9 + 0.2 * big) * (1.0 + (fine - 0.5) * 0.15 * near) * wOther;
+    if (wAsph > 0.0) col += g * vec3(1.18, 1.15, 1.08) * (0.9 + 0.2 * midAt(mid, vWPos.xz)) * (1.0 + (fine - 0.5) * 0.25 * near) * wAsph;
+    if (wOther > 0.0) col += g * 0.78 * (0.9 + 0.2 * bigAt(big, vWPos.xz)) * (1.0 + (fine - 0.5) * 0.15 * near) * wOther;
     // Relief for the shading normal: blades on grass, sunken joints on paving.
     gGroundH = mix(-jline * jointFade * 0.6 + (fine - 0.5) * 0.1, bladeA * fadeA * 0.5 + bladeB * fadeB * 0.7, green);
     gGroundBump = near * (green * 0.55 + pave * 0.35);
@@ -229,7 +244,7 @@ const GROUND_MAP = /* glsl */ `
         float lm = texture2D(uLitter, lq).r * (1.0 - 0.85 * pave) * (1.0 - dark);
         if (lm > 0.001) {
           vec2 p = vWPos.xz;
-          vec3 litter = vec3(0.17, 0.12, 0.068) * (0.8 + 0.4 * big) * (0.85 + 0.3 * mid);
+          vec3 litter = vec3(0.17, 0.12, 0.068) * (0.8 + 0.4 * bigAt(big, vWPos.xz)) * (0.85 + 0.3 * midAt(mid, vWPos.xz));
           litter = mix(litter, vec3(0.075, 0.058, 0.04), smoothstep(0.55, 0.85, wFbm3(p * 0.16 + 3.0)) * 0.7);
           float speck = wNoise(p * 8.5) * 0.6 + wNoise(p * 17.0 + 4.0) * 0.4;
           litter *= 1.0 + (speck - 0.5) * 0.5 * near;
@@ -274,7 +289,11 @@ const GROUND_NORMAL = /* glsl */ `
   vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
   float det = dot(sx, r1);
   vec3 grad = sign(det) * (dFdx(gGroundH) * r1 + dFdy(gGroundH) * r2);
-  normal = normalize(abs(det) * normal - grad * 0.025 * gGroundBump);
+  // det can be 0 on tiny or edge-on triangles: keep the plain normal instead of normalising a zero vector
+  // (a NaN here turns into hard black blocks once the bloom spreads it).
+  vec3 nb = abs(det) * normal - grad * 0.025 * gGroundBump;
+  float nl = dot(nb, nb);
+  if (nl > 1e-20) normal = nb * inversesqrt(nl);
 }
 #endif
 `;
@@ -310,7 +329,7 @@ function groundMaterial(tex: THREE.Texture | null, tile: GroundTile, shared: Sha
       .replace('#include <normal_fragment_maps>', GROUND_NORMAL)
       .replace('#include <emissivemap_fragment>', GROUND_EMISSIVE);
   };
-  mat.customProgramCacheKey = () => `ground-v2|${detail ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `ground-v3|${detail ? 1 : 0}`;
   return mat;
 }
 
@@ -486,6 +505,7 @@ export async function createTerrain(engine: Engine, world: World, shared: Shared
     const rec: TileRec = { x0: t.x0, z0: t.z0, size: t.x1 - t.x0, chunks: [], mesh: new THREE.Mesh(undefined, materials[ti]), geos: new Map(), merged: false };
     rec.mesh.name = `terrain tile ${ti}`;
     rec.mesh.receiveShadow = true;
+    rec.mesh.renderOrder = GROUND_RENDER_ORDER;
     rec.mesh.matrixAutoUpdate = false;
     rec.mesh.visible = false;
     group.add(rec.mesh);
@@ -500,6 +520,7 @@ export async function createTerrain(engine: Engine, world: World, shared: Shared
         const mesh = new THREE.Mesh(coarse, materials[ti]);
         mesh.name = `terrain ${ti}.${cz * 2 + cx}`;
         mesh.receiveShadow = true;
+        mesh.renderOrder = GROUND_RENDER_ORDER;
         mesh.matrixAutoUpdate = false;
         group.add(mesh);
         const lvl = TERRAIN_STEPS.length - 1;
@@ -516,6 +537,7 @@ export async function createTerrain(engine: Engine, world: World, shared: Shared
   const outerMat = outerMaterial(shared);
   const outerMesh = new THREE.Mesh(ring, outerMat);
   outerMesh.name = 'outer terrain';
+  outerMesh.renderOrder = GROUND_RENDER_ORDER;
   outerMesh.matrixAutoUpdate = false;
   group.add(outerMesh);
 

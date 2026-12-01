@@ -21,10 +21,38 @@ export interface WorldTier {
   anisotropy: number;
   /** Generated houses around the core. */
   suburbs: boolean;
+  /** Hedges, shrubs and brush drawn within this distance (flowers within ~0.4 of it). */
+  plantFar: number;
+  /** Share of the planned shrubs and flowers drawn (hedges are never thinned). */
+  plantDensity: number;
+  /** Bins, bikes, kiosks drawn within this distance; tables, café sets and sculptures within 1.6x it. */
+  smallPropFar: number;
 }
 
 export const WORLD_TIERS: Record<Quality, WorldTier> = {
-  low: { terrainLimits: [0, 90, 300, 900], treeClose: 0, treeNear: 70, treeFar: 900, propFar: 220, detail: false, rooftops: false, treeShadows: false, anisotropy: 4, suburbs: false },
-  medium: { terrainLimits: [70, 220, 600, 1400], treeClose: 32, treeNear: 160, treeFar: 1800, propFar: 450, detail: true, rooftops: true, treeShadows: true, anisotropy: 8, suburbs: true },
-  high: { terrainLimits: [100, 300, 850, 1900], treeClose: 48, treeNear: 230, treeFar: 3200, propFar: 800, detail: true, rooftops: true, treeShadows: true, anisotropy: 16, suburbs: true },
+  low: { terrainLimits: [0, 90, 300, 900], treeClose: 0, treeNear: 70, treeFar: 900, propFar: 220, detail: false, rooftops: false, treeShadows: false, anisotropy: 4, suburbs: false, plantFar: 55, plantDensity: 0.45, smallPropFar: 30 },
+  medium: { terrainLimits: [70, 220, 600, 1400], treeClose: 32, treeNear: 160, treeFar: 1800, propFar: 450, detail: true, rooftops: true, treeShadows: true, anisotropy: 8, suburbs: true, plantFar: 100, plantDensity: 0.75, smallPropFar: 60 },
+  high: { terrainLimits: [100, 300, 850, 1900], treeClose: 48, treeNear: 230, treeFar: 3200, propFar: 800, detail: true, rooftops: true, treeShadows: true, anisotropy: 16, suburbs: true, plantFar: 140, plantDensity: 1, smallPropFar: 90 },
+};
+
+/**
+ * Close-up building detail (buildingDetail.ts) per tier: band radius scale (0 = off) and whether its far pieces
+ * (cornices, ledges, steps, canopies) cast sun shadows.
+ */
+export const DETAIL_TIERS: Record<Quality, { scale: number; shadows: boolean }> = {
+  low: { scale: 0, shadows: false },
+  medium: { scale: 0.75, shadows: true },
+  high: { scale: 1, shadows: true },
+};
+
+/**
+ * Street detail (streets.ts) per tier, radii in metres: road surfaces, kerbs and paint (ground); signals and
+ * utility poles (big); signs and hydrants (small, pedestrian heads 1.3x); wires (0 = off). Prop shadows.
+ */
+export interface StreetTier { ground: number; big: number; small: number; wires: number; shadows: boolean }
+
+export const STREET_TIERS: Record<Quality, StreetTier> = {
+  low: { ground: 150, big: 170, small: 60, wires: 0, shadows: false },
+  medium: { ground: 240, big: 280, small: 120, wires: 110, shadows: true },
+  high: { ground: 330, big: 380, small: 170, wires: 170, shadows: true },
 };

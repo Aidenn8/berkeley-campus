@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import type { World } from '../data/types';
 import { HAZE_FOG_FRAGMENT, HAZE_GLSL, NOISE_GLSL } from './glsl';
 import type { SharedUniforms } from './uniforms';
+import { GROUND_RENDER_ORDER } from './terrain';
 
 export type WaterKind = 'bay' | 'creek' | 'pond' | 'pool' | 'fountain';
 
@@ -356,6 +357,8 @@ export function createWater(world: World, shared: SharedUniforms, heightAt: (x: 
   geos.push(bayGeo);
   const bay = new THREE.Mesh(bayGeo, materials.bay);
   bay.name = 'bay';
+  // After the land (see GROUND_RENDER_ORDER): under the hills and the city the depth test then skips it.
+  bay.renderOrder = GROUND_RENDER_ORDER + 1;
   bay.matrixAutoUpdate = false;
   group.add(bay);
   void heightAt;

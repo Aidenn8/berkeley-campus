@@ -84,16 +84,138 @@
     "count": 60,
     "berkeleyTime": 27
   },
+  "traffic": {
+    "roadNodes": 582,
+    "roadEdges": 747,
+    "oneWayEdges": 288,
+    "roadKm": 57.01,
+    "portals": 55,
+    "control": {
+      "none": 384,
+      "signal": 74,
+      "stop": 116,
+      "yield": 8
+    },
+    "stopApproaches": 216,
+    "yieldApproaches": 14,
+    "stronglyConnectedShare": 0.9635,
+    "crossings": 955,
+    "signalCrossings": 246,
+    "crossingsWithWalkNode": 864,
+    "busRoutes": 38,
+    "busStops": 110,
+    "bus": {
+      "relations": 44,
+      "kept": [
+        "6",
+        "7",
+        "C",
+        "F",
+        "H",
+        "N",
+        "P",
+        "R",
+        "S",
+        "18",
+        "22",
+        "27",
+        "36",
+        "52",
+        "65",
+        "67",
+        "88",
+        "FS",
+        "51B",
+        "800",
+        "851"
+      ],
+      "dropped": [],
+      "repairs": 2,
+      "pieces": 38,
+      "againstOneWay": 0,
+      "duplicateVariants": 7,
+      "stops": 110
+    },
+    "graph": {
+      "merged": 130,
+      "clippedEdges": 57,
+      "droppedFragmentEdges": 10,
+      "signalNodes": 74,
+      "signalsUnattached": 0,
+      "stopNodes": 116,
+      "stopsUnattached": 28,
+      "yieldNodes": 8,
+      "allWayStops": 39,
+      "crossingsAtJunctionNodesSkipped": 3
+    },
+    "walk": {
+      "osmWays": 3080,
+      "footwayStubsCut": 365,
+      "crossingsFromFootways": 47,
+      "vergePaths": 171,
+      "sidewalkRuns": 902,
+      "sidewalkSamplesCovered": 13056,
+      "sidewalkSamplesBlockedByBuildings": 414,
+      "cornerLinks": 315,
+      "generatedCrossings": 117,
+      "crossingsWithoutFootway": 130,
+      "walkLinesNodedAtCrossings": 223,
+      "entrancesOsm": 218,
+      "entrancesFallback": 164,
+      "crossingsFromDanglingEnds": 199,
+      "componentsBeforeCleanup": 90,
+      "components": 35,
+      "mainComponentShare": 0.9515,
+      "nodes": 13221,
+      "edges": 14502,
+      "kinds": {
+        "footway": 4689,
+        "path": 1591,
+        "cycleway": 82,
+        "steps": 731,
+        "crossing": 2034,
+        "sidewalk": 5375
+      },
+      "entrances": 382,
+      "entrancesJoined": 349
+    },
+    "details": {
+      "bins": {
+        "osm": 74,
+        "atBusStops": 86
+      },
+      "artSkipped": {
+        "indoors": 26,
+        "wallOrIndoorType": 24,
+        "landmark": 2
+      },
+      "hedges": 28,
+      "beds": 39,
+      "trashCans": 160,
+      "signs": 1129,
+      "artwork": 28,
+      "signKinds": {
+        "stop": 187,
+        "yield": 14,
+        "street-name": 207,
+        "no-entry": 175,
+        "one-way": 344,
+        "speed": 173,
+        "info": 29
+      }
+    }
+  },
   "shells": {
     "chunks": 81,
     "vertices": 319380,
     "triangles": 203288
   },
   "files": {
-    "world.json": 1366030,
+    "world.json": 1481572,
     "terrain.bin.gz": 2517409,
     "shells.bin.gz": 1945032,
     "trees.bin.gz": 105318,
+    "traffic.bin.gz": 134576,
     "ground/ground_0_0.webp": 80586,
     "ground/ground_1_0.webp": 94442,
     "ground/ground_2_0.webp": 70566,
@@ -115,7 +237,7 @@
     "ground/ground_3_3.webp": 74342,
     "ground/ground_4_3.webp": 48556
   },
-  "totalBytes": 7507601,
+  "totalBytes": 7757719,
   "spawn": {
     "x": -150.0,
     "z": 227.1,

@@ -136,6 +136,60 @@ describe('decodeWorld on the tiny fixture', async () => {
     expect(w.meta.attributions.join(' ')).toContain('OpenStreetMap');
   });
 
+  it('traffic and street detail round-trip: road graph, crossings, bus lines, walking graph, doors', () => {
+    const t = w.traffic!;
+    const e = expected.traffic;
+    expect(t).toBeDefined();
+    expect(t.nodes.length).toBe(e.nodes.length);
+    t.nodes.forEach((n, i) => {
+      expect(Math.abs(n.x - e.nodes[i].x)).toBeLessThan(0.051);
+      expect(Math.abs(n.z - e.nodes[i].z)).toBeLessThan(0.051);
+      expect(Math.abs(n.y - e.nodes[i].y)).toBeLessThan(0.006);
+      expect(n.control).toBe(e.nodes[i].control);
+    });
+    expect(t.edges.length).toBe(e.edges.length);
+    t.edges.forEach((g, i) => {
+      const x = e.edges[i];
+      expect([g.a, g.b, g.lanesAB, g.lanesBA, g.kind, g.parkingAB, g.parkingBA])
+        .toEqual([x.a, x.b, x.lanesAB, x.lanesBA, x.kind, x.parkingAB, x.parkingBA]);
+      expect(g.points.length).toBe(x.points.length);
+      g.points.forEach((p, k) => {
+        expect(Math.abs(p[0] - x.points[k][0])).toBeLessThan(0.051);
+        expect(Math.abs(p[1] - x.points[k][1])).toBeLessThan(0.051);
+      });
+      expect(g.speed).toBeCloseTo(x.speed, 1);
+      expect(g.width).toBeCloseTo(x.width, 2);
+      if (x.name) expect(g.name).toBe(x.name);
+      else expect('name' in g).toBe(false);
+    });
+    t.crossings.forEach((c, i) => {
+      const x = e.crossings[i];
+      expect([c.edge, c.signal]).toEqual([x.edge, x.signal]);
+      expect(Math.abs(c.x - x.x) + Math.abs(c.z - x.z)).toBeLessThan(0.1);
+      expect(c.t).toBeCloseTo(x.t, 4);
+      expect(c.width).toBeCloseTo(x.width, 1);
+    });
+    expect(t.busStops).toEqual(e.busStops);
+    expect(t.busRoutes).toEqual(e.busRoutes);
+    expect(t.ped.nodes).toBeInstanceOf(Float32Array);
+    expect(t.ped.edges).toBeInstanceOf(Uint32Array);
+    expect(t.ped.nodes.length).toBe(e.ped.nodes.length);
+    t.ped.nodes.forEach((v, i) => expect(Math.abs(v - e.ped.nodes[i])).toBeLessThan(i % 3 === 1 ? 0.006 : 0.051));
+    // edges come back sorted by node, each as (lower, higher) with its kind
+    const triples = (ed: ArrayLike<number>, kd: ArrayLike<number>) => Array.from({ length: kd.length }, (_, i) => {
+      const a = ed[i * 2], b = ed[i * 2 + 1];
+      return `${Math.min(a, b)}-${Math.max(a, b)}:${kd[i]}`;
+    }).sort();
+    expect(triples(t.ped.edges, t.ped.kind)).toEqual(triples(e.ped.edges, e.ped.kind));
+    t.entrances.forEach((d, i) => {
+      const x = e.entrances[i];
+      expect([d.building, d.main]).toEqual([x.building, x.main]);
+      expect(Math.abs(d.x - x.x) + Math.abs(d.z - x.z)).toBeLessThan(0.1);
+      expect(d.yaw).toBeCloseTo(x.yaw, 3);
+    });
+    expect(w.details).toEqual(expected.details);
+  });
+
   it('ground tile URLs are resolved against the data base folder', () => {
     expect(w.ground[0].url).toBe('https://example.org/game/data/ground/ground_0_0.webp');
   });
@@ -247,6 +301,64 @@ describe.skipIf(!hasReal)('the shipped world (public/data)', async () => {
     expect(outside / walls).toBeGreaterThan(0.97);
   });
 
+  it('carries the road and walking networks and street detail with sane counts', () => {
+    const t = w.traffic!;
+    expect(t).toBeDefined();
+    const pack = rj.packs.traffic;
+    expect(pack.bytes).toBeLessThan(1_200_000);
+    expect(t.nodes.length).toBeGreaterThan(400);
+    expect(t.edges.length).toBeGreaterThan(500);
+    for (const e of t.edges) {
+      expect(e.a).toBeLessThan(t.nodes.length);
+      expect(e.b).toBeLessThan(t.nodes.length);
+      expect(e.lanesAB + e.lanesBA).toBeGreaterThan(0);
+      expect(e.speed).toBeGreaterThan(2);
+      expect(e.speed).toBeLessThan(20);
+      const [a, b] = [t.nodes[e.a], t.nodes[e.b]];
+      expect(Math.hypot(e.points[0][0] - a.x, e.points[0][1] - a.z)).toBeLessThan(0.15);
+      const last = e.points[e.points.length - 1];
+      expect(Math.hypot(last[0] - b.x, last[1] - b.z)).toBeLessThan(0.15);
+    }
+    expect(t.edges.filter((e) => (e.lanesAB === 0) !== (e.lanesBA === 0)).length).toBeGreaterThan(100);
+    expect(t.nodes.filter((n) => n.control === 'signal').length).toBeGreaterThan(50);
+    for (const c of t.crossings) {
+      expect(c.edge).toBeLessThan(t.edges.length);
+      expect(c.t).toBeGreaterThanOrEqual(0);
+      expect(c.t).toBeLessThanOrEqual(1);
+    }
+    expect(t.crossings.length).toBeGreaterThan(400);
+    // bus lines drive connected edges, the right way down one-way streets
+    expect(new Set(t.busRoutes.map((r) => r.ref))).toContain('51B');
+    for (const r of t.busRoutes) {
+      let prev = -1;
+      r.edges.forEach((ei, i) => {
+        const e = t.edges[ei];
+        const [from, to] = r.reversed[i] ? [e.b, e.a] : [e.a, e.b];
+        if (prev >= 0) expect(from).toBe(prev);
+        expect(r.reversed[i] ? e.lanesBA : e.lanesAB).toBeGreaterThan(0);
+        prev = to;
+      });
+      for (const s of r.stops) expect(r.edges).toContain(t.busStops[s].edge);
+    }
+    // walking graph: valid indices and kinds, heights on the ground (bridge decks aside)
+    const n = t.ped.nodes.length / 3;
+    expect(n).toBeGreaterThan(5000);
+    expect(t.ped.kind.length).toBe(t.ped.edges.length / 2);
+    expect(Math.max(...t.ped.edges)).toBeLessThan(n);
+    expect(Math.max(...t.ped.kind)).toBeLessThanOrEqual(5);
+    let near = 0;
+    for (let i = 0; i < n; i++) {
+      const y = t.ped.nodes[i * 3 + 1];
+      if (Math.abs(y - w.heightAt(t.ped.nodes[i * 3], t.ped.nodes[i * 3 + 2])) < 0.5) near++;
+    }
+    expect(near / n).toBeGreaterThan(0.97);
+    for (const d of t.entrances) expect(w.buildings[d.building]).toBeDefined();
+    expect(t.entrances.length).toBeGreaterThan(200);
+    const det = w.details!;
+    expect(det.signs.length).toBeGreaterThan(300);
+    expect(det.hedges.length + det.beds.length + det.trashCans.length + det.artwork.length).toBeGreaterThan(100);
+  });
+
   it('places carry a caption and a source, and Berkeley Time has destinations', () => {
     expect(w.places.length).toBeGreaterThanOrEqual(40);
     for (const p of w.places) {
@@ -261,5 +373,21 @@ describe('gunzip', () => {
   it('passes through bytes a server already inflated (Content-Encoding: gzip)', async () => {
     const plain = new Uint8Array([1, 2, 3, 4, 5]).buffer;
     expect(new Uint8Array(await gunzip(plain))).toEqual(new Uint8Array([1, 2, 3, 4, 5]));
+  });
+
+  it('decodes the signed approaches of stop junctions', async () => {
+    const realDir = join(dirname(fileURLToPath(import.meta.url)), '../../public/data');
+    const rj = JSON.parse(readFileSync(join(realDir, 'world.json'), 'utf8')) as WorldFile;
+    if (!rj.traffic?.approaches) return;
+    const packs: Record<string, ArrayBuffer> = {};
+    for (const [name, p] of Object.entries(rj.packs)) packs[name] = await gunzip(ab(readFileSync(join(realDir, p.file))));
+    const w = decodeWorld(rj, packs, 'http://x/');
+    const a = w.traffic!.approaches!;
+    expect(a.length).toBe(rj.traffic.approaches.length);
+    for (const ap of a) {
+      expect(['stop', 'yield']).toContain(ap.control);
+      const e = w.traffic!.edges[ap.edge];
+      expect(e.a === ap.node || e.b === ap.node).toBe(true);
+    }
   });
 });

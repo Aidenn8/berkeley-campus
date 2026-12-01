@@ -99,6 +99,15 @@ float cloudDensity(vec2 p) {
   d += (fbm(p * 2.6) - 0.5) * 0.45;
   return d;
 }
+/**
+ * The same density where it can reach the cloud threshold (0.42), else 0: outside a cluster only the noise term
+ * is left, and it never gets above 0.45 x 0.5. Clear sky then skips the puffs and the noise (same picture).
+ */
+float cloudCoverAt(vec2 p) {
+  float k = smoothstep(0.5, 0.82, vnoise(p * 0.16 + 7.3) + uCloudCover * 0.5 - 0.2);
+  if (k <= 0.0) return 0.0;
+  return cloudDensity(p);
+}
 
 // Stars on cube faces: one candidate per cell, kept well inside it so none are clipped.
 float starLayer(vec3 d, float cells, float density, float size, out vec3 tint) {
@@ -187,7 +196,7 @@ void main() {
   // sun side; flattened toward the horizon by the projection, then faded into the haze.
   if (v.y > 0.0) {
     vec2 p = v.xz / (v.y + 0.18) * 1.7 + uCloudOffset;
-    float dens = cloudDensity(p);
+    float dens = cloudCoverAt(p);
     float a = smoothstep(0.42, 0.52, dens);
     if (a > 0.001) {
       float thick = smoothstep(0.46, 1.4, dens);

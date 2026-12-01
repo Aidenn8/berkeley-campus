@@ -94,6 +94,9 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
   let res = makeRes();
   let renderDpr = res.value;
   const stats: FrameStats = { fps: 0, drawCalls: 0, triangles: 0 };
+  // The character's skeletons: their bone textures are uploaded before the passes (see uploadBones).
+  let skeletons: { sk: THREE.Skeleton; root: THREE.Object3D }[] = [];
+  let bonesOpen = false;
   let fpsFrames = 0, fpsStart = -1;
 
   // Pausing: losing focus, hiding the tab, losing pointer lock or pressing Escape pauses the game; the UI
@@ -219,6 +222,22 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
     if (autoQuality && quality !== 'low' && res.strugglingAtMin >= TIER_DROP_WINDOWS) changeQuality(LOWER[quality]);
   }
 
+  /**
+   * three updates a skeleton's bone texture while it draws the mesh, i.e. in the middle of a pass; on tile GPUs
+   * (phones, Apple silicon) that upload ends the pass and the whole target goes to memory and back. Here the
+   * bones are computed and uploaded before rendering, and the renderer's own update is skipped.
+   */
+  function uploadBones() {
+    for (const { sk, root } of skeletons) {
+      root.updateMatrixWorld(true);
+      if (!sk.boneTexture) sk.computeBoneTexture();
+      bonesOpen = true;
+      sk.update();
+      bonesOpen = false;
+      if (sk.boneTexture) renderer.initTexture(sk.boneTexture);
+    }
+  }
+
   function frame(nowMs: number) {
     if (disposed) return;
     const dt = lastMs < 0 ? 1 / 60 : clampDt((nowMs - lastMs) / 1000);
@@ -242,6 +261,7 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
     if (updateDirty) { updateList = [...updateFns]; updateDirty = false; }
     for (const fn of updateList) fn(dt, engineTime);
 
+    uploadBones();
     renderer.info.reset();
     if (post) post.render(dt, engineTime);
     else renderer.render(scene, camera);
@@ -313,7 +333,18 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
       updateDirty = true;
       return () => { if (updateFns.delete(fn)) updateDirty = true; };
     },
-    setCharacter(rig: CharacterRig) { player.setCharacter(rig); },
+    setCharacter(rig: CharacterRig) {
+      player.setCharacter(rig);
+      skeletons = [];
+      rig.root.traverse((o) => {
+        const sm = o as THREE.SkinnedMesh;
+        if (!sm.isSkinnedMesh || !sm.skeleton || skeletons.some((s) => s.sk === sm.skeleton)) return;
+        const sk = sm.skeleton;
+        const update = sk.update.bind(sk);
+        sk.update = () => { if (bonesOpen) update(); };
+        skeletons.push({ sk, root: rig.root });
+      });
+    },
     start() {
       if (running || disposed) return;
       running = true;

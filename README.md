@@ -13,6 +13,13 @@ California Hall, Hearst Mining, Memorial Stadium, the Big C, the Greek Theatre, 
 Strawberry Creek bridges. The sky follows the real time in Berkeley, sunrise to stars, and the Campanile
 strikes the hour.
 
+Campus is alive: students pour out of buildings ten minutes before the hour and cross at the walk signal,
+cyclists ride the paths, and cars and buses run the real streets around campus, keeping to their lanes,
+stopping at real traffic lights and stop signs, and waiting for people on the crosswalks. Buses run the real
+route numbers between real stops. Rush hour is busy; at 3 a.m. it's quiet.
+
+![Students streaming toward Sather Gate at the class change, with the Campanile, South Hall and club tables on Sproul Plaza](media/rush.jpg)
+
 Unofficial fan project, not affiliated with UC Berkeley.
 
 ## What you can do
@@ -45,14 +52,19 @@ Needs a browser with WebGL 2: recent Chrome, Edge, Firefox or Safari (iOS 16.4 o
 
 - **Data.** An offline Python pipeline (`pipeline/`) reads OpenStreetMap for footprints, paths, lawns and
   places; the USGS 3DEP 2021 lidar survey for the ground, building heights and roof shapes, and tree positions;
-  and terrain tiles for the hills and the Bay. It bakes them into about 7.5 MB of compressed packs
+  and terrain tiles for the hills and the Bay. It bakes them into about 7.8 MB of compressed packs
   (`public/data/`).
 - **Engine.** TypeScript and three.js: sun and moon positions from Berkeley's real date and time, sky, fog,
   shadows, a kinematic character controller with climbing and biking, and a procedural character with its own
   skeleton and animation.
-- **World.** Terrain with level of detail, building facades drawn in shaders by material, instanced trees by
-  species, lamps that light the paths at night, Strawberry Creek, the Bay, fog over the Golden Gate, and the
-  San Francisco skyline at its true distance.
+- **World.** Terrain with level of detail, building facades drawn in shaders by material with window frames,
+  sills, cornices and doors up close, instanced trees by species, hedges, shrubs and flower beds, lamps that
+  light the paths at night, Strawberry Creek, the Bay, fog over the Golden Gate, and the San Francisco skyline
+  at its true distance.
+- **Streets and traffic.** The road network from OpenStreetMap (lanes, one-way streets, signals, signed stops,
+  crosswalks, bus routes) drives a lane-following traffic simulation with car-following, signal phases and
+  right of way. Kerbs, markings, signs with the real street names and the signal heads are built from the same
+  lane geometry the cars use. People walk the real paths and generated sidewalks, following a campus schedule.
 - **Landmarks.** One module each in `src/landmarks/`, modelled from photos, published dimensions and the lidar.
   The sources for every number are noted at the top of each module.
 

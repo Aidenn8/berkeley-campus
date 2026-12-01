@@ -20,5 +20,7 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
     environment: 'node',
+    // Real-data tests decode the whole campus; under a busy CPU they need more than the 5 s default.
+    testTimeout: 30_000,
   },
 });

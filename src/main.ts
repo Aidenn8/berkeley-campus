@@ -17,6 +17,9 @@ import { LANDMARKS, buildLandmarks, markReplaced } from './landmarks/registry';
 import { createSharedMaterials } from './landmarks/materials';
 import { landmarkShots } from './ui/landmarkShots';
 import { planFlyover } from './ui/flyover';
+import { startTraffic } from './traffic';
+import { createStreets } from './world/streets';
+import { createLandmarkCover } from './world/landmarkCover';
 import { createCharacter, loadLook, mountCustomizer, saveLook } from './character';
 import { settingsStore } from './game/save';
 import { createLoadingScreen, hasWebGL2 } from './ui/loading';
@@ -38,7 +41,20 @@ const breathe = () => new Promise<void>((r) => {
 
 async function loadData(onProgress: (f: number) => void): Promise<World> {
   if (params.has('stub')) return makeStubWorld();
-  return loadWorld(new URL('data/', document.baseURI).href, onProgress);
+  const world = await loadWorld(new URL('data/', document.baseURI).href, onProgress);
+  nudgeSpawn(world);
+  return world;
+}
+
+/**
+ * The baked spawn (Upper Sproul, -150, 227.1) stands right beside a plaza tree whose crown filled the upper right
+ * of the first view. Nine metres north, on the plaza ring, the first view is clear: Sather Gate ahead, the
+ * Campanile above it, the club tables on the right.
+ */
+function nudgeSpawn(world: World): void {
+  const s = world.meta.spawn;
+  if (Math.hypot(s.x + 150, s.z - 227.1) > 2) return; // a different bake: leave its spawn alone
+  world.meta.spawn = { x: -150, z: 218, yaw: -0.45 };
 }
 
 /** World view + hand-built landmarks. Replaced buildings, false trees and doubled props are removed first. */
@@ -50,6 +66,13 @@ async function buildView(engine: Engine, world: World, step: (label: string, f: 
   await step('Raising the landmarks', 0.6);
   const lms = await buildLandmarks(engine, world, mats);
   view.addLightPools(lms.lamps.map((p) => ({ x: p.x, z: p.z })));
+  // The ground the landmarks pave (Upper Sproul, Sather Gate, the esplanade...): no lawn dressing on it.
+  const cover = createLandmarkCover(lms.group, view.heightAt);
+  view.setLandmarkCover(cover);
+  await step('Filling the streets', 0.7);
+  const traffic = startTraffic(engine, world);
+  // Lane lines, kerbs, signs and traffic lights, lit from the vehicles' live signals.
+  createStreets(engine, world, () => traffic?.shared.signals ?? null);
 }
 
 let booted = false;

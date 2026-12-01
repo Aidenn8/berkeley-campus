@@ -7,8 +7,8 @@
  * Height grids use "pred16": planar-predictor residuals, zigzag-mapped, split into low/high byte planes.
  */
 import type {
-  Building, Creek, GroundTile, HeightGrid, LoadWorld, MeshChunk, PathLine, Place, Points, Pond, Trees, World,
-  WorldMeta, XZ, MatId, RoofId,
+  Building, BusStop, Creek, Crossing, Details, Entrance, GroundTile, HeightGrid, LoadWorld, MeshChunk, PathLine, Place,
+  Points, Pond, RoadControl, RoadEdge, RoadNode, Traffic, Trees, World, WorldMeta, XZ, MatId, RoofId,
 } from './types';
 
 type ArrayType = 'u8' | 'i8' | 'u16' | 'i16' | 'u32' | 'f32';
@@ -26,6 +26,27 @@ export interface BuildingJson {
   index: number; id: string; name?: string; mat: number; roof: number; roofColor: number; wallColor: number;
   base: number; eave: number; top: number; levels: number; footprint: XZ[]; holes: XZ[][]; center: XZ;
 }
+/** world.json "traffic": counts and small lists; the big arrays live in its pack (see pipeline/bake/world.py). */
+export interface TrafficJson {
+  pack: string;
+  /** Heights in the pack are centimetres above this. */
+  yBase: number;
+  nodes: number;
+  edges: number;
+  points: number;
+  crossings: number;
+  /** Street names; edge name index n refers to names[n - 1] (0 = unnamed). */
+  names: string[];
+  busStops: BusStop[];
+  busRoutes: { ref: string; edges: number[]; reversed: (0 | 1)[]; stops: number[] }[];
+  ped: { nodes: number; edges: number };
+  entrances: number;
+  /**
+   * [road node, edge, control]: the approaches OSM marks with a stop / give-way sign (so two-way and all-way
+   * stops can be told apart). Not part of the Traffic contract yet, so it is not decoded.
+   */
+  approaches?: [number, number, 'stop' | 'yield'][];
+}
 export interface WorldFile {
   format: number;
   meta: WorldMeta;
@@ -40,6 +61,8 @@ export interface WorldFile {
   ponds: (Pond & { name?: string })[];
   paths: PathLine[];
   places: Place[];
+  traffic?: TrafficJson;
+  details?: Details;
   packs: Record<string, PackDesc>;
   files: { path: string; bytes: number }[];
 }
@@ -164,6 +187,73 @@ function trees(packs: Record<string, ArrayBuffer>, json: WorldFile): Trees {
   return out;
 }
 
+const CONTROLS: readonly RoadControl[] = ['none', 'signal', 'stop', 'yield'];
+const ROAD_KINDS: readonly RoadEdge['kind'][] = ['major', 'road', 'service'];
+
+/** Road graph, crossings, bus lines, walking graph and doors (quantised in the pack: decimetres, cm heights). */
+function traffic(packs: Record<string, ArrayBuffer>, json: WorldFile, t: TrafficJson): Traffic {
+  const get = (n: string) => arr(packs, json, t.pack, n);
+  const rnX = get('rnX') as Int16Array, rnZ = get('rnZ') as Int16Array, rnY = get('rnY') as Uint16Array;
+  const rnC = get('rnC') as Uint8Array;
+  const nodes: RoadNode[] = [];
+  for (let i = 0; i < t.nodes; i++) {
+    nodes.push({ x: rnX[i] / 10, z: rnZ[i] / 10, y: t.yBase + rnY[i] / 100, control: CONTROLS[rnC[i]] ?? 'none' });
+  }
+  const reA = get('reA') as Uint32Array, reB = get('reB') as Uint32Array, reP = get('reP') as Uint32Array;
+  const rpX = get('rpX') as Int16Array, rpZ = get('rpZ') as Int16Array;
+  const reL = get('reL') as Uint8Array, reS = get('reS') as Uint8Array, reK = get('reK') as Uint8Array;
+  const reW = get('reW') as Uint16Array, reN = get('reN') as Uint16Array, reF = get('reF') as Uint8Array;
+  const edges: RoadEdge[] = [];
+  for (let i = 0; i < t.edges; i++) {
+    const points: XZ[] = [];
+    for (let k = reP[i]; k < reP[i + 1]; k++) points.push([rpX[k] / 10, rpZ[k] / 10]);
+    const name = reN[i] ? t.names[reN[i] - 1] : undefined;
+    edges.push({
+      a: reA[i], b: reB[i], points, lanesAB: reL[i] & 15, lanesBA: reL[i] >> 4, speed: reS[i] / 10,
+      kind: ROAD_KINDS[reK[i]] ?? 'road', width: reW[i] / 100, ...(name ? { name } : {}),
+      parkingAB: (reF[i] & 1) !== 0, parkingBA: (reF[i] & 2) !== 0,
+    });
+  }
+  const cX = get('cX') as Int16Array, cZ = get('cZ') as Int16Array, cE = get('cE') as Uint32Array;
+  const cT = get('cT') as Uint16Array, cS = get('cS') as Uint8Array, cW = get('cW') as Uint8Array;
+  const crossings: Crossing[] = [];
+  for (let i = 0; i < t.crossings; i++) {
+    crossings.push({ x: cX[i] / 10, z: cZ[i] / 10, edge: cE[i], t: cT[i] / 65535, signal: cS[i] === 1, width: cW[i] / 10 });
+  }
+  const pnX = get('pnX') as Int16Array, pnZ = get('pnZ') as Int16Array, pnY = get('pnY') as Uint16Array;
+  const pn = new Float32Array(t.ped.nodes * 3);
+  for (let i = 0; i < t.ped.nodes; i++) {
+    pn[i * 3] = pnX[i] / 10;
+    pn[i * 3 + 1] = t.yBase + pnY[i] / 100;
+    pn[i * 3 + 2] = pnZ[i] / 10;
+  }
+  // edges are stored sorted by first node, as (delta of the first node, second minus first)
+  const peA = get('peA') as Uint32Array, peD = get('peD') as Uint32Array;
+  const pe = new Uint32Array(t.ped.edges * 2);
+  let a = 0;
+  for (let i = 0; i < t.ped.edges; i++) {
+    a += peA[i];
+    pe[i * 2] = a;
+    pe[i * 2 + 1] = a + peD[i];
+  }
+  const enX = get('enX') as Int16Array, enZ = get('enZ') as Int16Array, enB = get('enB') as Uint16Array;
+  const enY = get('enY') as Int16Array, enM = get('enM') as Uint8Array;
+  const entrances: Entrance[] = [];
+  for (let i = 0; i < t.entrances; i++) {
+    entrances.push({ x: enX[i] / 10, z: enZ[i] / 10, building: enB[i], yaw: enY[i] / 10000, main: enM[i] === 1 });
+  }
+  return {
+    nodes, edges, crossings,
+    approaches: (t.approaches ?? []).map(([node, edge, control]) => ({ node, edge, control })),
+    busStops: t.busStops.map((s) => ({ ...s })),
+    busRoutes: t.busRoutes.map((r) => ({
+      ref: r.ref, edges: r.edges.slice(), reversed: r.reversed.map((v) => v === 1), stops: r.stops.slice(),
+    })),
+    ped: { nodes: pn, edges: pe, kind: new Uint8Array(get('peK') as Uint8Array) },
+    entrances,
+  };
+}
+
 /** Resolves a data-relative path against the data base folder (absolute or page-relative). */
 export function resolveUrl(base: string, path: string): string {
   const b = base.endsWith('/') ? base : `${base}/`;
@@ -200,6 +290,8 @@ export function decodeWorld(json: WorldFile, packs: Record<string, ArrayBuffer>,
     ponds: json.ponds,
     paths: json.paths,
     places: json.places,
+    ...(json.traffic ? { traffic: traffic(packs, json, json.traffic) } : {}),
+    ...(json.details ? { details: json.details } : {}),
     heightAt(x: number, z: number): number {
       const h = sampleHeight(terrain, x, z);
       if (!Number.isNaN(h)) return h;

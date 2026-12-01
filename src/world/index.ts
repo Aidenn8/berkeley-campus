@@ -17,6 +17,7 @@ import { createSharedUniforms, litFraction } from './uniforms';
 import { createTerrain } from './terrain';
 import { createLampMap } from './lampLight';
 import { createBuildings } from './buildings';
+import { createBuildingDetail, type BuildingDetailStats } from './buildingDetail';
 import { createTrees } from './trees';
 import { createProps } from './props';
 import { createWater } from './water';
@@ -25,10 +26,15 @@ import { createSuburbs, type SuburbTree } from './suburbs';
 import { bayFogAmount, createFogBank } from './fogbank';
 import { pointsOutsideLandmarks, registerColliders, type ColliderCounts } from './colliders';
 import { gridRect } from './heights';
-import { WORLD_TIERS, type WorldTier } from './settings';
+import { DETAIL_TIERS, WORLD_TIERS, type WorldTier } from './settings';
 import { fillGrove, GROVE_PLACE_ID, pointInPolygon, polygonMask } from './grove';
 import { createGrass } from './grass';
+import type { LandmarkCover } from './landmarkCover';
+import { createPlants, solidAt, type PlantsView } from './plants';
+import { LANDMARKS } from '../landmarks/registry';
+import { berkeleyToday, createCampusProps, type CampusPropsView } from './campusProps';
 import { treeColliders } from './colliders';
+import { uploadBatched } from './batched';
 
 export interface WorldStats {
   quality: Quality;
@@ -42,7 +48,13 @@ export interface WorldStats {
   groveTrees: number;
   /** Grass tufts drawn round the camera. */
   grassTufts: number;
+  /** Hedges, shrubs, flowers drawn and planned cells (src/world/plants.ts). */
+  plants: ReturnType<PlantsView['stats']>;
+  /** Bins, bikes, club tables, café sets, art (src/world/campusProps.ts). */
+  campusProps: ReturnType<CampusPropsView['stats']>;
   buildingTriangles: number;
+  /** Close-up building detail (src/world/buildingDetail.ts). */
+  buildingDetail: BuildingDetailStats;
   suburbHouses: number;
   colliders: ColliderCounts;
 }
@@ -64,6 +76,8 @@ export interface WorldView {
   addLightPools(points: readonly { x: number; z: number; strength?: number; radius?: number }[]): void;
   /** Lamp head positions (world), e.g. for a lights-on intro. */
   lampHeads: THREE.Vector3[];
+  /** Ground the landmarks pave (src/world/landmarkCover.ts): no grass tufts on it. Set once the landmarks exist. */
+  setLandmarkCover(cover: LandmarkCover): void;
   stats(): WorldStats;
   dispose(): void;
 }
@@ -148,6 +162,9 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
   const buildings = createBuildings(world, shared, { rooftops: true });
   if (buildings.rooftops) buildings.rooftops.visible = tier.rooftops;
   group.add(buildings.group);
+  // Close-up building detail (window frames, sills, ledges, cornices, doors), built lazily round the camera.
+  const detail = createBuildingDetail({ world, shared, heightAt: terrain.heights.at, seed: buildings.seed, wallColor: buildings.wallColor });
+  group.add(detail.group);
 
   // Generated suburbs around the core (houses + trees), so the city continues past the data.
   const suburbs = createSuburbs(terrain.heights.at, terrain.coreRect, core, 1300, buildings.material, world.paths as { width: number; points: [number, number][] }[]);
@@ -171,13 +188,48 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
   const trees = createTrees(withExtraTrees(world.trees, [...suburbs.trees, ...grove]), shared, tier);
   group.add(trees.group);
 
-  // Grass tufts on lawns near the camera (not on the grove's woodland floor).
+  // Grass tufts on lawns near the camera (not on the grove's woodland floor, nor on landmark paving the ground
+  // map still calls lawn, e.g. Upper Sproul).
   const gp = grovePlace?.polygon;
-  const grass = createGrass(world.ground, shared, terrain.heights.at, gp ? (x, z) => pointInPolygon(x, z, gp) : undefined);
+  let cover: LandmarkCover | null = null;
+  const grass = createGrass(world.ground, shared, terrain.heights.at,
+    (x, z) => (gp ? pointInPolygon(x, z, gp) : false) || (cover ? cover.covered(x, z) : false));
   group.add(grass.mesh);
 
   const props = createProps(world, shared, materials.granite, points);
   group.add(props.group);
+
+  // Plants (hedges, shrubs, flower beds, brush) and campus props (bins, bikes, club tables, café sets, art).
+  // Both place themselves from the first update on, once the landmarks' colliders exist to keep clear of.
+  const solid = solidAt(engine.physics, terrain.heights.at);
+  const physicsOps = { addCollider: engine.physics.addCollider.bind(engine.physics), removeCollider: engine.physics.removeCollider.bind(engine.physics) };
+  // Landmark camera views (title flyover, photo angles) stay clear of generated plants, start and end of each
+  // slow push-in included.
+  // Views near the ground also keep a widening wedge of ground ahead clear for 12 m: what stands there fills the
+  // bottom of the frame (a dark shrub sat in the foreground of the Wheeler title shot).
+  const viewSpots = LANDMARKS.flatMap((l) => l.views ?? []).flatMap((v) => {
+    const spots = [
+      { x: v.pos[0], z: v.pos[2], r: 6 },
+      { x: v.pos[0] + (v.target[0] - v.pos[0]) * 0.08, z: v.pos[2] + (v.target[2] - v.pos[2]) * 0.08, r: 6 },
+    ];
+    const dx = v.target[0] - v.pos[0], dz = v.target[2] - v.pos[2], len = Math.hypot(dx, dz);
+    if (len > 1 && v.pos[1] - terrain.heights.at(v.pos[0], v.pos[2]) < 8) {
+      for (const [d, r] of [[4, 6], [8, 7], [12, 8]]) spots.push({ x: v.pos[0] + (dx / len) * d, z: v.pos[2] + (dz / len) * d, r });
+    }
+    return spots;
+  });
+  const keepClear = [
+    ...points.bikeRacks.map((r) => ({ x: r.x, z: r.z, r: 1.7 })),
+    ...(world.details?.trashCans ?? []).map(([x, z]) => ({ x, z, r: 0.6 })),
+    ...viewSpots,
+  ];
+  const plants = createPlants({ buildings: world.buildings, paths: world.paths, trees: world.trees, details: world.details, entrances: world.traffic?.entrances, keepClear },
+    world.ground, shared, tier, { heightAt: terrain.heights.at, blocked: solid, ...physicsOps });
+  // Props keep out of the same camera views (a flyer column opened the Sather Gate title shot).
+  const inViewSpot = (x: number, z: number, r: number) => viewSpots.some((v) => (x - v.x) ** 2 + (z - v.z) ** 2 < (v.r + r) ** 2);
+  const campusProps = createCampusProps({ buildings: world.buildings, paths: world.paths, points, details: world.details, traffic: world.traffic },
+    shared, { heightAt: terrain.heights.at, blocked: (x, z, r) => inViewSpot(x, z, r) || solid(x, z, r), ...physicsOps });
+  group.add(plants.group, campusProps.group);
 
   const water = createWater(world, shared, terrain.heights.at, gridRect(world.outer));
   group.add(water.group);
@@ -201,6 +253,7 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
   terrain.settle(engine.camera, tier);
   trees.update(engine.camera, tier, true);
   props.update(engine.camera, tier, engine.env.night, true);
+  detail.update(engine.camera, DETAIL_TIERS[quality], true);
 
   engine.scene.add(group);
 
@@ -225,6 +278,15 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
     trees.update(engine.camera, tier);
     grass.update(engine.camera, tier.detail);
     props.update(engine.camera, tier, engine.env.night);
+    detail.update(engine.camera, DETAIL_TIERS[quality]);
+    // Props first: their colliders (bins, tables) are then there for the plants to keep clear of.
+    const today = berkeleyToday();
+    campusProps.update(engine.camera, tier, hours, today.weekday, today.day);
+    // Its draw list goes up now, not in the middle of a pass.
+    for (const o of campusProps.group.children) {
+      if ((o as THREE.BatchedMesh).isBatchedMesh) uploadBatched(engine.renderer, o as THREE.BatchedMesh, engine.camera);
+    }
+    plants.update(engine.camera, tier);
     // Point lights are sized in render pixels: adaptive resolution renders below the canvas's pixel ratio.
     horizon.update(engine.env.night, (engine as Engine & Partial<Pick<EngineInternals, 'pixelRatio'>>).pixelRatio ?? engine.renderer.getPixelRatio());
   });
@@ -239,6 +301,10 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
     groundTiles: world.ground,
     addLightPools(points) { lampMap.add(points); },
     lampHeads: props.lampHeads,
+    setLandmarkCover(c) {
+      cover = c;
+      grass.update(engine.camera, tier.detail, true);
+    },
     stats() {
       const ts = trees.stats();
       return {
@@ -250,7 +316,10 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
         treesFar: ts.far,
         groveTrees: grove.length,
         grassTufts: grass.count(),
+        plants: plants.stats(),
+        campusProps: campusProps.stats(),
         buildingTriangles: buildings.triangles,
+        buildingDetail: detail.stats(),
         suburbHouses: suburbs.houses,
         colliders: counts,
       };
@@ -263,10 +332,13 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
       lampMap.dispose();
       if (shared.uLitterMap.value.name === 'grove litter') shared.uLitterMap.value.dispose();
       buildings.dispose();
+      detail.dispose();
       suburbs.dispose();
       trees.dispose();
       grass.dispose();
       props.dispose();
+      plants.dispose();
+      campusProps.dispose();
       water.dispose();
       horizon.dispose();
       fog.dispose();

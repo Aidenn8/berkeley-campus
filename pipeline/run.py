@@ -3,7 +3,8 @@
     cd pipeline && uv run python run.py
 
 Stages: OSM -> world frame -> lidar survey (aligned, datum-checked) -> DTM -> buildings + shells -> trees ->
-paths/points/creeks/ponds -> ground colour map -> outer DEM -> places -> packs + world.json.
+paths/points/creeks/ponds -> ground colour map -> outer DEM -> places -> traffic + street detail ->
+packs + world.json.
 """
 import json
 import math
@@ -29,6 +30,7 @@ from bake.world import write_world  # noqa: E402
 from bake.shells import bake_all  # noqa: E402
 from bake.terrain import build_dtm, build_outer, core_dem, outer_grid, survey  # noqa: E402
 from bake import trees as T  # noqa: E402
+from bake.traffic import bake_traffic  # noqa: E402
 
 T0 = time.time()
 
@@ -188,10 +190,25 @@ def main():
     sx, sz = gx - 4.0, gz + 24.0
     spawn = {"x": r2(sx, 1), "z": r2(sz, 1), "yaw": round(math.atan2(sx, sz), 3)}
 
+    log("traffic and street detail")
+
+    def ground(x, z):
+        y = grid.sample(dtm, x, z)
+        bad = ~np.isfinite(y)
+        if bad.any():
+            y[bad] = og.sample(outer, np.asarray(x, np.float64)[bad], np.asarray(z, np.float64)[bad])
+        return np.nan_to_num(y, nan=0.0)
+
+    # skybridges and similar overhead structures don't block people walking underneath
+    walk_blds = [{"index": b.index, "poly": b.poly, "name": b.name,
+                  "blocks": b.tags.get("building") not in ("bridge", "roof", "canopy")} for b in kept]
+    traffic, details, report["traffic"] = bake_traffic(osm, bounds, walk_blds, ground, campus=campus, log=log)
+
     log("packs")
     wr = write_world(out, frame=frame, bounds=bounds, grid=grid, dtm=dtm, og=og, outer=outer, tiles=tiles, kept=kept,
                      chunks=chunks, tree_arrays=(tx, tz, ty, th, tr, tsp), pts=pts, creek_list=creek_list,
-                     pond_list=pond_list, plist=plist, places=places, spawn=spawn, clip=clip)
+                     pond_list=pond_list, plist=plist, places=places, spawn=spawn, clip=clip, traffic=traffic,
+                     details=details)
     sizes = wr["files"]
     report["shells"] = wr["shells"]
     report["files"] = sizes

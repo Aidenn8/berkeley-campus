@@ -33,4 +33,20 @@ describe('stub world', () => {
       expect(out).toBeGreaterThan(0);
     }
   });
+
+  it('has a consistent stub road network', () => {
+    const t = w.traffic!;
+    expect(t.nodes.length).toBe(20);
+    for (const e of t.edges) {
+      expect(e.a).toBeLessThan(t.nodes.length);
+      expect(e.b).toBeLessThan(t.nodes.length);
+      expect(e.points[0]).toEqual([t.nodes[e.a].x, t.nodes[e.a].z]);
+      expect(e.points.at(-1)).toEqual([t.nodes[e.b].x, t.nodes[e.b].z]);
+    }
+    expect(t.nodes.filter((n) => n.control === 'signal')).toHaveLength(4);
+    const r = t.busRoutes[0];
+    expect(r.edges).toHaveLength(4);
+    expect(r.edges.every((e) => e >= 0)).toBe(true);
+    expect(Math.max(...t.ped.edges)).toBeLessThan(t.ped.nodes.length / 3);
+  });
 });

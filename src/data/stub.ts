@@ -4,7 +4,8 @@
  */
 import {
   MAT, PART, ROOF, SPECIES,
-  type Building, type HeightGrid, type MeshChunk, type Place, type World, type XZ,
+  type Building, type Details, type HeightGrid, type MeshChunk, type Place, type RoadEdge, type RoadNode,
+  type Traffic, type World, type XZ,
 } from './types';
 
 function mulberry32(seed: number) {
@@ -72,6 +73,84 @@ function bakeShells(buildings: Building[]): MeshChunk {
   };
 }
 
+/**
+ * A small road grid between the stub buildings: streets at x, z = ±40, ±120 (+ x = 200), signals at the four
+ * inner junctions, stop signs elsewhere, a bus loop round the inner block, sidewalks and crossings.
+ */
+function makeStubTraffic(buildings: Building[]): { traffic: Traffic; details: Details } {
+  const xs = [-120, -40, 40, 120, 200], zs = [-120, -40, 40, 120];
+  const nodes: RoadNode[] = [];
+  const at = new Map<string, number>();
+  for (const z of zs) for (const x of xs) {
+    at.set(`${x},${z}`, nodes.length);
+    const inner = Math.abs(x) === 40 && Math.abs(z) === 40;
+    nodes.push({ x, z, y: hill(x, z), control: inner ? 'signal' : 'stop' });
+  }
+  const edges: RoadEdge[] = [];
+  const road = (a: number, b: number, major: boolean): void => {
+    const A = nodes[a], B = nodes[b];
+    edges.push({
+      a, b, points: [[A.x, A.z], [B.x, B.z]], lanesAB: major ? 2 : 1, lanesBA: major ? 2 : 1,
+      speed: major ? 11.2 : 8.9, kind: major ? 'major' : 'road', width: major ? 14 : 9,
+      name: major ? 'Stub Avenue' : 'Stub Street', parkingAB: !major, parkingBA: !major,
+    });
+  };
+  for (const z of zs) for (let i = 0; i < xs.length - 1; i++) road(at.get(`${xs[i]},${z}`)!, at.get(`${xs[i + 1]},${z}`)!, z === 40);
+  for (const x of xs) for (let i = 0; i < zs.length - 1; i++) road(at.get(`${x},${zs[i]}`)!, at.get(`${x},${zs[i + 1]}`)!, false);
+  // Crossings 8 m before each signalised junction on every edge that touches it.
+  const crossings: Traffic['crossings'] = [];
+  edges.forEach((e, i) => {
+    for (const end of [e.a, e.b]) {
+      if (nodes[end].control !== 'signal') continue;
+      const len = Math.hypot(nodes[e.b].x - nodes[e.a].x, nodes[e.b].z - nodes[e.a].z);
+      const t = end === e.a ? 8 / len : 1 - 8 / len;
+      crossings.push({ x: nodes[e.a].x + (nodes[e.b].x - nodes[e.a].x) * t, z: nodes[e.a].z + (nodes[e.b].z - nodes[e.a].z) * t, edge: i, t, signal: true, width: 4 });
+    }
+  });
+  // Bus loop round the inner block (clockwise seen from above): (-40,-40) → (40,-40) → (40,40) → (-40,40) → back.
+  const loop = [[-40, -40], [40, -40], [40, 40], [-40, 40], [-40, -40]];
+  const route: Traffic['busRoutes'][number] = { ref: 'S1', edges: [], reversed: [], stops: [] };
+  for (let i = 0; i < 4; i++) {
+    const a = at.get(`${loop[i][0]},${loop[i][1]}`)!, b = at.get(`${loop[i + 1][0]},${loop[i + 1][1]}`)!;
+    const ei = edges.findIndex((e) => (e.a === a && e.b === b) || (e.a === b && e.b === a));
+    route.edges.push(ei); route.reversed.push(edges[ei].a !== a);
+  }
+  const busStops: Traffic['busStops'] = route.edges.map((ei, i) => {
+    const e = edges[ei];
+    return { x: (nodes[e.a].x + nodes[e.b].x) / 2, z: (nodes[e.a].z + nodes[e.b].z) / 2, edge: ei, t: 0.5, name: `Stub Stop ${i + 1}` };
+  });
+  route.stops = busStops.map((_, i) => i);
+  // Sidewalks: a ring 9 m inside each street line of the inner block, joined to the crossings' ends.
+  const pts: number[] = [], pe: number[] = [], kind: number[] = [];
+  const node = (x: number, z: number) => { pts.push(x, hill(x, z), z); return pts.length / 3 - 1; };
+  const ring = [[-31, -31], [31, -31], [31, 31], [-31, 31]].map(([x, z]) => node(x, z));
+  for (let i = 0; i < 4; i++) { pe.push(ring[i], ring[(i + 1) % 4]); kind.push(5); }
+  for (const c of crossings) {
+    const e = edges[c.edge];
+    const dx = nodes[e.b].x - nodes[e.a].x, dz = nodes[e.b].z - nodes[e.a].z, len = Math.hypot(dx, dz);
+    const nx = -dz / len, nz = dx / len, h = e.width / 2 + 1;
+    const p = node(c.x + nx * h, c.z + nz * h), q = node(c.x - nx * h, c.z - nz * h);
+    pe.push(p, q); kind.push(4);
+  }
+  const entrances: Traffic['entrances'] = buildings.map((b) => {
+    const f = b.footprint;
+    return { x: (f[0][0] + f[1][0]) / 2, z: f[0][1] + 0.5, building: b.index, yaw: Math.PI, main: true };
+  });
+  return {
+    traffic: {
+      nodes, edges, crossings, busStops, busRoutes: [route],
+      ped: { nodes: new Float32Array(pts), edges: new Uint32Array(pe), kind: new Uint8Array(kind) }, entrances,
+    },
+    details: {
+      hedges: [{ points: [[-30, 60], [30, 60]], height: 1.1 }],
+      beds: [{ ring: [[-10, -10], [10, -10], [10, -4], [-10, -4]], kind: 'flowers' }],
+      trashCans: [[6, 6], [-6, 6], [32, -36]],
+      signs: nodes.filter((n) => n.control === 'stop').map((n) => ({ x: n.x + 6, z: n.z + 6, yaw: 0, kind: 'stop' as const })),
+      artwork: [{ x: 0, z: 14, name: 'Stub Sculpture' }],
+    },
+  };
+}
+
 export function makeStubWorld(seed = 1): World {
   const rnd = mulberry32(seed);
   const terrain = makeGrid(-300, -300, 2, 301, 301, hill);
@@ -116,6 +195,7 @@ export function makeStubWorld(seed = 1): World {
       bounds: { minX: -300, maxX: 300, minZ: -300, maxZ: 300 }, spawn: { x: 0, z: 20, yaw: 0 },
       attributions: ['Stub data'],
     },
+    ...makeStubTraffic(buildings),
     terrain, outer, ground: [], buildings, shells: [bakeShells(buildings)], trees,
     points: {
       lamps: Array.from({ length: 40 }, (_, i): XZ => [Math.cos(i) * 40 * (1 + (i % 3)), Math.sin(i) * 40 * (1 + (i % 3))]),

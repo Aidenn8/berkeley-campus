@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { MAT, PART, ROOF, type Building, type World } from '../data/types';
 import { buildingSeed, floorHeight, splitShell } from './shellFilter';
 import { hash1, HAZE_FOG_FRAGMENT, HAZE_GLSL, linearRGB, NOISE_GLSL } from './glsl';
+import { facadeStyleGlsl, wallRunRanges } from './buildingDetail';
 import type { SharedUniforms } from './uniforms';
 
 export interface Buildings {
@@ -18,6 +19,10 @@ export interface Buildings {
   material: THREE.MeshStandardMaterial;
   rooftops: THREE.InstancedMesh | null;
   triangles: number;
+  /** Style seed of a building (the facade shader's vInfo.w). */
+  seed(bid: number): number;
+  /** Linear wall colour a building's shell is painted with. */
+  wallColor(bid: number): [number, number, number];
   setDetail(on: boolean): void;
   dispose(): void;
 }
@@ -29,6 +34,10 @@ attribute vec2 aFacade;
 attribute vec4 aInfo;
 varying vec2 vFacade;
 varying vec4 vInfo;
+#ifdef FACADE_SEG
+attribute vec2 aSeg;
+varying vec2 vSeg;
+#endif
 varying vec3 vWPos;
 varying vec3 vWNormal;
 `;
@@ -37,6 +46,9 @@ const FACADE_VERT = /* glsl */ `
 #include <project_vertex>
 vFacade = aFacade;
 vInfo = aInfo;
+#ifdef FACADE_SEG
+vSeg = aSeg;
+#endif
 vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vWNormal = normalize(mat3(modelMatrix) * objectNormal);
 `;
@@ -50,6 +62,9 @@ varying vec2 vFacade;
 varying vec4 vInfo;
 varying vec3 vWPos;
 varying vec3 vWNormal;
+#ifdef FACADE_SEG
+varying vec2 vSeg;
+#endif
 ${NOISE_GLSL}
 float gWin = 0.0;
 float gLit = 0.0;
@@ -76,14 +91,9 @@ const FACADE_FRAG = /* glsl */ `
     float fh = vInfo.x, wh = vInfo.y;
     float u = vFacade.x, v = vFacade.y;
     // Style per material class: bay width (m), window width (share of bay), sill and head (share of floor).
-    float bay = 3.4, ww = 0.42, wb = 0.30, wt = 0.80, plinth = 0.5, corn = 0.45;
-    if (m < 0.5) { bay = 3.9; ww = 0.40; wb = 0.16; wt = 0.86; plinth = 1.6; corn = 1.3; }
-    else if (m < 1.5) { bay = 3.1; ww = 0.42; wb = 0.24; wt = 0.80; plinth = 0.7; corn = 0.6; }
-    else if (m < 2.5) { bay = 4.4; ww = 0.74; wb = 0.34; wt = 0.82; plinth = 0.6; corn = 0.7; }
-    else if (m < 3.5) { bay = 3.4; ww = 0.40; wb = 0.30; wt = 0.80; plinth = 0.45; corn = 0.4; }
-    else if (m < 4.5) { bay = 1.55; ww = 0.88; wb = 0.08; wt = 0.94; plinth = 0.3; corn = 0.5; }
-    else if (m < 5.5) { bay = 2.8; ww = 0.40; wb = 0.32; wt = 0.78; plinth = 0.5; corn = 0.35; }
-    else { bay = 3.8; ww = 0.50; wb = 0.30; wt = 0.80; plinth = 0.5; corn = 0.4; }
+    // Generated from FACADE_STYLES, which the close-up detail (buildingDetail.ts) lines its frames up with.
+    float bay = 3.4, ww = 0.42, wb = 0.30, wt = 0.80, plinth = 0.5, corn = 0.45, edge = 0.16;
+    ${facadeStyleGlsl()}
     bay *= 0.9 + 0.22 * fract(seed * 7.13);
     float fu = u / bay, fv = v / fh;
     float cu = floor(fu), cv = floor(fv);
@@ -94,6 +104,10 @@ const FACADE_FRAG = /* glsl */ `
     float inX = band(xu, 0.5 - hw, 0.5 + hw, aaU);
     float inY = band(yv, wb, wt, aaV);
     float zone = step(plinth + 0.15, cv * fh + wb * fh) * step(cv * fh + wt * fh, wh - corn - 0.05);
+#ifdef FACADE_SEG
+    // Windows stay inside their straight stretch of wall (with a margin for their frame), never round a corner.
+    if (vSeg.y > vSeg.x + 0.01) zone *= step(vSeg.x + edge, (cu + 0.5 - hw) * bay) * step((cu + 0.5 + hw) * bay, vSeg.y - edge);
+#endif
     float cellH = wHash12(vec2(cu, cv) + seed * 113.0);
     float blankCol = wHash12(vec2(cu, seed * 71.0));
     float blank = (m > 2.5 && m < 3.5) || m > 4.5 ? step(0.84, blankCol) : 0.0;
@@ -222,10 +236,14 @@ const FACADE_EMIT = /* glsl */ `
 }
 `;
 
-/** The facade material. `haze`: distant-haze fog curve instead of the engine fog (horizon skyline). */
-export function facadeMaterial(shared: SharedUniforms, haze = false): THREE.MeshStandardMaterial {
+/**
+ * The facade material. `haze`: distant-haze fog curve instead of the engine fog (horizon skyline). `seg`: the
+ * geometry has aSeg (each wall vertex's straight-run u range), so windows that would wrap a corner are left out.
+ */
+export function facadeMaterial(shared: SharedUniforms, haze = false, seg = false): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
   mat.name = haze ? 'facade (horizon)' : 'facade';
+  if (seg) mat.defines = { FACADE_SEG: '' };
   mat.onBeforeCompile = (s) => {
     s.uniforms.uNight = shared.env.uNight;
     s.uniforms.uHazeCap = shared.uHazeCap;
@@ -245,7 +263,7 @@ export function facadeMaterial(shared: SharedUniforms, haze = false): THREE.Mesh
     if (haze) f = f.replace('#include <fog_fragment>', HAZE_FOG_FRAGMENT);
     s.fragmentShader = f;
   };
-  mat.customProgramCacheKey = () => (haze ? 'facade-haze-v2' : 'facade-v2');
+  mat.customProgramCacheKey = () => (haze ? 'facade-haze-v2' : seg ? 'facade-seg-v2' : 'facade-v2');
   return mat;
 }
 
@@ -270,7 +288,7 @@ function jitter(rgb: [number, number, number], seed: number, amount: number): [n
   return [rgb[0] * k * (1 + warm), rgb[1] * k, rgb[2] * k * (1 - warm)];
 }
 
-interface Acc { pos: Float32Array[]; nor: Float32Array[]; fac: Float32Array[]; col: Float32Array[]; info: Float32Array[]; idx: Uint32Array[]; nv: number }
+interface Acc { pos: Float32Array[]; nor: Float32Array[]; fac: Float32Array[]; seg: Float32Array[]; col: Float32Array[]; info: Float32Array[]; idx: Uint32Array[]; nv: number }
 
 function pointInRing(x: number, z: number, ring: readonly [number, number][]): boolean {
   let inside = false;
@@ -336,7 +354,9 @@ export function rooftopUnits(buildings: readonly Building[]): { x: number; y: nu
 export function createBuildings(world: World, shared: SharedUniforms, opts: { rooftops: boolean }): Buildings {
   const group = new THREE.Group();
   group.name = 'buildings';
+  // Suburbs share `material`; the core shells also carry wall-run ranges (aSeg) for their own variant.
   const material = facadeMaterial(shared);
+  const segMaterial = facadeMaterial(shared, false, true);
   const bInfo = world.buildings.map((b) => {
     const seed = buildingSeed(b);
     return {
@@ -369,7 +389,7 @@ export function createBuildings(world: World, shared: SharedUniforms, opts: { ro
     const cx = (chunk.min[0] + chunk.max[0]) / 2, cz = (chunk.min[2] + chunk.max[2]) / 2;
     const key = `${Math.floor(cx / cell)},${Math.floor(cz / cell)}`;
     let acc = groups.get(key);
-    if (!acc) { acc = { pos: [], nor: [], fac: [], col: [], info: [], idx: [], nv: 0 }; groups.set(key, acc); }
+    if (!acc) { acc = { pos: [], nor: [], fac: [], seg: [], col: [], info: [], idx: [], nv: 0 }; groups.set(key, acc); }
     const nv = chunk.position.length / 3;
     const col = new Float32Array(nv * 3);
     const info = new Float32Array(nv * 4);
@@ -385,7 +405,8 @@ export function createBuildings(world: World, shared: SharedUniforms, opts: { ro
     }
     const idx = new Uint32Array(split.keep.length);
     for (let i = 0; i < idx.length; i++) idx[i] = split.keep[i] + acc.nv;
-    acc.pos.push(chunk.position); acc.nor.push(chunk.normal); acc.fac.push(chunk.uv); acc.col.push(col); acc.info.push(info); acc.idx.push(idx);
+    acc.pos.push(chunk.position); acc.nor.push(chunk.normal); acc.fac.push(chunk.uv); acc.seg.push(wallRunRanges(world.buildings, chunk));
+    acc.col.push(col); acc.info.push(info); acc.idx.push(idx);
     acc.nv += nv;
   }
   const concat = (parts: Float32Array[]) => {
@@ -400,6 +421,7 @@ export function createBuildings(world: World, shared: SharedUniforms, opts: { ro
     g.setAttribute('position', new THREE.BufferAttribute(concat(acc.pos), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(concat(acc.nor), 3));
     g.setAttribute('aFacade', new THREE.BufferAttribute(concat(acc.fac), 2));
+    g.setAttribute('aSeg', new THREE.BufferAttribute(concat(acc.seg), 2));
     g.setAttribute('color', new THREE.BufferAttribute(concat(acc.col), 3));
     g.setAttribute('aInfo', new THREE.BufferAttribute(concat(acc.info), 4));
     const total = acc.idx.reduce((s, p) => s + p.length, 0);
@@ -409,7 +431,7 @@ export function createBuildings(world: World, shared: SharedUniforms, opts: { ro
     g.setIndex(new THREE.BufferAttribute(index, 1));
     g.computeBoundingSphere();
     geos.push(g);
-    const mesh = new THREE.Mesh(g, material);
+    const mesh = new THREE.Mesh(g, segMaterial);
     mesh.name = `buildings ${key}`;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -447,11 +469,14 @@ export function createBuildings(world: World, shared: SharedUniforms, opts: { ro
     material,
     rooftops,
     triangles,
+    seed: (bid) => bInfo[bid].seed,
+    wallColor: (bid) => bInfo[bid].wall,
     setDetail() { /* the facade shader fades its own detail by distance */ },
     dispose() {
       geos.forEach((g) => g.dispose());
       roofMeshes.forEach((m) => m.geometry.dispose());
       material.dispose();
+      segMaterial.dispose();
       if (rooftops) { rooftops.geometry.dispose(); (rooftops.material as THREE.Material).dispose(); rooftops.dispose(); }
     },
   };

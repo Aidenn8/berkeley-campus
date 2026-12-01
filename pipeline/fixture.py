@@ -63,11 +63,36 @@ def main():
     places = [{"id": "test-place", "name": "Test Place", "caption": "Built 1914", "kind": "building", "center": [-5.0, 3.5],
                "radius": 10.0, "buildings": [0], "berkeleyTime": True, "source": "https://example.org/"}]
     spawn = {"x": 0.0, "z": 7.0, "yaw": 0.0}
+    traffic = {
+        "nodes": [{"x": -8.0, "z": 0.0, "y": 80.2, "control": "signal"}, {"x": 8.0, "z": 0.0, "y": 80.9, "control": "stop"},
+                  {"x": 0.0, "z": 7.5, "y": 80.55, "control": "none"}],
+        "edges": [{"a": 0, "b": 1, "points": [[-8.0, 0.0], [0.0, 0.5], [8.0, 0.0]], "lanesAB": 2, "lanesBA": 1,
+                   "speed": 11.2, "kind": "major", "width": 12.5, "name": "Fixture Avenue", "parkingAB": True,
+                   "parkingBA": False},
+                  {"a": 1, "b": 2, "points": [[8.0, 0.0], [0.0, 7.5]], "lanesAB": 1, "lanesBA": 0, "speed": 6.7,
+                   "kind": "service", "width": 5.5, "name": None, "parkingAB": False, "parkingBA": False}],
+        "crossings": [{"x": -4.0, "z": 0.3, "edge": 0, "t": 0.25, "signal": True, "width": 3.0}],
+        "busStops": [{"x": 0.0, "z": 6.6, "edge": 0, "t": 0.5, "name": "Fixture Stop"}],
+        "busRoutes": [{"ref": "51B", "edges": [0, 1], "reversed": [False, False], "stops": [0]}],
+        "ped": {"nodes": np.array([-9.0, 80.1, -6.5, 9.0, 81.0, -6.5, 9.3, 81.05, 6.2, -9.2, 80.2, 6.4], np.float32),
+                "edges": np.array([2, 3, 0, 1, 3, 0, 1, 2], np.uint32), "kind": np.array([3, 5, 0, 4], np.uint8)},
+        "entrances": [{"x": -5.0, "z": 1.0, "building": 0, "yaw": 3.1416, "main": True},
+                      {"x": 5.0, "z": -1.0, "building": 1, "yaw": -1.2, "main": False}],
+    }
+    details = {
+        "hedges": [{"points": [[-9.0, 7.0], [-2.0, 7.0]], "height": 1.2}],
+        "beds": [{"ring": [[1.0, 1.0], [3.0, 1.0], [3.0, 3.0]], "kind": "flowers"}],
+        "trashCans": [[1.5, -2.0]],
+        "signs": [{"x": 7.0, "z": 1.5, "yaw": 0.5, "kind": "stop"},
+                  {"x": -7.0, "z": 1.5, "yaw": 0.0, "kind": "street-name", "text": "Fixture Avenue / Test Lane"}],
+        "artwork": [{"x": 2.0, "z": -3.0, "name": "Test Bear"}],
+    }
     from bake.features import box_polygon
 
     rep = write_world(OUT, frame=frame, bounds=bounds, grid=grid, dtm=dtm, og=og, outer=outer, tiles=tiles, kept=kept,
                       chunks=chunks, tree_arrays=(tx, tz, ty, th, tr, tsp), pts=pts, creek_list=creek, pond_list=pond,
-                      plist=plist, places=places, spawn=spawn, clip=box_polygon(bounds).buffer(1), version="fixture")
+                      plist=plist, places=places, spawn=spawn, clip=box_polygon(bounds).buffer(1), version="fixture",
+                      traffic=traffic, details=details)
     expected = {
         "terrain": {"nx": grid.nx, "nz": grid.nz, "data": [round(float(v), 4) for v in dtm.ravel()]},
         "outer": {"nx": og.nx, "nz": og.nz, "data": [round(float(v), 4) for v in outer.ravel()]},
@@ -80,6 +105,10 @@ def main():
         "trees": {"x": tx.tolist(), "z": tz.tolist(), "y": ty.tolist(), "height": th.tolist(), "radius": tr.tolist(),
                   "species": tsp.tolist()},
         "tops": {str(k): round(v, 4) for k, v in tops.items()},
+        "traffic": {**{k: v for k, v in traffic.items() if k != "ped"},
+                    "ped": {"nodes": [round(float(v), 4) for v in traffic["ped"]["nodes"]],
+                            "edges": traffic["ped"]["edges"].tolist(), "kind": traffic["ped"]["kind"].tolist()}},
+        "details": details,
         "files": rep["files"],
     }
     (OUT / "expected.json").write_text(json.dumps(expected))

@@ -92,8 +92,8 @@ const TREE_FRAG_COLOR = /* glsl */ `
   float leaf = max(vLeaf, 0.0);
   float peel = max(-vLeaf, 0.0);
   float distT = length(cameraPosition - vWPosT);
-  // Coarse variation everywhere (cheap, stable at any distance).
-  diffuseColor.rgb *= 1.0 + leaf * ((wNoise(vWPosT.xz * 1.3) + wNoise(vWPosT.xy * 1.1 + 7.0) + wNoise(vWPosT.zy * 1.2 + 3.0)) / 3.0 - 0.5) * 0.4;
+  // Coarse variation on the foliage (cheap, stable at any distance; trunks have none).
+  if (leaf > 0.0) diffuseColor.rgb *= 1.0 + leaf * ((wNoise(vWPosT.xz * 1.3) + wNoise(vWPosT.xy * 1.1 + 7.0) + wNoise(vWPosT.zy * 1.2 + 3.0)) / 3.0 - 0.5) * 0.4;
   // Close up: leaf clusters (bright tops of sprays, dark gaps between them), faded by screen-space frequency.
   gLeafFade = leaf * (1.0 - smoothstep(18.0, 60.0, distT));
   if (gLeafFade > 0.001) {
@@ -132,7 +132,11 @@ if (gLeafFade > 0.001) {
   vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
   float det = dot(sx, r1);
   vec3 grad = sign(det) * (dFdx(gLeafH) * r1 + dFdy(gLeafH) * r2);
-  normal = normalize(abs(det) * normal - grad * 0.22 * gLeafFade);
+  // det can be 0 on tiny or edge-on triangles: keep the plain normal instead of normalising a zero vector
+  // (a NaN here turns into hard black blocks once the bloom spreads it).
+  vec3 nb = abs(det) * normal - grad * 0.22 * gLeafFade;
+  float nl = dot(nb, nb);
+  if (nl > 1e-20) normal = nb * inversesqrt(nl);
 }
 `;
 

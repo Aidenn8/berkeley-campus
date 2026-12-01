@@ -188,8 +188,133 @@ export interface WorldMeta {
   attributions: string[];
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Traffic and street detail (optional: the stub and older packs may not have them).
+
+export type RoadControl = 'none' | 'signal' | 'stop' | 'yield';
+
+/** A junction or end of the motor-road network. */
+export interface RoadNode {
+  x: number;
+  z: number;
+  /** Ground height at the node. */
+  y: number;
+  /** Traffic control at this junction (OSM highway=traffic_signals / stop / give_way nearby). */
+  control: RoadControl;
+}
+
+/** A road between two junctions. Geometry runs from node `a` to node `b`. */
+export interface RoadEdge {
+  a: number;
+  b: number;
+  /** Centre-line polyline from node a to node b (both ends included). */
+  points: XZ[];
+  /** Lanes travelling a → b and b → a (0 = one-way the other way). */
+  lanesAB: number;
+  lanesBA: number;
+  /** Speed limit, m/s. */
+  speed: number;
+  kind: 'major' | 'road' | 'service';
+  /** Carriageway width kerb to kerb, m. */
+  width: number;
+  name?: string;
+  /** Kerbside parking on the right-hand side of each travel direction. */
+  parkingAB: boolean;
+  parkingBA: boolean;
+}
+
+/** A pedestrian crossing on a road edge, at fraction t (0 at node a, 1 at node b). */
+export interface Crossing {
+  x: number;
+  z: number;
+  edge: number;
+  t: number;
+  /** Controlled by the junction's signal. */
+  signal: boolean;
+  /** Crossing width along the road, m. */
+  width: number;
+}
+
+export interface BusStop {
+  x: number;
+  z: number;
+  edge: number;
+  t: number;
+  name?: string;
+}
+
+/** A bus line as an ordered list of edge traversals. */
+export interface BusRoute {
+  /** Route number, e.g. "51B". */
+  ref: string;
+  edges: number[];
+  /** reversed[i]: edge i is driven b → a. */
+  reversed: boolean[];
+  /** Indices into Traffic.busStops, in driving order. */
+  stops: number[];
+}
+
+/** Walking network (footways, paths, steps, crossings and sidewalks along roads), as an undirected graph. */
+export interface PedGraph {
+  /** x, y, z per node. */
+  nodes: Float32Array;
+  /** a, b node index pairs. */
+  edges: Uint32Array;
+  /** PathKind index per edge: 0 footway, 1 path, 2 cycleway, 3 steps, 4 crossing, 5 sidewalk. */
+  kind: Uint8Array;
+}
+
+/** A building door (OSM entrance=*), facing out of the footprint. */
+export interface Entrance {
+  x: number;
+  z: number;
+  building: number;
+  /** three.js rotation.y of the outward direction. */
+  yaw: number;
+  main: boolean;
+}
+
+/** One signed approach: traffic arriving at `node` along `edge` must stop / give way (OSM signs). */
+export interface Approach {
+  node: number;
+  edge: number;
+  control: 'stop' | 'yield';
+}
+
+export interface Traffic {
+  nodes: RoadNode[];
+  /**
+   * The signed approaches. A node's `control` says a junction has signs; these say which approaches carry them
+   * (two-way stops vs all-way stops). Approaches not listed do not stop.
+   */
+  approaches?: Approach[];
+  edges: RoadEdge[];
+  crossings: Crossing[];
+  busStops: BusStop[];
+  busRoutes: BusRoute[];
+  ped: PedGraph;
+  entrances: Entrance[];
+}
+
+export type SignKind = 'stop' | 'yield' | 'no-entry' | 'one-way' | 'speed' | 'street-name' | 'info';
+
+/** Small-scale detail from the map data, drawn near the camera. */
+export interface Details {
+  hedges: { points: XZ[]; height: number }[];
+  /** Planting beds: flowers, shrubs, or scrub/brush. */
+  beds: { ring: XZ[]; kind: 'flowers' | 'shrubs' | 'scrub' }[];
+  trashCans: XZ[];
+  signs: { x: number; z: number; yaw: number; kind: SignKind; text?: string }[];
+  /** Public art (OSM tourism=artwork) that no landmark models. */
+  artwork: { x: number; z: number; name?: string }[];
+}
+
 export interface World {
   meta: WorldMeta;
+  /** Road network, walking network and doors for the traffic simulation. */
+  traffic?: Traffic;
+  /** Hedges, planting beds, signs, bins and art. */
+  details?: Details;
   /** ~1 m lidar ground model of the playable area. */
   terrain: HeightGrid;
   /** Coarse outer ring (~30 m) for the horizon and the Bay; sea level is y = 0. */
