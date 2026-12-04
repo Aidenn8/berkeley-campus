@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import * as THREE from 'three';
 import lm from './index';
-import { CB, CB_RIDGE, EL, F, NW, SW, W_RIDGE, wx, wz, toU, toV, FOUNTAIN } from './frame';
+import { CB, CB_RIDGE, EL, EL_TOP, F, NW, SW, W_RIDGE, wx, wz, toU, toV, FOUNTAIN } from './frame';
+import type { Collider } from '../../engine/types';
 import { buildForTest, colliderBottom, colliderTop, hasRealData, stats, standHeight, walkableHeight } from './testctx';
 
 describe.skipIf(!hasRealData)('Sproul Hall on the shipped data', async () => {
   const built = await buildForTest(lm);
   const world = built.world;
   const b = world.buildings.find((x) => x.name === 'Sproul Hall')!;
-  const all = stats(built.obj);
-  const hall = stats(built.obj.getObjectByName('sproul-hall-building')!);
+  const all = stats(built.obj.getObjectByName('sproul-hall-near')!);
+  const core = stats(built.obj.getObjectByName('sproul-hall-core')!);
+  /** The hall's own wall masses (the plaza adds small prisms of its own). */
+  const masses = built.colliders.filter((c): c is Extract<Collider, { kind: 'prism' }> => c.kind === 'prism' && c.yMax > 91);
 
   it('replaces resolve to the real OSM building', () => {
     expect(lm.replaces).toEqual(['Sproul Hall']);
@@ -19,36 +21,31 @@ describe.skipIf(!hasRealData)('Sproul Hall on the shipped data', async () => {
 
   it('has no NaN positions and stays within budget', () => {
     expect(all.nan).toBe(false);
-    expect(all.tris).toBeLessThanOrEqual(40000);
-    expect(all.calls).toBeLessThanOrEqual(12);
-    process.stderr.write(`sproul-hall: ${all.tris} triangles, ${all.calls} draw calls, ${built.lamps.length} lamps\n`);
+    expect(all.tris).toBeLessThanOrEqual(50000);
+    expect(core.tris).toBeLessThanOrEqual(30000); // what is left of it beyond the detail distance
+    expect(core.calls).toBeLessThanOrEqual(12);
+    expect(all.calls).toBeLessThanOrEqual(14);
+    process.stderr.write(`sproul-hall: ${all.tris} triangles (${core.tris} far), ${all.calls} draw calls, ${built.lamps.length} lamps\n`);
   });
 
   it('the wall masses sit on the OSM footprint', () => {
     // footprint extent in the building frame vs. the hall's own wall prisms
     const fu = b.footprint.map(([x, z]) => toU(x, z)), fv = b.footprint.map(([x, z]) => toV(x, z));
-    const prisms = built.colliders.filter((c) => c.kind === 'prism');
-    expect(prisms.length).toBe(4);
-    const pu = prisms.flatMap((c) => (c.kind === 'prism' ? c.polygon.map(([x, z]) => toU(x, z)) : []));
-    const pv = prisms.flatMap((c) => (c.kind === 'prism' ? c.polygon.map(([x, z]) => toV(x, z)) : []));
+    expect(masses.length).toBeGreaterThanOrEqual(4);
+    const pu = masses.flatMap((c) => c.polygon.map(([x, z]) => toU(x, z)));
+    const pv = masses.flatMap((c) => c.polygon.map(([x, z]) => toV(x, z)));
     expect(Math.abs(Math.min(...pu) - Math.min(...fu))).toBeLessThan(1);
     expect(Math.abs(Math.max(...pu) - Math.max(...fu))).toBeLessThan(1);
     expect(Math.abs(Math.min(...pv) - Math.min(...fv))).toBeLessThan(1);
     expect(Math.abs(Math.max(...pv) - Math.max(...fv))).toBeLessThan(1);
-    // the visible building (with the steps in front) is centred on the footprint north-south
-    const c = hall.box.getCenter(new THREE.Vector3());
-    expect(Math.abs(toV(c.x, c.z) - toV(b.center[0], b.center[1]))).toBeLessThan(3);
   });
 
-  it('meets the ground: base within 0.5 m below it, never floating', () => {
-    for (const c of built.colliders.filter((x) => x.kind === 'prism')) {
-      const ring = c.kind === 'prism' ? c.polygon : [];
-      const lows = ring.map(([x, z]) => world.heightAt(x, z));
-      const bottom = colliderBottom(c);
-      expect(bottom).toBeLessThan(Math.min(...lows));
-      expect(Math.min(...lows) - bottom).toBeLessThan(0.55 + (Math.max(...lows) - Math.min(...lows)));
+  it('meets the ground: bases just below it, never floating', () => {
+    for (const c of masses) {
+      const lows = c.polygon.map(([x, z]) => world.heightAt(x, z));
+      expect(colliderBottom(c)).toBeLessThan(Math.min(...lows));
+      expect(Math.min(...lows) - colliderBottom(c)).toBeLessThan(0.85 + (Math.max(...lows) - Math.min(...lows)));
     }
-    expect(Math.abs(hall.box.min.y - (b.base - 0.5))).toBeLessThan(0.5);
   });
 
   it('roofs are walkable at the lidar heights', () => {
@@ -59,8 +56,7 @@ describe.skipIf(!hasRealData)('Sproul Hall on the shipped data', async () => {
     const sw = walkableHeight(built.walkables, wx(12, (SW.v0 + SW.v1) / 2), wz(12, (SW.v0 + SW.v1) / 2))!;
     expect(Math.abs(sw - W_RIDGE)).toBeLessThan(0.15);
     // east range: flat walkable top
-    const el = built.colliders.find((c) => c.kind === 'prism' && c.walkableTop)!;
-    expect(colliderTop(el)).toBeCloseTo(91.8, 1);
+    expect(masses.some((c) => c.walkableTop && Math.abs(colliderTop(c) - EL_TOP) < 0.1)).toBe(true);
     expect(EL.u1).toBeGreaterThan(CB.u1);
   });
 

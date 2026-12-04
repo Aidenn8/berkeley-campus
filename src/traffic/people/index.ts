@@ -33,7 +33,8 @@ export const startPeople: StartPeople = (engine, world, shared, density): People
   if (vpush) sim.vehicles = { pushOut: vpush };
   if (typeof phys.capsuleFree === 'function' && typeof phys.pushOut === 'function') {
     const cf = phys.capsuleFree.bind(phys), po = phys.pushOut.bind(phys);
-    const solids: SolidWorld = { capsuleFree: cf, pushOut: (pos, r, h) => po(pos as THREE.Vector3, r, h) };
+    // Feet go on what is walked on (decks, terraces, stairs), not on the bare ground under it.
+    const solids: SolidWorld = { capsuleFree: cf, pushOut: (pos, r, h) => po(pos as THREE.Vector3, r, h), groundAt: engine.physics.groundAt.bind(engine.physics) };
     sim.solids = solids;
   }
   const view = new CrowdRenderer(createSharedUniforms(engine));

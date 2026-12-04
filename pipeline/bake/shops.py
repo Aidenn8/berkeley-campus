@@ -13,6 +13,10 @@ fronts, with its category, sign colours and opening hours.
 - Colours: a signature colour for well-known chains (from their public branding, as plain colours: no logos),
   otherwise a palette per category with per-shop variation. Names are drawn as plain text by the game.
 - Hours: OSM opening_hours parsed to one span per weekday (hours, close may pass 24); null when unparsed.
+- Corrections (fronts.json): shops that opened, closed or changed name since the map was drawn, by address, each with
+  its source; and faces described from photos, with their units in order (fronts.py expands what stands on the wall).
+- Empty units: OSM's disused:shop, disused:amenity and shop=vacant become units marked empty. Units nobody has mapped
+  stay unnamed: the game draws a closed, quiet front there, never an invented shop.
 """
 import math
 import re
@@ -22,6 +26,7 @@ from collections import defaultdict
 import shapely
 from shapely.geometry import LineString, Point
 
+from . import fronts as F
 from .buildings import footprint_ccw_from_above
 from .osm import polygons_of
 
@@ -29,6 +34,7 @@ AMENITY_CAT = {
     "cafe": "cafe", "restaurant": "restaurant", "fast_food": "fastfood", "bar": "bar", "pub": "bar",
     "nightclub": "bar", "bank": "bank", "pharmacy": "pharmacy", "ice_cream": "sweets", "cinema": "cinema",
     "post_office": "service", "food_court": "restaurant", "bureau_de_change": "service",
+    "theatre": "cinema", "music_venue": "cinema",
 }
 SHOP_CAT = {
     "bakery": "sweets", "pastry": "sweets", "confectionery": "sweets", "ice_cream": "sweets", "chocolate": "sweets",
@@ -47,8 +53,20 @@ SHOP_CAT = {
     "hardware": "service", "bicycle": "service", "car": "service", "car_repair": "service", "ticket": "service",
     "estate_agent": "service", "mall": "restaurant", "yes": "service",
 }
+# Tags that give each category back, for businesses that come from fronts.json.
+CAT_TAG = {"cafe": {"amenity": "cafe"}, "tea": {"shop": "tea"}, "restaurant": {"amenity": "restaurant"}, "fastfood": {"amenity": "fast_food"},
+           "bar": {"amenity": "bar"}, "sweets": {"amenity": "ice_cream"}, "bank": {"amenity": "bank"}, "pharmacy": {"amenity": "pharmacy"},
+           "books": {"shop": "books"}, "music": {"shop": "music"}, "clothes": {"shop": "clothes"}, "grocery": {"shop": "convenience"},
+           "beauty": {"shop": "beauty"}, "phone": {"shop": "mobile_phone"}, "gift": {"shop": "gift"}, "service": {"shop": "yes"},
+           "cinema": {"amenity": "theatre"}}
+# Assessor's use codes (lots.py) of lots where people live and nothing is sold.
+HOMES = {"11", "12", "15", "16", "17", "21", "22", "23", "24", "25", "26", "27", "28", "72", "73", "74", "76", "77", "79"}
 CATEGORIES = ("cafe", "tea", "restaurant", "fastfood", "bar", "sweets", "bank", "pharmacy", "books", "music",
               "clothes", "grocery", "beauty", "phone", "gift", "service", "cinema")
+
+# Kinds of unit without a business on a front (World.shops.fronts[].units).
+EMPTY, LOBBY, QUIET, WALL = 1, 2, 3, 4
+VACANT_WIDTH = 6.0
 
 # Frontage each category wants (m).
 WIDTH = {"cafe": 6.0, "tea": 5.0, "restaurant": 8.0, "fastfood": 7.0, "bar": 7.0, "sweets": 5.0, "bank": 10.0,
@@ -129,6 +147,7 @@ CAMPUS_TYPES = {"university", "college", "school", "stadium", "grandstand", "dor
 
 # Unnamed fronts: streets with at least this many mapped shops, walls at most PLAIN_GAP m from the kerb,
 # within PLAIN_REACH m of a mapped shop on the same street.
+PLAZA = 45.0  # a front may look at its street over a square this deep
 COMMERCIAL_MIN = 12
 PLAIN_GAP = 7.0
 PLAIN_REACH = 90.0
@@ -164,6 +183,13 @@ def category(tags: dict) -> str | None:
             return None
         return SHOP_CAT.get(s, "service")
     return None
+
+
+def vacant(tags: dict) -> bool:
+    """A shop or café that closed, with nothing in its place (OSM)."""
+    if category(tags) is not None or tags.get("shop") not in (None, "vacant", "no"):
+        return False
+    return tags.get("shop") == "vacant" or "disused:shop" in tags or tags.get("disused:amenity") in AMENITY_CAT
 
 
 def ground_floor(tags: dict) -> bool:
@@ -284,8 +310,13 @@ def parse_hours(s: str | None) -> list | None:
 
 # ---------------------------------------------------------------- walls
 
+BOW = 0.35
+
+
 def faces(ring: list[tuple[float, float]], tol_deg: float = 4.0) -> list[dict]:
-    """Straight faces of a footprint ring (CCW seen from above): consecutive edges within tol_deg merged.
+    """Straight faces of a footprint ring (CCW seen from above): consecutive edges within tol_deg merged, as long as the
+    merged line stays within BOW of the wall (a front that follows a bend of its street is several faces, or its shops
+    would stand inside the wall).
     Each face: a, c (end points in ring order), length, unit direction d (a -> c) and outward normal n."""
     n = len(ring)
     if n < 3:
@@ -314,10 +345,13 @@ def faces(ring: list[tuple[float, float]], tol_deg: float = 4.0) -> list[dict]:
             cdx, cdz = c[0] - cur["a"][0], c[1] - cur["a"][1]
             cl = math.hypot(cdx, cdz)
             if cl > 1e-6 and dx * cur["d"][0] + dz * cur["d"][1] >= cosT and (cdx / cl) * dx + (cdz / cl) * dz >= cosT:
-                cur["c"] = c
-                continue
+                ax, az = cur["a"]
+                if all(abs((x - ax) * cdz - (z - az) * cdx) / cl <= BOW for x, z in [*cur["via"], a]):
+                    cur["via"].append(a)
+                    cur["c"] = c
+                    continue
             out.append(cur)
-        cur = {"a": a, "c": c, "d": (dx, dz)}
+        cur = {"a": a, "c": c, "d": (dx, dz), "via": []}
     if cur is not None:
         out.append(cur)
     for f in out:
@@ -377,10 +411,48 @@ def front_range(shops: list[dict], length: float, margin: float = 0.35, reach: f
     return s0, s1
 
 
+# ---------------------------------------------------------------- addresses
+
+def number(s) -> int | None:
+    m = re.match(r"\s*(\d+)", str(s or ""))
+    return int(m.group(1)) if m else None
+
+
+class Addresses:
+    """Where a house number is: the mapped ones, and between two of them on the same side of the street."""
+
+    def __init__(self, osm):
+        self.at: dict[str, dict[int, tuple[float, float]]] = defaultdict(dict)
+        pts = [(ft.tags, ft.geom) for ft in osm.points(lambda t: "addr:housenumber" in t and "addr:street" in t)]
+        pts += [(ft.tags, ft.geom.representative_point()) for ft in osm.areas(lambda t: "addr:housenumber" in t and "addr:street" in t)]
+        for t, g in pts:
+            for part in re.split(r"[;,]", t["addr:housenumber"]):
+                n = number(part)
+                if n is not None:
+                    self.at[t["addr:street"]].setdefault(n, (g.x, g.y))
+
+    def find(self, street: str, no) -> tuple[float, float] | None:
+        n, at = number(no), self.at.get(street, {})
+        if n is None or not at:
+            return None
+        if n in at:
+            return at[n]
+        side = sorted(k for k in at if k % 2 == n % 2)
+        lo, hi = [k for k in side if k < n], [k for k in side if k > n]
+        if not lo or not hi or hi[0] - lo[-1] > 60:
+            return None
+        (ax, az), (bx, bz), t = at[lo[-1]], at[hi[0]], (n - lo[-1]) / (hi[0] - lo[-1])
+        return ax + (bx - ax) * t, az + (bz - az) * t
+
+
 # ---------------------------------------------------------------- bake
 
-def bake_shops(osm, bounds, kept, plist, log=print) -> tuple[dict, dict]:
-    """kept: baked buildings (index, poly); plist: path lines (kind, line, name). Returns (shops json, report)."""
+def bake_shops(osm, bounds, kept, plist, log=print, plan: dict | None = None) -> tuple[dict, dict]:
+    """
+    kept: baked buildings (index, poly); plist: path lines (kind, line, name); plan: fronts.json. Returns (shops json,
+    report).
+    """
+    plan = F.load_fronts() if plan is None else plan
     minx, maxx, minz, maxz = bounds
     box = shapely.box(minx, minz, maxx, maxz)
     polys = [b.poly for b in kept]
@@ -392,12 +464,14 @@ def bake_shops(osm, bounds, kept, plist, log=print) -> tuple[dict, dict]:
     rep: dict = {"skipped": defaultdict(int)}
 
     feats = []
-    for ft in osm.points(lambda t: category(t) is not None):
+    wanted = lambda t: category(t) is not None or vacant(t)  # noqa: E731
+    for ft in osm.points(wanted):
         feats.append((ft.id, ft.tags, ft.geom, None))
-    for ft in osm.areas(lambda t: category(t) is not None):
+    for ft in osm.areas(wanted):
         bid = ft.id if "building" in ft.tags else None
         feats.append((ft.id, ft.tags, ft.geom.representative_point(), bid))
     by_id = {b.id: b for b in kept}
+    feats = correct(feats, plan.get("tenants", []), osm, box, rep)
 
     face_cache: dict[int, list] = {}
 
@@ -430,6 +504,12 @@ def bake_shops(osm, bounds, kept, plist, log=print) -> tuple[dict, dict]:
                     if peds[pi]["line"].distance(q) <= 10.0:
                         street = peds[pi]["name"]
                         gap = peds[pi]["line"].distance(q) + 2.0
+                if street is None and PLAZA >= d > 24.0:  # across a square, with nothing but a kiosk or a station entrance between
+                    p = rl.interpolate(rl.project(q))
+                    see = LineString([q, p])
+                    if ((p.x - mx) * f["n"][0] + (p.y - mz) * f["n"][1]) / math.hypot(p.x - mx, p.y - mz) > 0.7 and not any(
+                            i != b.index and kept[i].poly.area > 150.0 and kept[i].poly.intersects(see) for i in tree.query(see)):
+                        street, gap = roads[ri].get("name") or "unnamed road", d
                 if street is None:
                     continue
                 fs.append({**f, "street": street, "gap": gap})
@@ -440,7 +520,7 @@ def bake_shops(osm, bounds, kept, plist, log=print) -> tuple[dict, dict]:
     for fid, tags, pt, bid in feats:
         if not box.contains(pt):
             continue
-        cat = category(tags)
+        cat = category(tags) or "vacant"
         if not ground_floor(tags):
             rep["skipped"]["upperFloor"] += 1
             continue
@@ -456,7 +536,7 @@ def bake_shops(osm, bounds, kept, plist, log=print) -> tuple[dict, dict]:
         if host is None:
             rep["skipped"]["noBuilding"] += 1
             continue
-        if host.tags.get("building") in CAMPUS_TYPES and not tags.get("addr:street"):
+        if host.tags.get("building") in CAMPUS_TYPES and (not tags.get("addr:street") or cat == "vacant" or tags.get("amenity") == "theatre"):
             # dining halls, stadium stands and campus cafés open onto plazas and concourses, not streets
             rep["skipped"]["campusBuilding"] += 1
             continue
@@ -477,30 +557,151 @@ def bake_shops(osm, bounds, kept, plist, log=print) -> tuple[dict, dict]:
         if d > 26.0:
             rep["skipped"]["deepInside"] += 1
             continue
-        w = BIG.get(tags.get("shop"), WIDTH[cat])
+        w = VACANT_WIDTH if cat == "vacant" else tags.get("width_m") or BIG.get(tags.get("shop"), WIDTH[cat])
         cands.append({"id": fid, "tags": tags, "cat": cat, "b": host.index, "face": k, "t": tc, "w": w,
                       "x": pt.x, "z": pt.y})
 
     # duplicates: the same name within 25 m (a node and an area, or two mappings of one shop)
-    cands.sort(key=lambda c: (0 if c["id"].startswith("n") else 1, c["id"]))
+    cands.sort(key=lambda c: (c["cat"] == "vacant", "tnw".find(c["id"][0]), c["id"]))
     kept_c: list[dict] = []
     for c in cands:
+        if c["cat"] == "vacant":  # an empty unit, unless something is mapped in it
+            if any(o["b"] == c["b"] and o["face"] == c["face"] and abs(o["t"] - c["t"]) < 2.0 for o in kept_c):
+                continue
+            kept_c.append(c)
+            continue
         nm = norm_name(c["tags"]["name"])
         if any(norm_name(o["tags"]["name"]) == nm and math.hypot(o["x"] - c["x"], o["z"] - c["z"]) < 25 for o in kept_c):
             rep["skipped"]["duplicate"] += 1
             continue
         kept_c.append(c)
 
+    def face_ahead(b, key):
+        """A face fronts.json names that is not on its street by the rule above (a corner lot, whose wall is nearer to
+        the other street, or a wall seen over a side street): the longest that has that street ahead of it."""
+        street, _, which = key.partition("|")
+        if which.isdigit():
+            return None
+        ring, _ = footprint_ccw_from_above(b.poly)
+        taken = {(f["a"], f["c"]) for f in faces_of(b)}
+        lines = [p["line"] for p in roads if p.get("name") == street]
+        found = []
+        for f in faces(ring):
+            if f["length"] < 3.0 or (f["a"], f["c"]) in taken:
+                continue
+            q = Point((f["a"][0] + f["c"][0]) / 2 + f["n"][0], (f["a"][1] + f["c"][1]) / 2 + f["n"][1])
+            if any(i != b.index and kept[i].poly.distance(q) < 0.3 for i in tree.query(q.buffer(0.5))):
+                continue  # a party wall; one seen past the house next door is close to it, and still seen
+            for rl in lines:
+                d = rl.distance(q)
+                p = rl.interpolate(rl.project(q))
+                if 0.0 < d <= PLAZA and ((p.x - q.x) * f["n"][0] + (p.y - q.y) * f["n"][1]) / d > 0.7:
+                    found.append({**f, "street": street, "gap": d})
+                    break
+        k = pick_face(found, key)
+        if k is None:
+            return None
+        faces_of(b).append(found[k])
+        return len(faces_of(b)) - 1
+
+    # Faces described in fronts.json: their units replace what the map has on them.
+    described: dict[tuple[int, int], dict] = {}
+    for bid, e in plan.get("buildings", {}).items():
+        b = by_id.get(bid)
+        if b is None:
+            rep["skipped"]["describedMissing"] += 1
+            continue
+        for key, face in e.get("faces", {}).items():
+            if key.startswith("|"):
+                continue  # a wall no street runs past: pieces only, no shops
+            k = pick_face(faces_of(b), key)
+            if k is None:
+                k = face_ahead(b, key)
+            if k is None:
+                log(f"  shops: fronts.json: {bid} has no face on {key}")
+                continue
+            described[(b.index, k)] = face
+
     groups = defaultdict(list)
     for c in kept_c:
         groups[(c["b"], c["face"])].append(c)
     fronts, shops = [], []
+    known: dict[str, list] = defaultdict(list)  # everything mapped in a building, for the units of its described faces
+    for c in kept_c:
+        if c["cat"] != "vacant":
+            known[c["b"]].append(c)
     per_street: dict[str, int] = defaultdict(int)
     mapped: dict[str, int] = defaultdict(int)
     for c in kept_c:
-        mapped[faces_of(kept[c["b"]])[c["face"]]["street"]] += 1
+        if c["cat"] != "vacant" and c["id"][0] != "t":  # counted as the map has it: corrections do not make a shopping street
+            mapped[faces_of(kept[c["b"]])[c["face"]]["street"]] += 1
     commercial = {st for st, n in mapped.items() if n >= COMMERCIAL_MIN}
+
+    def add_shop(p, f, fi, s0):
+        t = p["tags"]
+        key = stable_key(p["id"])
+        bg, fg, sig = colours(t["name"], t.get("brand"), p["cat"], key)
+        aw = AWNING.get(p["cat"])
+        e = {"name": t["name"], "cat": p["cat"], "f": fi, "s0": _r(p["s0"] - s0), "s1": _r(p["s1"] - s0),
+             "bg": p.get("bg", bg), "fg": p.get("fg", fg), "key": key % 100000}
+        if sig and "bg" not in p:
+            e["brand"] = 1
+        if p.get("awning") is not None:
+            e["aw"], e["awn"] = p["awning"], 1
+        elif aw:
+            e["aw"] = bg if sig else aw[(key >> 3) % len(aw)]
+        hrs = parse_hours(t.get("opening_hours"))
+        if hrs is not None:
+            e["hours"] = hrs
+        elif t.get("opening_hours"):
+            rep["skipped"]["hoursUnread"] += 1
+        if t.get("outdoor_seating") == "yes":
+            e["seats"] = 1
+        shops.append(e)
+        per_street[f["street"]] += 1
+
+    sourced: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
+    for (bi, k), face in sorted(described.items(), key=lambda kv: kv[0]):
+        f = faces_of(kept[bi])[k]
+        rep.setdefault("described", {})[f"{kept[bi].id} {f['street']}"] = _r(f["length"], 1)
+        if not face.get("units"):
+            continue
+        want = sum(u["w"] for u in face["units"])
+        s, at, store = 0.0, 0.0, object()
+        for u in face["units"]:
+            s0, s = s, s + u["w"] * f["length"] / want
+            own = {**face.get("store", {}), **u.get("store", {})}
+            if own != store:  # another way of building the shop fronts: another run of them
+                at, store, fi = s0, own, len(fronts)
+                fronts.append({"b": bi, "a": [_r(f["a"][i] + f["d"][i] * at) for i in (0, 1)], "c": None, "n": [_r(v, 4) for v in f["n"]],
+                               "street": f["street"], **({"style": F.store_style(own)} if own else {})})
+            fronts[fi]["c"] = [_r(f["a"][i] + f["d"][i] * s) for i in (0, 1)]
+            s0, s1 = s0 - at, s - at
+            if u.get("name") is None:
+                kind = EMPTY if u.get("vacant") else LOBBY if u.get("lobby") else WALL if u.get("wall") else QUIET
+                sourced[f["street"]][0] += s1 - s0 if kind != QUIET else 0
+                fronts[fi].setdefault("units", []).append([_r(s0), _r(s1), kind])
+                continue
+            sourced[f["street"]][0] += s1 - s0
+            nm = norm_name(u.get("was") or u["name"])
+            hit = next((c for c in known[bi] if norm_name(c["tags"]["name"]) == nm), None)
+            tags = {**(hit["tags"] if hit and not u.get("was") else {}), "name": u["name"]}
+            cat = u.get("cat") or (hit["cat"] if hit else None)
+            if cat not in CATEGORIES:
+                raise ValueError(f"fronts.json: {kept[bi].id}: {u['name']}: category {cat!r}")
+            p = {"id": hit["id"] if hit and not u.get("was") else f"t{kept[bi].id}{u['name']}", "tags": tags, "cat": cat, "s0": s0, "s1": s1}
+            for q in ("bg", "fg", "awning"):
+                if u.get(q) is not None:
+                    p[q] = F.hex_(u[q])
+            add_shop(p, f, fi, 0.0)
+    taken = {norm_name(u["name"]) + str(bi) for (bi, _), face in described.items() for u in face.get("units", ()) if u.get("name")}
+    taken |= {norm_name(u["was"]) + str(bi) for (bi, _), face in described.items() for u in face.get("units", ()) if u.get("was")}
     for (bi, k) in sorted(groups):
+        if (bi, k) in described and described[(bi, k)].get("units"):
+            continue
+        groups[(bi, k)] = [c for c in groups[(bi, k)] if c["cat"] == "vacant" or norm_name(c["tags"]["name"]) + str(bi) not in taken]
+        if not any(c["cat"] != "vacant" for c in groups[(bi, k)]) and faces_of(kept[bi])[k]["street"] not in commercial:
+            continue  # an empty shop by itself on a street of houses
         f = faces_of(kept[bi])[k]
         parts = partition(groups[(bi, k)], f["length"])
         rep["skipped"]["crowded"] += len(groups[(bi, k)]) - len(parts)
@@ -514,41 +715,33 @@ def bake_shops(osm, bounds, kept, plist, log=print) -> tuple[dict, dict]:
         fronts.append({"b": bi, "a": [_r(a[0] + d[0] * s0), _r(a[1] + d[1] * s0)],
                        "c": [_r(a[0] + d[0] * s1), _r(a[1] + d[1] * s1)], "n": [_r(f["n"][0], 4), _r(f["n"][1], 4)],
                        "street": f["street"]})
+        if (bi, k) in described and described[(bi, k)].get("store"):
+            fronts[-1]["style"] = F.store_style(described[(bi, k)]["store"])
         for p in parts:
-            t = p["tags"]
-            key = stable_key(p["id"])
-            bg, fg, sig = colours(t["name"], t.get("brand"), p["cat"], key)
-            aw = AWNING.get(p["cat"])
-            e = {"name": t["name"], "cat": p["cat"], "f": fi, "s0": _r(p["s0"] - s0), "s1": _r(p["s1"] - s0),
-                 "bg": bg, "fg": fg, "key": key % 100000}
-            if sig:
-                e["brand"] = 1
-            if aw:
-                e["aw"] = bg if sig else aw[(key >> 3) % len(aw)]
-            hrs = parse_hours(t.get("opening_hours"))
-            if hrs is not None:
-                e["hours"] = hrs
-            elif t.get("opening_hours"):
-                rep["skipped"]["hoursUnread"] += 1
-            if t.get("outdoor_seating") == "yes":
-                e["seats"] = 1
-            shops.append(e)
-            per_street[f["street"]] += 1
-    # Unnamed shop fronts: OSM maps only part of the businesses on a shopping street. Street-facing walls close
-    # to the kerb on a street with at least COMMERCIAL_MIN mapped shops, within reach of one of them, get plain
-    # fronts (no name: the game draws them as unnamed shops, empty units and lobby doors).
+            sourced[f["street"]][0] += p["s1"] - p["s0"]
+            if p["cat"] == "vacant":
+                fronts[-1].setdefault("units", []).append([_r(p["s0"] - s0), _r(p["s1"] - s0), EMPTY])
+            else:
+                add_shop(p, f, fi, s0)
+    # Unnamed fronts: OSM maps only part of the businesses on a shopping street. Street-facing walls close to the kerb
+    # on a street with at least COMMERCIAL_MIN mapped shops, within reach of one of them, get a plain front (no name:
+    # the game draws closed windows and lobby doors), unless the assessor's rolls say people live there.
     near: dict[str, list] = defaultdict(list)
     for c in kept_c:
         f = faces_of(kept[c["b"]])[c["face"]]
-        near[f["street"]].append((c["x"], c["z"]))
+        if c["cat"] != "vacant":
+            near[f["street"]].append((c["x"], c["z"]))
     plain = defaultdict(int)
     for b in kept:
         if b.tags.get("building") in NO_FRONT_TYPES or b.tags.get("building") in CAMPUS_TYPES:
             continue
         if b.tags.get("amenity") in ("place_of_worship", "school", "library", "parking"):
             continue
+        if lived_in(b):
+            rep["skipped"]["homes"] = rep["skipped"].get("homes", 0) + 1
+            continue
         for k, f in enumerate(faces_of(b)):
-            if (b.index, k) in groups or f["street"] not in commercial or f["length"] < 5.0 or f["gap"] > PLAIN_GAP:
+            if (b.index, k) in groups or (b.index, k) in described or f["street"] not in commercial or f["length"] < 5.0 or f["gap"] > PLAIN_GAP:
                 continue
             mx, mz = (f["a"][0] + f["c"][0]) / 2, (f["a"][1] + f["c"][1]) / 2
             if min((math.hypot(mx - x, mz - z) for x, z in near[f["street"]]), default=1e9) > PLAIN_REACH:
@@ -558,6 +751,24 @@ def bake_shops(osm, bounds, kept, plist, log=print) -> tuple[dict, dict]:
                            "c": [_r(f["c"][0] - d[0] * m), _r(f["c"][1] - d[1] * m)],
                            "n": [_r(f["n"][0], 4), _r(f["n"][1], 4)], "street": f["street"], "plain": 1})
             plain[f["street"]] += 1
+    facades = []
+    for bid, e in plan.get("buildings", {}).items():
+        b = by_id.get(bid)
+        for key, face in e.get("faces", {}).items() if b is not None else ():
+            fs = faces_of(b) if not key.startswith("|") else [{**f, "street": ""} for f in faces(footprint_ccw_from_above(b.poly)[0])]
+            k = pick_face(fs, key)
+            if k is None or not face.get("parts"):
+                if k is None and key.startswith("|"):
+                    log(f"  shops: fronts.json: {bid} has no wall {key}")
+                continue
+            f = fs[k]
+            facades.append({"b": b.index, "a": [_r(v) for v in f["a"]], "c": [_r(v) for v in f["c"]], "n": [_r(v, 4) for v in f["n"]],
+                            **({"clear": 1} if face.get("clear") else {}), **F.build_face(f["length"], wall_height(b, f), face["parts"])})
+    for f in fronts:
+        sourced[f["street"]][1] += math.dist(f["a"], f["c"])
+    rep["sourced"] = {st: [_r(a, 0), _r(b, 0)] for st, (a, b) in sorted(sourced.items(), key=lambda kv: -kv[1][1])}
+    rep["facades"] = len(facades)
+    rep["emptyUnits"] = sum(1 for f in fronts for u in f.get("units", ()) if u[2] == EMPTY)
     rep["plainFronts"] = dict(sorted(plain.items(), key=lambda kv: -kv[1]))
     rep["skipped"] = dict(rep["skipped"])
     rep["count"] = len(shops)
@@ -566,5 +777,77 @@ def bake_shops(osm, bounds, kept, plist, log=print) -> tuple[dict, dict]:
     rep["signature"] = sum(1 for s in shops if s.get("brand"))
     rep["perStreet"] = dict(sorted(per_street.items(), key=lambda kv: -kv[1]))
     rep["categories"] = dict(sorted(defaultdict(int, {c: sum(1 for s in shops if s["cat"] == c) for c in CATEGORIES}).items(), key=lambda kv: -kv[1]))
-    log(f"  shops: {len(shops)} on {len(fronts)} fronts; {rep['perStreet']}; unnamed fronts {rep['plainFronts']}")
-    return {"fronts": fronts, "list": shops}, rep
+    log(f"  shops: {len(shops)} on {len(fronts)} fronts, {rep['emptyUnits']} empty units, {len(facades)} described walls; "
+        f"{rep['perStreet']}; unnamed fronts {rep['plainFronts']}")
+    return {"fronts": fronts, "list": shops, **({"facades": facades} if facades else {})}, rep
+
+
+def lived_in(b) -> bool:
+    """A building the assessor's rolls (lots.py) have as homes only, with no shop mapped in it."""
+    return getattr(b, "use", "")[:2] in HOMES and b.tags.get("building") not in ("retail", "commercial", "supermarket", "kiosk")
+
+
+def wall_height(b, f) -> float:
+    """Height of the wall at a face: of the mass behind it, on a building of several."""
+    q = Point((f["a"][0] + f["c"][0]) / 2 - f["n"][0] * 1.0, (f["a"][1] + f["c"][1]) / 2 - f["n"][1] * 1.0)
+    for z in getattr(b, "zones", ()) or ():
+        if z.poly.distance(q) < 0.1 and not getattr(z, "lo", None):
+            return z.eave - b.base
+    return b.eave - b.base
+
+
+def pick_face(fs: list[dict], key: str) -> int | None:
+    """The face of a building a fronts.json key names: the longest one on that street; 'Street|2' the second longest,
+    'Street|n' / 's' / 'e' / 'w' the longest that looks that way ('|s2' the second longest). Without a street ('|s') the
+    walls of a yard count too."""
+    street, _, which = key.partition("|")
+    ks = sorted((k for k, f in enumerate(fs) if f["street"] == street), key=lambda k: -fs[k]["length"])
+    if which[:1] in ("n", "s", "e", "w"):
+        d = {"n": (0, -1), "s": (0, 1), "e": (1, 0), "w": (-1, 0)}[which[0]]
+        ks = [k for k in ks if fs[k]["n"][0] * d[0] + fs[k]["n"][1] * d[1] > 0.7][int(which[1:] or 1) - 1:]
+    elif which:
+        ks = ks[int(which) - 1:]
+    return ks[0] if ks else None
+
+
+def correct(feats: list, tenants: list[dict], osm, box, rep) -> list:
+    """Puts the corrections of fronts.json to what the map has: an entry names an address and either who is there now
+    (`name`, `cat`) or who is gone (`closed`); `was` is the name the map still has."""
+    if not tenants:
+        return feats
+    adr = Addresses(osm)
+    gone: dict[str, set] = defaultdict(set)
+    out, added = [], 0
+    for t in tenants:
+        st, n = t["st"], number(t["no"])
+        for k in ("closed", "was"):
+            for nm in [t[k]] if isinstance(t.get(k), str) else t.get(k, []):
+                gone[norm_name(nm)].add((st, n))
+    for ft in feats:
+        fid, tags, pt, _ = ft
+        hits = gone.get(norm_name(tags.get("name", "")))
+        if hits and category(tags) is not None:
+            a = number(tags.get("addr:housenumber"))
+            if any(a is None or (tags.get("addr:street") == st and abs(a - n) <= 12) for st, n in hits):
+                rep["skipped"]["gone"] += 1
+                # the unit stays, empty, until the entry says who came
+                out.append((fid, {"disused:shop": "yes", "addr:street": tags.get("addr:street", "")}, pt, None))
+                continue
+        out.append(ft)
+    here = {(norm_name(f[1].get("name", "")), f[1].get("addr:street")) for f in out}
+    for t in tenants:
+        if not t.get("name"):
+            continue
+        if (norm_name(t["name"]), t["st"]) in here:
+            rep["skipped"]["alreadyMapped"] += 1
+            continue
+        at = t.get("at") or adr.find(t["st"], t["no"])
+        if at is None or not box.contains(Point(*at)):
+            rep["skipped"]["noAddress"] += 1
+            continue
+        kind = {"shop": "yes"} if t["cat"] not in CAT_TAG else CAT_TAG[t["cat"]]
+        out.append((f"t{t['st']}{t['no']}{t['name']}", {**kind, "name": t["name"], "addr:street": t["st"], "addr:housenumber": str(t["no"]),
+                                                        **({"width_m": t["w"]} if t.get("w") else {})}, Point(*at), None))
+        added += 1
+    rep["tenantsAdded"] = added
+    return out

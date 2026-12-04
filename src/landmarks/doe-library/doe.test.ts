@@ -16,9 +16,14 @@ describe.skipIf(!hasRealWorld())('Doe Library on the shipped world', async () =>
 
   it('is finite, within the triangle and draw-call budget', () => {
     expect(allFinite(b.obj)).toBe(true);
-    process.stderr.write(`doe: ${b.triangles} triangles [${b.obj.children.map((c) => c.name + " " + ((c as THREE.Mesh).geometry.getAttribute("position").count / 3)).join(", ")}], ${b.meshes} meshes, ${b.colliders.length} colliders, levels ${JSON.stringify(b.obj.userData.levels)}\n`);
-    expect(b.triangles).toBeLessThanOrEqual(40000);
-    expect(b.meshes).toBeLessThanOrEqual(12);
+    const [terrace, lod] = b.obj.children as [THREE.Group, THREE.LOD];
+    const count = (o: THREE.Object3D) => o.children.reduce((n, c) => { const g = (c as THREE.Mesh).geometry; return n + (g.index ? g.index.count : g.getAttribute('position').count) / 3; }, 0);
+    const levels = lod.levels.map((l) => count(l.object));
+    if (process.env.HALL_STATS) console.log('doe-library terrace', count(terrace), 'building', levels.join(' | '), 'tris', terrace.children.length + lod.levels[0].object.children.length, 'draws', b.colliders.length, 'colliders', JSON.stringify(b.obj.userData.levels));
+    expect(count(terrace) + levels[0]).toBeLessThanOrEqual(90_000);
+    expect(levels[1]).toBeLessThanOrEqual(32_000);
+    expect(levels[2]).toBeLessThanOrEqual(12_000);
+    expect(terrace.children.length + lod.levels[0].object.children.length).toBeLessThanOrEqual(12);
   });
 
   it('sits on the real footprint and the ground', () => {
@@ -64,6 +69,16 @@ describe.skipIf(!hasRealWorld())('Doe Library on the shipped world', async () =>
       const h = at(0, v, prev + 0.45);
       expect(prev - h, `at v=${v}`).toBeLessThan(0.4);
       prev = h;
+    }
+  });
+
+  it('is reached on the level by the paths from the glade on both sides', () => {
+    const f = { ox: -157.96, oz: -50.93, yaw: 0.295 };
+    const y = (u: number) => { const [x, z] = toWorld(f, u, -23), m = standAt(b, x, z, 1e9), g = world.heightAt(x, z); return m > g ? m : g; };
+    for (const sg of [-1, 1]) {
+      let prev = y(sg * 15);
+      for (let u = 14.9; u > 8; u -= 0.1) { const h = y(sg * u); expect(Math.abs(h - prev), `u ${sg * u}`).toBeLessThan(0.25); prev = h; }
+      expect(prev).toBeCloseTo((b.obj.userData.levels as { APR: number }).APR, 2);
     }
   });
 

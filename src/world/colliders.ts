@@ -4,23 +4,29 @@
  */
 import { ROOF, SPECIES, type Points, type World } from '../data/types';
 import type { Collider, Physics } from '../engine/types';
-import { LAMP_HEIGHT } from './props';
+import { raisedWalls } from './buildingDetail';
+import { basinOf } from './fountains';
+import { LAMP_HEIGHT, MAST_HEIGHT } from './props';
+import { MODEL, modelOf, pollardRadius } from './treeShapes';
+import { buildingSolids } from './zones';
 
 export interface ColliderCounts { buildings: number; trees: number; lamps: number; benches: number; fountains: number; total: number }
 
 /** Trunk radius (m) for a tree of this species and height. */
 export function trunkRadius(species: number, height: number, crown: number): number {
-  const k = species === SPECIES.redwood ? 0.15 : species === SPECIES.palm ? 0.16 : species === SPECIES.eucalyptus ? 0.075 : 0.085;
-  return Math.max(0.12, Math.min(1.2, k * Math.max(crown, 0.8) + (species === SPECIES.redwood ? height * 0.006 : 0)));
+  const m = modelOf(species, height);
+  if (m === MODEL.plane) return Math.max(0.12, 0.09 * pollardRadius(height, crown));
+  const k = m === MODEL.redwood ? 0.1 : m === MODEL.palm ? 0.15 : m === MODEL.fanPalm ? 0.13 : m === MODEL.stonePine ? 0.07 : 0.085;
+  return Math.max(0.12, Math.min(1.2, k * Math.max(crown, 0.8)));
 }
 
 /** Height of the bare trunk (to where the crown starts) as a share of the tree height. */
 export function trunkShare(species: number): number {
   switch (species) {
-    case SPECIES.redwood: return 0.3;
-    case SPECIES.eucalyptus: return 0.55;
-    case SPECIES.palm: return 0.86;
-    case SPECIES.pine: return 0.5;
+    case SPECIES.oak: case SPECIES.evergreen: return 0.32;
+    case SPECIES.redwood: case SPECIES.dawnRedwood: case SPECIES.poplar: case SPECIES.cedar: return 0.25;
+    case SPECIES.eucalyptus: case SPECIES.stonePine: return 0.52;
+    case SPECIES.palm: case SPECIES.fanPalm: return 0.82;
     default: return 0.42;
   }
 }
@@ -61,16 +67,44 @@ export function treeColliders(trees: readonly { x: number; z: number; y: number;
   }));
 }
 
+/**
+ * Gable ends and the high sides of lean-to roofs that stand on a lower roof of the same building: the prism of a pitched
+ * zone stops at its eave, so someone on the lower roof would walk in under the slope. Columns of about a metre up to the wall's top.
+ */
+export function gableColliders(world: Pick<World, 'buildings' | 'shells'>): Collider[] {
+  const out: Collider[] = [];
+  for (const chunk of world.shells) {
+    for (const w of raisedWalls(world.buildings, chunk)) {
+      const b = world.buildings[w.bid], z = b.zones?.[w.zone];
+      if (!z || z.roof === ROOF.flat || z.open) continue;
+      const from = Math.max(z.eave - b.base, w.bottom);
+      if (Math.max(w.topA, w.topB) < from + 0.6) continue;
+      const len = Math.hypot(w.bx - w.ax, w.bz - w.az), n = Math.max(1, Math.round(len));
+      const nl = Math.hypot(w.nx, w.nz) || 1, ix = (-w.nx / nl) * 0.3, iz = (-w.nz / nl) * 0.3;
+      for (let i = 0; i < n; i++) {
+        const s = i / n, e = (i + 1) / n, top = w.topA + (w.topB - w.topA) * (s + e) / 2 - 0.1;
+        if (top < from + 0.4) continue;
+        const x0 = w.ax + (w.bx - w.ax) * s, z0 = w.az + (w.bz - w.az) * s, x1 = w.ax + (w.bx - w.ax) * e, z1 = w.az + (w.bz - w.az) * e;
+        out.push({
+          kind: 'prism', polygon: [[x0, z0], [x1, z1], [x1 + ix, z1 + iz], [x0 + ix, z0 + iz]],
+          yMin: b.base + from - 0.1, yMax: b.base + top, climbable: true,
+        });
+      }
+    }
+  }
+  return out;
+}
+
 /** Every collider the world view registers (pure; returned in registration order). */
 export function worldColliders(world: World, points: Points = pointsOutsideLandmarks(world)): { list: Collider[]; counts: ColliderCounts } {
   const list: Collider[] = [];
   const counts: ColliderCounts = { buildings: 0, trees: 0, lamps: 0, benches: 0, fountains: 0, total: 0 };
   for (const b of world.buildings) {
     if (b.landmark || b.footprint.length < 3) continue;
-    const flat = b.roof === ROOF.flat;
-    list.push({ kind: 'prism', polygon: b.footprint, yMin: b.base - 1, yMax: flat ? b.top : b.eave, climbable: true, walkableTop: flat });
+    for (const s of buildingSolids(b)) list.push({ kind: 'prism', ...s, climbable: true });
     counts.buildings++;
   }
+  list.push(...gableColliders(world));
   const t = world.trees;
   for (let i = 0; i < t.count; i++) {
     const h = t.height[i];
@@ -80,9 +114,9 @@ export function worldColliders(world: World, points: Points = pointsOutsideLandm
     list.push({ kind: 'cylinder', center: [t.x[i], t.z[i]], radius: r, yMin: t.y[i] - 0.5, yMax: t.y[i] + h * trunkShare(sp), climbable: true });
     counts.trees++;
   }
-  for (const [x, z] of points.lamps) {
+  for (const [x, z, arm] of points.lamps) {
     const y = world.heightAt(x, z);
-    list.push({ kind: 'cylinder', center: [x, z], radius: 0.14, yMin: y - 0.5, yMax: y + LAMP_HEIGHT + 0.3, climbable: false });
+    list.push({ kind: 'cylinder', center: [x, z], radius: 0.14, yMin: y - 0.5, yMax: y + (arm === undefined ? LAMP_HEIGHT + 0.3 : MAST_HEIGHT - 1.5), climbable: false });
     counts.lamps++;
   }
   for (const b of points.benches) {
@@ -91,9 +125,8 @@ export function worldColliders(world: World, points: Points = pointsOutsideLandm
     counts.benches++;
   }
   for (const f of points.fountains) {
-    const y = world.heightAt(f.x, f.z);
-    const r = Math.max(1.2, f.r) + 0.12;
-    list.push({ kind: 'cylinder', center: [f.x, f.z], radius: r, yMin: y - 0.5, yMax: y + 0.52, climbable: true, walkableTop: true });
+    const b = basinOf(f), y = world.heightAt(b.x, b.z);
+    list.push({ kind: 'cylinder', center: [b.x, b.z], radius: b.r + (b.still ? 0 : 0.12), yMin: y - 0.5, yMax: y + b.top, climbable: true, walkableTop: true });
     counts.fountains++;
   }
   counts.total = list.length;

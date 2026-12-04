@@ -3,13 +3,13 @@
     {
       "id": "sather-tower",
       "name": "Sather Tower",
-      "caption": "307 feet tall, finished 1914",
+      "caption": "307 feet tall, with 61 bells",
       "kind": "landmark",
       "osm": ["w24024507"],
       "lonlat": [-122.257829, 37.872073],
       "radius": 15,
       "berkeleyTime": false,
-      "source": "https://en.wikipedia.org/wiki/Sather_Tower"
+      "source": "https://www.berkeley.edu/map/campanile-sather-tower/"
     },
     {
       "id": "sather-gate",
@@ -124,7 +124,7 @@
     {
       "id": "dwinelle-hall",
       "name": "Dwinelle Hall",
-      "caption": "Second-largest building on campus",
+      "caption": "The floors of its two wings do not match up",
       "kind": "building",
       "osm": ["r18934"],
       "lonlat": [-122.260491, 37.870691],

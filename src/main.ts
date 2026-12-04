@@ -10,16 +10,20 @@ import { createEngine, NO_WEBGL2_MESSAGE } from './engine';
 import type { Engine } from './engine/types';
 import type { World } from './data/types';
 import { makeStubWorld } from './data/stub';
+import { dataBase } from './data/base';
 import { loadWorld } from './data/load';
 import { buildDebugWorld } from './world/debug';
 import { buildWorld } from './world';
 import { LANDMARKS, buildLandmarks, markReplaced } from './landmarks/registry';
+import { batchLandmarks } from './landmarks/batch';
 import { createSharedMaterials } from './landmarks/materials';
 import { landmarkShots } from './ui/landmarkShots';
 import { planFlyover } from './ui/flyover';
 import { startTraffic } from './traffic';
 import type { TrafficView } from './traffic/types';
 import { createStreets } from './world/streets';
+import { digCreekBeds } from './world/creekBed';
+import { walkCover } from './world/streetsPlan';
 import { createLandmarkCover } from './world/landmarkCover';
 import { indexStaticMeshes } from './world/indexGeometry';
 import { bindCharacterNightLight, createCharacter, loadLook, mountCustomizer, saveLook } from './character';
@@ -44,20 +48,21 @@ const breathe = () => new Promise<void>((r) => {
 
 async function loadData(onProgress: (f: number) => void): Promise<World> {
   if (params.has('stub')) return makeStubWorld();
-  const world = await loadWorld(new URL('data/', document.baseURI).href, onProgress);
+  const world = await loadWorld(dataBase('data/', document.baseURI), onProgress);
+  digCreekBeds(world);
   nudgeSpawn(world);
   return world;
 }
 
 /**
- * The baked spawn (Upper Sproul, -150, 227.1) stands right beside a plaza tree whose crown filled the upper right
- * of the first view. Nine metres north, on the plaza ring, the first view is clear: Sather Gate ahead, the
- * Campanile above it, the club tables on the right.
+ * The baked spawn (Upper Sproul, -150, 227.1) stands under the real redwoods by Sather Gate, which hide the
+ * Campanile. South of the fountain the lidar leaves the tower clear above the trees: the first view takes in the
+ * fountain, the planes, the gate and the Campanile.
  */
 function nudgeSpawn(world: World): void {
   const s = world.meta.spawn;
   if (Math.hypot(s.x + 150, s.z - 227.1) > 2) return; // a different bake: leave its spawn alone
-  world.meta.spawn = { x: -150, z: 218, yaw: -0.45 };
+  world.meta.spawn = { x: -149.5, z: 286.5, yaw: -0.3 };
 }
 
 /** World view + hand-built landmarks. Replaced buildings, false trees and doubled props are removed first. */
@@ -74,10 +79,18 @@ async function buildView(engine: Engine, world: World, step: (label: string, f: 
   // The ground the landmarks pave (Upper Sproul, Sather Gate, the esplanade...): no lawn dressing on it.
   const cover = createLandmarkCover(lms.group, view.heightAt);
   view.setLandmarkCover(cover);
+  // All landmarks in a few shared meshes (a few draws instead of hundreds). Dev: ?batch=off, ?batch=keep to compare.
+  const how = import.meta.env.DEV ? params.get('batch') : null;
+  if (how !== 'off') Object.assign(lms.group.userData, { batches: batchLandmarks(engine, lms.group, { keep: how === 'keep' }) });
   await step('Filling the streets', 0.7);
   const traffic = startTraffic(engine, world);
   // Lane lines, kerbs, signs and traffic lights, lit from the vehicles' live signals.
-  createStreets(engine, world, () => traffic?.shared.signals ?? null);
+  const streets = createStreets(engine, world, () => traffic?.shared.signals ?? null);
+  // No grass through the sidewalks either: the ground under them is often still lawn in the ground map.
+  if (streets) {
+    const walk = walkCover(streets.plan);
+    view.setLandmarkCover({ triangles: cover.triangles, covered: (x, z) => cover.covered(x, z) || walk(x, z) });
+  }
   return traffic;
 }
 
@@ -117,11 +130,6 @@ async function boot() {
   loading.building('First light', 0.9);
   engine.start();
   await first;
-  // Compile the shaders of everything not yet in view (hidden things included) in the background, parallel
-  // where the browser can, so the flyover and the first walk don't stall when a new material first shows.
-  try {
-    void engine.renderer.compileAsync(engine.scene, engine.camera).catch(() => { /* compiled on first use instead */ });
-  } catch { /* compiled on first use instead */ }
   loading.building('Ready', 1);
   booted = true;
   // Dev builds, or ?bench on a production build (frame-time benches): the engine, world and UI for scripts.

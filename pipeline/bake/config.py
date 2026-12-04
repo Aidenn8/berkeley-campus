@@ -1,10 +1,12 @@
 """Fixed settings for the bake: the playable box, sources, cache and output folders."""
+import os
 from pathlib import Path
 
 PIPELINE = Path(__file__).resolve().parent.parent
 REPO = PIPELINE.parent
 CACHE = PIPELINE / "cache"
-OUT = REPO / "public" / "data"
+# BAKE_OUT=<dir> writes the packs somewhere else (to try a change without touching the shipped data).
+OUT = Path(os.environ["BAKE_OUT"]).resolve() if os.environ.get("BAKE_OUT") else REPO / "public" / "data"
 
 # Playable box (WGS84): Oxford St / downtown BART to the Big C and Strawberry Canyon, Hearst Ave to Dwight Way.
 SOUTH, NORTH = 37.8635, 37.8790

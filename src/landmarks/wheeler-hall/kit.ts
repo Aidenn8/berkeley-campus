@@ -12,7 +12,8 @@ import type { Building, XZ } from '../../data/types';
 import type { LandmarkCtx } from '../types';
 
 export type MatKey =
-  | 'stone' | 'tile' | 'glass' | 'glassDark' | 'copper' | 'wood' | 'frame' | 'metal' | 'roof' | 'stucco';
+  | 'stone' | 'tile' | 'glass' | 'glassDark' | 'copper' | 'wood' | 'frame' | 'metal' | 'roof' | 'stucco'
+  | 'paving' | 'plant';
 
 export type V3 = [number, number, number];
 
@@ -74,7 +75,49 @@ export function hash(...n: number[]): number {
   return ((h >>> 0) % 100000) / 100000;
 }
 
-interface Acc { pos: number[]; nor: number[]; col: number[]; idx: number[] }
+/** Triangles of one material while a building is being modelled: growing arrays. */
+export class Acc {
+  /** Vertices: position, normal, colour. */
+  v = new Float32Array(9 * 256);
+  idx = new Uint32Array(3 * 256);
+  /** Glass: window id per vertex (0 = none), so a whole window is lit or dark. */
+  pane: Float32Array | null;
+  /** Vertices and indices in use. */
+  nv = 0;
+  ni = 0;
+  constructor(glass: boolean) { this.pane = glass ? new Float32Array(256) : null; }
+  /** Adds a vertex and returns its number. */
+  vertex(x: number, y: number, z: number, nx: number, ny: number, nz: number, c: THREE.Color, pane: number): number {
+    const o = this.nv * 9;
+    if (o === this.v.length) {
+      const v = new Float32Array(o * 2); v.set(this.v); this.v = v;
+      if (this.pane) { const p = new Float32Array(this.nv * 2); p.set(this.pane); this.pane = p; }
+    }
+    const v = this.v;
+    v[o] = x; v[o + 1] = y; v[o + 2] = z; v[o + 3] = nx; v[o + 4] = ny; v[o + 5] = nz; v[o + 6] = c.r; v[o + 7] = c.g; v[o + 8] = c.b;
+    if (this.pane) this.pane[this.nv] = pane;
+    return this.nv++;
+  }
+  tri(a: number, b: number, c: number): void {
+    if (this.ni === this.idx.length) { const i = new Uint32Array(this.ni * 2); i.set(this.idx); this.idx = i; }
+    this.idx[this.ni] = a; this.idx[this.ni + 1] = b; this.idx[this.ni + 2] = c;
+    this.ni += 3;
+  }
+  /** The triangles of a geometry whose first vertex is number `i0` here. */
+  tris(g: THREE.BufferGeometry, i0: number): void {
+    const idx = g.getIndex(), n = idx ? idx.count : g.getAttribute('position').count;
+    for (let i = 0; i + 2 < n; i += 3) if (idx) this.tri(i0 + idx.getX(i), i0 + idx.getX(i + 1), i0 + idx.getX(i + 2)); else this.tri(i0 + i, i0 + i + 1, i0 + i + 2);
+  }
+}
+
+/** Linear colours of the hex ones in use (the conversion takes three powers). */
+const linear = new Map<number, THREE.Color>();
+function tint(color: number | THREE.Color, shade: number): THREE.Color {
+  if (typeof color !== 'number') return tmpC.set(color).multiplyScalar(shade);
+  let c = linear.get(color);
+  if (!c) linear.set(color, (c = new THREE.Color(color)));
+  return tmpC.copy(c).multiplyScalar(shade);
+}
 
 const tmpV = new THREE.Vector3();
 const tmpN = new THREE.Vector3();
@@ -116,31 +159,33 @@ export interface WallOpts {
   frameColor?: number;
 }
 
+/** Id of a window (1 to 400) from its place on the wall: the same in every level of detail. */
+export const paneId = (w: WallRef, op: { s0: number; y0: number }): number => 1 + Math.floor(399 * hash(w.p0[0] * 0.7 + op.s0, op.y0, w.p0[1] + w.dir[0] * 3));
+
 export class Kit {
-  private readonly acc = new Map<MatKey, Acc>();
+  protected readonly acc = new Map<MatKey, Acc>();
+  /** Id of the window being drawn (see Acc.pane). */
+  protected pane = 0;
   readonly normalMatrix = new THREE.Matrix3();
   constructor(readonly frame: Frame) {
     this.normalMatrix.getNormalMatrix(frame.matrix);
   }
 
-  private A(m: MatKey): Acc {
+  protected A(m: MatKey): Acc {
     let a = this.acc.get(m);
-    if (!a) { a = { pos: [], nor: [], col: [], idx: [] }; this.acc.set(m, a); }
+    if (!a) { a = new Acc(m === 'glass' || m === 'glassDark'); this.acc.set(m, a); }
     return a;
   }
 
   triangles(): number {
     let n = 0;
-    for (const a of this.acc.values()) n += a.idx.length / 3;
+    for (const a of this.acc.values()) n += a.ni / 3;
     return n;
   }
 
   /** Raw vertex in local coordinates. */
-  private vert(a: Acc, x: number, y: number, z: number, nx: number, ny: number, nz: number, col: THREE.Color): number {
-    a.pos.push(x, y, z);
-    a.nor.push(nx, ny, nz);
-    a.col.push(col.r, col.g, col.b);
-    return a.pos.length / 3 - 1;
+  protected vert(a: Acc, x: number, y: number, z: number, nx: number, ny: number, nz: number, col: THREE.Color): number {
+    return a.vertex(x, y, z, nx, ny, nz, col, this.pane);
   }
 
   /** Planar polygon (convex, listed counter-clockwise seen from the front). Normal from the winding. */
@@ -153,10 +198,10 @@ export class Kit {
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const l = Math.hypot(nx, ny, nz) || 1;
     nx /= l; ny /= l; nz /= l;
-    tmpC.set(color).multiplyScalar(shade);
-    const i0 = a.pos.length / 3;
+    tint(color, shade);
+    const i0 = a.nv;
     for (const p of pts) this.vert(a, p[0], p[1], p[2], nx, ny, nz, tmpC);
-    for (let i = 1; i < pts.length - 1; i++) a.idx.push(i0, i0 + i, i0 + i + 1);
+    for (let i = 1; i < pts.length - 1; i++) a.tri(i0, i0 + i, i0 + i + 1);
   }
 
   quad(m: MatKey, p0: V3, p1: V3, p2: V3, p3: V3, color: number | THREE.Color, shade = 1): void {
@@ -200,7 +245,7 @@ export class Kit {
     if (!nor) { g.computeVertexNormals(); nor = g.getAttribute('normal') as THREE.BufferAttribute; }
     const nm = new THREE.Matrix3().getNormalMatrix(local);
     const base = new THREE.Color(color);
-    const i0 = a.pos.length / 3;
+    const i0 = a.nv;
     for (let i = 0; i < pos.count; i++) {
       tmpV.fromBufferAttribute(pos, i);
       const ly = tmpV.y;
@@ -210,16 +255,14 @@ export class Kit {
       if (shadeByY) tmpC.multiplyScalar(shadeByY(ly));
       this.vert(a, tmpV.x, tmpV.y, tmpV.z, tmpN.x, tmpN.y, tmpN.z, tmpC);
     }
-    const idx = g.getIndex();
-    if (idx) for (let i = 0; i < idx.count; i++) a.idx.push(i0 + idx.getX(i));
-    else for (let i = 0; i < pos.count; i++) a.idx.push(i0 + i);
+    a.tris(g, i0);
   }
 
   /** Vertical cylinder (or cone frustum) with optional fluting: n facets, every other one pushed in. */
   column(m: MatKey, x: number, z: number, y0: number, y1: number, r0: number, r1: number, color: number | THREE.Color, seg = 16, flute = 0): void {
     const a = this.A(m);
     const col = new THREE.Color(color);
-    const i0 = a.pos.length / 3;
+    const i0 = a.nv;
     const n = seg;
     for (let i = 0; i <= n; i++) {
       const t = (i / n) * Math.PI * 2;
@@ -234,7 +277,7 @@ export class Kit {
     }
     for (let i = 0; i < n; i++) {
       const b = i0 + i * 2;
-      a.idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
+      a.tri(b, b + 1, b + 3); a.tri(b, b + 3, b + 2);
     }
   }
 
@@ -276,20 +319,20 @@ export class Kit {
     const a = this.A(m);
     const base = new THREE.Color(o.color);
     const gs = o.groundShade ?? 0.9;
-    const i0 = a.pos.length / 3;
+    const i0 = a.nv;
     for (let i = 0; i < pos.count; i++) {
       const s = pos.getX(i), y = pos.getY(i);
       const k = gs + (1 - gs) * Math.min(1, Math.max(0, (y - y0) / 6));
       tmpC.copy(base).multiplyScalar(k);
       this.vert(a, px + dx * s, y, pz + dz * s, nx, 0, nz, tmpC);
     }
-    const idx = g.getIndex()!;
     // ShapeGeometry faces +z in (s, y); our mapping (s -> dir, y -> up, z -> n) keeps that winding.
-    for (let i = 0; i < idx.count; i++) a.idx.push(i0 + idx.getX(i));
+    a.tris(g, i0);
     g.dispose();
 
     const P = (s: number, y: number, out: number): V3 => [px + dx * s + nx * out, y, pz + dz * s + nz * out];
     openings.forEach((op, k) => {
+      this.pane = paneId(w, op);
       const d = op.depth ?? depth;
       const pts = outlines[k];
       // reveals (counter-clockwise outline -> interior on the left of each edge)
@@ -327,21 +370,20 @@ export class Kit {
       if (fill === 'window' && op.panes) this.muntins(w, op, -d + 0.03, op.frame ?? 'frame', o.frameColor);
       if (op.sill) this.wbox('stone', w, op.s0 - 0.12, op.s1 + 0.12, op.y0 - 0.16, op.y0, -0.05, 0.12, o.color);
     });
+    this.pane = 0;
   }
 
   /** A flat ShapeGeometry mapped through f with a fixed normal. */
   flat(m: MatKey, g: THREE.BufferGeometry, f: (s: number, y: number) => V3, n: V3, color: number | THREE.Color, shade = 1): void {
     const a = this.A(m);
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
-    tmpC.set(color).multiplyScalar(shade);
-    const i0 = a.pos.length / 3;
+    tint(color, shade);
+    const i0 = a.nv;
     for (let i = 0; i < pos.count; i++) {
       const p = f(pos.getX(i), pos.getY(i));
       this.vert(a, p[0], p[1], p[2], n[0], n[1], n[2], tmpC);
     }
-    const idx = g.getIndex();
-    if (idx) for (let i = 0; i < idx.count; i++) a.idx.push(i0 + idx.getX(i));
-    else for (let i = 0; i < pos.count; i++) a.idx.push(i0 + i);
+    a.tris(g, i0);
   }
 
   /** Sash bars inside an opening, as thin front-facing strips. */
@@ -508,25 +550,35 @@ export class Kit {
     g.name = name;
     const byMat = new Map<THREE.Material, Acc[]>();
     for (const [k, a] of this.acc) {
-      if (!a.idx.length) continue;
+      if (!a.ni) continue;
       const m = mats[k];
       byMat.set(m, [...(byMat.get(m) ?? []), a]);
     }
+    const e = this.frame.matrix.elements, ne = this.normalMatrix.elements;
     for (const [m, list] of byMat) {
-      const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
+      let nv = 0, ni = 0;
+      for (const a of list) { nv += a.nv; ni += a.ni; }
+      // Straight into the final arrays, placed in the world.
+      const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni), pane = list.every((a) => a.pane) ? new Float32Array(nv) : null;
+      let o = 0, oi = 0;
       for (const a of list) {
-        const off = pos.length / 3;
-        for (let i = 0; i < a.pos.length; i++) { pos.push(a.pos[i]); nor.push(a.nor[i]); col.push(a.col[i]); }
-        for (const i of a.idx) idx.push(i + off);
+        const off = o / 3, V = a.v, I = a.idx;
+        if (pane && a.pane) pane.set(a.pane.subarray(0, a.nv), off);
+        for (let i = 0, n = a.nv * 9; i < n; i += 9, o += 3) {
+          const x = V[i], y = V[i + 1], z = V[i + 2], nx = V[i + 3], ny = V[i + 4], nz = V[i + 5];
+          pos[o] = e[0] * x + e[4] * y + e[8] * z + e[12]; pos[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; pos[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+          const wx = ne[0] * nx + ne[3] * ny + ne[6] * nz, wy = ne[1] * nx + ne[4] * ny + ne[7] * nz, wz = ne[2] * nx + ne[5] * ny + ne[8] * nz, l = 1 / (Math.sqrt(wx * wx + wy * wy + wz * wz) || 1);
+          nor[o] = wx * l; nor[o + 1] = wy * l; nor[o + 2] = wz * l;
+          col[o] = V[i + 6]; col[o + 1] = V[i + 7]; col[o + 2] = V[i + 8];
+        }
+        for (let i = 0; i < a.ni; i++) idx[oi++] = I[i] + off;
       }
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-      geo.setIndex(idx);
-      geo.applyMatrix4(this.frame.matrix);
-      geo.computeBoundingBox();
-      geo.computeBoundingSphere();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      if (pane) geo.setAttribute('aPane', new THREE.BufferAttribute(pane, 1));
+      geo.setIndex(new THREE.BufferAttribute(idx, 1));
       const mesh = new THREE.Mesh(geo, m);
       mesh.name = `${name}-${m.name || 'part'}`;
       g.add(mesh);
@@ -561,7 +613,7 @@ export function trap(L: number, R: number): [number, number][] {
 }
 
 /** Interval of r where the vertical line t crosses the convex polygon, or null. */
-function clipVertical(poly: [number, number][], t: number): [number, number] | null {
+export function clipVertical(poly: [number, number][], t: number): [number, number] | null {
   let lo = Infinity, hi = -Infinity;
   for (let i = 0; i < poly.length; i++) {
     const [ta, ra] = poly[i], [tb, rb] = poly[(i + 1) % poly.length];
@@ -603,6 +655,8 @@ export function kitMaterials(ctx: LandmarkCtx): Record<MatKey, THREE.Material> {
     metal: vc(ctx.mats.metalDark),
     roof: vc(ctx.mats.concrete),
     stucco: vc(ctx.mats.stucco),
+    paving: ctx.mats.paving ?? vc(ctx.mats.concrete),
+    plant: vc(ctx.mats.grass),
   };
   matCache.set(ctx.mats, mats);
   return mats;

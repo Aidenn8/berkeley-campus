@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { makeStubWorld } from '../data/stub';
+import type { Traffic } from '../data/types';
 import { pointInPolygon } from './grove';
 import {
-  artKind, bannerLamp, bikeParked, bikeTimeFactor, clubTableOut, planCampusProps, propModels, propShown, rackFill, vendorOut, weekdayOf, type PropItem,
+  bannerLamp, bikeParked, bikeTimeFactor, clubTableOut, planCampusProps, propModels, propShown, rackFill, TELEGRAPH_VENDORS, vendorOut, weekdayOf, type PropItem,
 } from './campusProps';
 import { sproulX, sproulZ } from './plants';
+import { ART, ART_KINDS, artModels } from './sculptures';
 
 describe('club tables on Sproul', () => {
   const hashes = Array.from({ length: 400 }, (_, i) => (i * 0.618034) % 1);
@@ -51,11 +53,26 @@ describe('bikes in racks', () => {
 });
 
 describe('public art', () => {
-  it('gives named bears a generic animal, lanterns a lantern, the rest an abstract piece', () => {
-    expect(artKind('Grizzly Bear', 0)).toBe('artBear');
-    expect(artKind('Macchi Bears', 3)).toBe('artBear');
-    expect(artKind('Japanese Lanterns', 1)).toBe('artLantern');
-    for (let i = 0; i < 20; i++) expect(['artStack', 'artRing', 'artTwist', 'artOrb']).toContain(artKind(i % 2 ? 'Standing Waves' : undefined, i));
+  const art = (name?: string) => planCampusProps({ buildings: [], paths: [], points: { lamps: [], benches: [], bikeRacks: [], fountains: [] } as never, details: { artwork: [{ x: 0, z: 0, name }] } as never }, { heightAt: () => 5 })
+    .filter((it) => it.kind.startsWith('art'));
+  it('stands only where a known work stands, each with its own model', () => {
+    expect(art('The Football Players')[0]).toMatchObject({ kind: 'artPlayers', y: 5 });
+    expect(art('Mitchell Monument')[0].kind).toBe('artPillar');
+    expect(art('Student Union Piano')[0].kind).toBe('artPiano');
+    expect(art('Grizzly Bear')[0].kind).toBe('artBearRock');
+    expect(art('Nobody knows this one')).toEqual([]);
+    expect(art()).toEqual([]);
+  });
+  it('is on the ground, of a believable size and light', () => {
+    for (const [kind, g] of Object.entries(artModels())) {
+      const b = g.boundingBox!;
+      expect(b.min.y, kind).toBeLessThan(0.12);
+      expect(b.max.y, kind).toBeGreaterThan(1.2);
+      expect(b.max.y, kind).toBeLessThan(5.5);
+      expect(g.getAttribute('position').count / 3, kind).toBeLessThan(3000);
+      g.dispose();
+    }
+    for (const a of Object.values(ART)) expect(ART_KINDS).toContain(a.kind);
   });
 });
 
@@ -79,7 +96,7 @@ describe('campus prop placement', () => {
     const bikes = of((it) => it.kind === 'bike');
     expect(bikes.length).toBeGreaterThan(0);
     for (const b of bikes) expect(world.points.bikeRacks.some((r) => Math.hypot(r.x - b.x, r.z - b.z) < 1.6)).toBe(true);
-    expect(of((it) => it.kind.startsWith('art')).length).toBe(world.details!.artwork.length);
+    expect(of((it) => it.kind.startsWith('art')).length).toBe(world.details!.artwork.filter((a) => ART[a.name ?? '']).length);
   });
 
   it('adds bins beside benches when the data has few', () => {
@@ -122,7 +139,7 @@ describe('campus prop placement', () => {
   it('keeps art off walls (murals) and out of footprints', () => {
     const b = world.buildings[0];
     const [x0, z0] = b.footprint[0];
-    const details = { ...world.details!, artwork: [{ x: x0 + 0.5, z: z0, name: 'mural' }, { x: 0, z: 14 }] };
+    const details = { ...world.details!, artwork: [{ x: x0 + 0.5, z: z0, name: 'Voyage' }, { x: 0, z: 14, name: 'Voyage' }] };
     const got = planCampusProps({ buildings: world.buildings, paths: world.paths, points: world.points, details }, env);
     expect(got.filter((it) => it.kind.startsWith('art'))).toHaveLength(1);
   });
@@ -134,7 +151,7 @@ describe('prop models', () => {
     for (const [k, g] of Object.entries(models)) {
       expect(g.index, k).toBeNull();
       expect(Object.keys(g.attributes).sort(), k).toEqual(['aPaint', 'color', 'normal', 'position']);
-      expect(g.getAttribute('position').count / 3, k).toBeLessThan(1500);
+      expect(g.getAttribute('position').count / 3, k).toBeLessThan(k.startsWith('art') ? 3000 : 1500);
     }
     // No zero or broken normals (a NaN in the shader would smear black through the bloom).
     for (const [k, g] of Object.entries(models)) {
@@ -149,6 +166,21 @@ describe('prop models', () => {
 });
 
 describe('Telegraph street vendors and lamp banners', () => {
+  it('the row of stalls leaves the side streets and their crosswalks free', () => {
+    const T = TELEGRAPH_VENDORS, src = makeStubWorld();
+    const at = (s: number, out: number): [number, number] => [T.ax + T.dx * s + T.nx * out, T.az + T.dz * s + T.nz * out];
+    // A street through the row at s = 85, 10 m wide, with a crosswalk across the avenue on either side of it.
+    const edge = { ...src.traffic!.edges[0], kind: 'road' as const, width: 10, points: [at(85, -60), at(85, 60)] };
+    const along = { ...edge, width: 12, points: [at(-50, 10.5), at(200, 10.5)] };
+    const cross = [76, 94].map((s) => { const [x, z] = at(s, 10.5); return { ...src.traffic!.crossings[0], x, z, edge: 1, width: 4 }; });
+    const plan = (traffic?: Pick<Traffic, 'entrances' | 'edges' | 'crossings'>) => planCampusProps({ buildings: [], paths: [], points: { ...src.points, lamps: [] }, traffic }, { heightAt: () => 0 })
+      .filter((i) => i.rule === 'vendor').map((i) => (i.x - T.ax) * T.dx + (i.z - T.az) * T.dz);
+    const all = plan(), left = plan({ entrances: [], edges: [edge, along], crossings: cross });
+    expect(all.some((s) => Math.abs(s - 85) < 11)).toBe(true);
+    expect(left.length).toBeGreaterThan(6);
+    for (const s of left) expect(Math.abs(s - 85) > 11.5).toBe(true);
+  });
+
   const hashes = Array.from({ length: 200 }, (_, i) => (i * 0.618034) % 1);
   it('vendors are out through the afternoon and gone at night', () => {
     const at = (wd: number, h: number) => hashes.filter((k) => vendorOut(wd, h, k)).length;
@@ -161,12 +193,14 @@ describe('Telegraph street vendors and lamp banners', () => {
     expect(propShown({ rule: 'vendor', h: 0.2, slot: 0 }, 3, 14)).toBe(true);
     expect(propShown({ rule: 'vendor', h: 0.2, slot: 0 }, 3, 22)).toBe(false);
   });
-  it('banners hang on campus lamps only, about half of them', () => {
-    expect(bannerLamp(-150, 500, 1) || bannerLamp(-150, 500, 2) || bannerLamp(-150, 500, 3)).toBe(false);
-    const n = Array.from({ length: 400 }, (_, i) => bannerLamp(0, 0, i)).filter(Boolean).length;
-    expect(n).toBeGreaterThan(150);
-    expect(n).toBeLessThan(290);
+  it('banners hang on street masts of the shopping streets, about half of them, not on campus lanterns as a rule', () => {
+    expect([0, 1, 2, 3].some((i) => bannerLamp(-150, 500, i, false))).toBe(false);
+    expect([0, 1, 2, 3].some((i) => bannerLamp(0, 0, i, true))).toBe(false);
+    const n = Array.from({ length: 400 }, (_, i) => bannerLamp(-150, 500, i, true)).filter(Boolean).length;
+    expect(n).toBeGreaterThan(160);
+    expect(n).toBeLessThan(280);
   });
+
   it('vendor and banner models exist', () => {
     const m = propModels();
     for (const k of ['vendorA', 'vendorB', 'banner'] as const) expect(m[k].getAttribute('position').count).toBeGreaterThan(30);

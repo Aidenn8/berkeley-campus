@@ -18,10 +18,11 @@
  */
 import type { Traffic } from '../../data/types';
 import type { RoadCyclists } from '../types';
-import { buildLaneGraph, lanePoint, parkingRuns, projectOnLine, type Lane, type LaneGraph, type ParkingRun } from '../lanes';
+import { buildLaneGraph, lanePoint, PARK_SLOT, parkingRuns, projectOnLine, type Lane, type LaneGraph, type ParkingRun } from '../lanes';
 import { planSignals, Signals } from '../signals';
 import { sphereInCone, type ViewCone } from '../../world/cull';
-import { BUS_WHITE, busLevel, MIX, PAINTS, pickWeighted, rng, SPECS, trafficLevel, type VehicleKind, type VehicleSpec } from './specs';
+import { BusService, type Trip } from './service';
+import { BUS_WHITE, MIX, PAINTS, pickWeighted, rng, SPECS, trafficLevel, type VehicleKind, type VehicleSpec } from './specs';
 
 /** Simulation sub-step (s): long frames are split so following stays stable. */
 const MAX_STEP = 1 / 30;
@@ -36,6 +37,10 @@ const YELLOW_DECEL = 3.2;
 /** Lookahead for leaders and obstacles (m). */
 const LOOKAHEAD = 90;
 const PLAN_LEN = 5;
+/** Two paths out of one lane are clear of each other where they are this far apart (m). */
+const PART = 2.4;
+/** A vehicle this far off its lane's middle (m) is still in the way of the lane it comes from. */
+const ASIDE = 1;
 /** A road cyclist's half width plus room to spare (m), added to a vehicle's half width. */
 const CYCLIST_HALF = 0.55;
 /** Front bumper to a road cyclist's centre when standing behind one (m). */
@@ -59,6 +64,8 @@ export interface BusState {
   cyclic: boolean;
   /** Route plan cursor: leg of the last edge lane in the plan. */
   planLeg: number;
+  /** The trip of the timetable it drives; null: none (round again on a circular line, waiting for the next departure). */
+  trip: Trip | null;
 }
 
 export class Vehicle {
@@ -97,8 +104,11 @@ export class Vehicle {
   /** Waiting at a red light (not stuck). */
   atRed = false;
   wantLane = -1;
-  /** Lateral offset while changing lanes (m, + = right of travel), easing to 0. */
+  /** Lateral offset while changing lanes (m, + = right of travel), easing to 0, and the lane it comes from. */
   lat = 0;
+  latFrom = -1;
+  /** Room to the rear of one that turns off the same lane another way (m). */
+  sideRoom = Infinity;
   lcCool = 0;
   stuck = 0;
   /** Seconds the player has been blocking this vehicle. */
@@ -169,6 +179,8 @@ export interface SimOptions {
   populate?: boolean;
   /** Share of parking slots taken (0 = no parked cars). */
   parkedShare?: number;
+  /** Bays beside the streets with a car's middle x, z and yaw (Details.aisles). */
+  bays?: readonly (readonly [number, number, number])[];
   graph?: LaneGraph;
 }
 
@@ -211,12 +223,18 @@ export class VehicleSim {
   private lastPlayer: { x: number; z: number } | null = null;
   private refill = true;
   private readonly tmp: Sample = { x: 0, y: 0, z: 0, dx: 0, dz: 0 };
+  /** Where paths out of one lane part (partsAt), and the gap aside() found. */
+  private readonly parts = new Map<number, number>();
+  private asideGap = Infinity;
   /** Player (-1) and road cyclists near the vehicle being stepped. */
   private readonly nearOthers = new Int32Array(65);
   private readonly tmp2: Sample = { x: 0, y: 0, z: 0, dx: 0, dz: 0 };
   private readonly lp = { x: 0, z: 0, dx: 0, dz: 0 };
   /** Route legs as lane lists: per route, per leg, the edge lanes of that leg's direction. */
   private readonly routeLegs: number[][][];
+  /** Metres along each route where each leg starts. */
+  private readonly routeAlong: number[][];
+  private readonly service: BusService;
 
   constructor(traffic: Traffic, opts: SimOptions = {}) {
     this.traffic = traffic;
@@ -243,7 +261,15 @@ export class VehicleSim {
       const el = this.graph.edgeLanes[e];
       return el ? (r.reversed[i] ? el.ba : el.ab) : [];
     }));
-    if ((opts.parkedShare ?? 0.72) > 0) this.placeParked(opts.parkedShare ?? 0.72, seed);
+    const total: number[] = [];
+    this.routeAlong = this.routeLegs.map((legs) => {
+      let at = 0;
+      const out = legs.map((l) => { const a = at; at += l.length ? this.graph.lanes[l[0]].length : 0; return a; });
+      total.push(at);
+      return out;
+    });
+    this.service = new BusService(traffic.busRoutes, total, rng(seed * 31 + 7));
+    if ((opts.parkedShare ?? 0.72) > 0) this.placeParked(opts.parkedShare ?? 0.72, seed, opts.bays ?? []);
   }
 
   // -------------------------------------------------------------------------------------------------------
@@ -281,7 +307,7 @@ export class VehicleSim {
   }
 
   /** Puts a bus on route r at leg `leg`, front at s on the leg's kerb lane. */
-  addBus(route: number, leg: number, s: number, articulated = false): Vehicle | null {
+  addBus(route: number, leg: number, s: number, articulated = false, on = this.routeLegs[route]?.[leg]?.[0]): Vehicle | null {
     const lanes = this.routeLegs[route]?.[leg];
     if (!lanes || lanes.length === 0) return null;
     const r = this.traffic.busRoutes[route];
@@ -290,7 +316,7 @@ export class VehicleSim {
     const endNode = r.reversed[r.edges.length - 1] ? lastEdge.a : lastEdge.b;
     const veh = new Vehicle();
     veh.bus = {
-      route, leg, next: 0, dwell: 0, stop: -1, stopS: 0, off: false, log: [], cyclic: startNode === endNode, planLeg: leg,
+      route, leg, next: 0, dwell: 0, stop: -1, stopS: 0, off: false, log: [], cyclic: startNode === endNode, planLeg: leg, trip: null,
     };
     // Next stop: the first in driving order on this leg ahead of s, or on a later leg.
     const lane = this.graph.lanes[lanes[0]];
@@ -309,7 +335,7 @@ export class VehicleSim {
     veh.spec = SPECS[veh.kind];
     veh.seed = this.rand();
     veh.paint = BUS_WHITE;
-    veh.lane = lanes[0];
+    veh.lane = on;
     veh.s = s;
     veh.v0f = 1;
     veh.T = 1.6;
@@ -321,7 +347,9 @@ export class VehicleSim {
     return veh;
   }
 
-  removeVehicle(v: Vehicle): void {
+  /** `later`: its trip goes on out of sight, and may come back. */
+  removeVehicle(v: Vehicle, later = false): void {
+    if (v.bus?.trip) { v.bus.trip.onRoad = false; v.bus.trip.done = !later; v.bus.trip = null; }
     const list = this.onLane[v.lane];
     const i = list.indexOf(v);
     if (i >= 0) list.splice(i, 1);
@@ -405,29 +433,36 @@ export class VehicleSim {
       acc = Math.min(acc, this.idm(veh, v0, gap, veh.v - ld.v));
     } else {
       let d = toEnd;
-      let found = false;
       for (let k = 0; k < veh.plan.length && d < LOOKAHEAD; k++) {
         const L = veh.plan[k];
         const ll = this.onLane[L];
         if (ll.length) {
           const ld = ll[ll.length - 1];
           acc = Math.min(acc, this.idm(veh, v0, d + ld.s - ld.spec.length, veh.v - ld.v));
-          found = true;
           break;
         }
         d += lanes[L].length;
       }
-      // Vehicles that just turned off this lane another way, with their rear still in the lane mouth.
-      if (lane.kind === 'edge') {
-        for (const t of lane.next) {
-          if (found && t === veh.plan[0]) continue;
-          const ll = this.onLane[t];
-          if (!ll.length) continue;
-          const ld = ll[ll.length - 1];
-          const rear = ld.s - ld.spec.length;
-          if (rear < 0) acc = Math.min(acc, this.idm(veh, v0, toEnd + rear, veh.v - ld.v * 0.5));
+    }
+    // One half way between two lanes counts in both of them.
+    if (lane.kind === 'edge') {
+      for (const id of [lane.id - 1, lane.id + 1]) {
+        const l = lanes[id];
+        if (!l || l.edge !== lane.edge || l.dir !== lane.dir) continue;
+        const me = veh.latFrom === id && Math.abs(veh.lat) > ASIDE;
+        for (const u of this.onLane[id]) {
+          if (!me && !(u.latFrom === lane.id && Math.abs(u.lat) > ASIDE)) continue;
+          const gap = u.s - u.spec.length - veh.s;
+          if (gap > -1.5 && gap < LOOKAHEAD) acc = Math.min(acc, this.idm(veh, v0, gap, veh.v - u.v));
         }
       }
+    }
+    // Vehicles that turn off the same lane another way, until their rear is out of this one's way.
+    veh.sideRoom = Infinity;
+    const aside = idx === 0 || lane.kind === 'turn' ? this.aside(veh) : null;
+    if (aside) {
+      veh.sideRoom = this.asideGap - 0.3;
+      acc = Math.min(acc, this.idm(veh, v0, this.asideGap, veh.v - aside.v));
     }
 
     // Junction ahead: the first vehicle in the lane decides, and so does one right behind a leader that has
@@ -516,6 +551,45 @@ export class VehicleSim {
     }
   }
 
+  /** Arc length along turn `b` up to which a vehicle there is in the way of one in turn `a`, both from the same lane. */
+  private partsAt(a: number, b: number): number {
+    const key = a * this.graph.lanes.length + b;
+    let s = this.parts.get(key);
+    if (s === undefined) {
+      const A = this.graph.lanes[a], B = this.graph.lanes[b];
+      for (s = 0; s < B.length; s += 0.5) {
+        this.sampleLane(b, s, this.tmp);
+        if (Math.abs(projectOnLine(A.pts, A.cum, this.tmp.x, this.tmp.z).d) > PART) break;
+      }
+      this.parts.set(key, s);
+    }
+    return s;
+  }
+
+  /** The nearest vehicle that turns off the same lane another way and is still in this one's way; the gap to its rear in asideGap. */
+  private aside(veh: Vehicle): Vehicle | null {
+    const lanes = this.graph.lanes, lane = lanes[veh.lane], turning = lane.kind === 'turn';
+    const turn = turning ? veh.lane : veh.plan[0];
+    if (turn === undefined || lanes[turn].kind !== 'turn') return null;
+    const toFork = turning ? -veh.s : lane.length - veh.s;
+    if (toFork > LOOKAHEAD) return null;
+    let best: Vehicle | null = null;
+    this.asideGap = Infinity;
+    for (const t of lanes[lanes[turn].from].next) {
+      if (t === turn) continue;
+      const len = lanes[t].length;
+      for (const on of [t, lanes[t].to]) {
+        for (const u of this.onLane[on]) {
+          if (u === veh || (on !== t && (u.hist[0] !== t || u.s > u.spec.length))) continue;
+          const front = on === t ? u.s : len + u.s, rear = front - u.spec.length;
+          if ((turning && (front <= veh.s || veh.s > this.partsAt(t, turn))) || rear >= this.partsAt(turn, t)) continue;
+          if (toFork + rear < this.asideGap) { this.asideGap = toFork + rear; best = u; }
+        }
+      }
+    }
+    return best;
+  }
+
   /** Position on the vehicle's path `d` metres ahead of its front (negative: behind). */
   private ahead(veh: Vehicle, d: number, out: Sample): Sample {
     const lanes = this.graph.lanes;
@@ -583,6 +657,8 @@ export class VehicleSim {
     const turn = veh.plan[0];
     if (turn === undefined || this.graph.lanes[turn].kind !== 'turn') { this.unregister(veh); return Infinity; }
     if (veh.committed) return Infinity;
+    // A bus about to stop, or with its doors open, has no claim on the junction yet.
+    if (veh.bus && (veh.bus.dwell > 0 || (veh.bus.stop >= 0 && veh.bus.stopS > veh.s + 0.5))) { this.unregister(veh); return toEnd; }
     const reach = Math.max(30, (veh.v * veh.v) / 3 + 15);
     if (toEnd > reach) { this.unregister(veh); return Infinity; }
     const node = lane.toNode;
@@ -721,6 +797,9 @@ export class VehicleSim {
       return false;
     }
     veh.roomWait = 0;
+    // The one before it turned off another way and waits with its tail still here.
+    const tail = this.aside(veh);
+    if (tail && tail.v < 2 && this.asideGap < toEnd + 12) return false;
     const m = j.turns.length;
     const li = g.turnLocal[turn];
     for (let k = 0; k < m; k++) {
@@ -811,6 +890,7 @@ export class VehicleSim {
         d += lanes[veh.plan[k]].length;
       }
     }
+    room = Math.min(room, veh.sideRoom);
     if (ds > room) { ds = Math.max(0, room); v = Math.min(v, ds / h); }
     veh.v = v;
     veh.s += ds;
@@ -921,7 +1001,9 @@ export class VehicleSim {
 
   private tryLaneChange(veh: Vehicle, cur: Lane): void {
     const lanes = this.graph.lanes;
-    const target = lanes[veh.wantLane];
+    // One lane at a time.
+    const goal = lanes[veh.wantLane], step = Math.sign(goal.index - cur.index);
+    const target = Math.abs(goal.index - cur.index) < 2 ? goal : [lanes[cur.id - 1], lanes[cur.id + 1]].find((l) => l && l.edge === cur.edge && l.dir === cur.dir && l.index === cur.index + step) ?? goal;
     const toEnd = cur.length - veh.s;
     if (toEnd < 8 || veh.s < veh.spec.length) return;
     const s2 = veh.s * (target.length / cur.length);
@@ -935,6 +1017,12 @@ export class VehicleSim {
     const gapA = ahead ? ahead.s - ahead.spec.length - s2 : Infinity;
     const gapB = behind ? s2 - veh.spec.length - behind.s : Infinity;
     if (gapA < Math.max(3, veh.v * 0.7) || gapB < Math.max(4, (behind?.v ?? 0) * 1.0 + 2)) { veh.lcCool = 0.4; return; }
+    // Somebody who is just leaving that lane, or crossing into the one beyond, is not out of it yet.
+    for (const id of [target.id - 1, target.id + 1]) {
+      const l = lanes[id];
+      if (!l || l.edge !== target.edge || l.dir !== target.dir || l === cur) continue;
+      for (const u of this.onLane[id]) if (Math.abs(u.lat) > ASIDE && u.s - u.spec.length < s2 + 3 && u.s > s2 - veh.spec.length - 3) { veh.lcCool = 0.4; return; }
+    }
     // Move across: keep the drawn position, then ease into the new lane.
     this.sampleLane(veh.lane, veh.s, this.tmp);
     const p = projectOnLine(target.pts, target.cum, this.tmp.x, this.tmp.z);
@@ -945,8 +1033,9 @@ export class VehicleSim {
     veh.s = s2;
     this.insertOnLane(veh, target.id);
     veh.lat = p.d;
+    veh.latFrom = cur.id;
     veh.lcCool = 3;
-    veh.wantLane = -1;
+    veh.wantLane = goal === target ? -1 : goal.id;
     if (veh.plan[0] !== undefined && lanes[veh.plan[0]].from !== veh.lane) veh.wantLane = lanes[veh.plan[0]].from;
   }
 
@@ -973,6 +1062,7 @@ export class VehicleSim {
         const n = r.edges.length;
         const nl = b.leg + 1 < n ? b.leg + 1 : b.cyclic ? 0 : -1;
         if (nl >= 0 && r.edges[nl] === e) b.leg = nl; else b.off = true;
+        if ((b.off || nl === 0) && b.trip) { b.trip.onRoad = false; b.trip.done = true; b.trip = null; }
       }
       this.findStop(veh);
     }
@@ -989,9 +1079,10 @@ export class VehicleSim {
     const lane = this.graph.lanes[veh.lane];
     if (st.edge !== lane.edge || r.edges[b.leg] !== st.edge) return;
     const p = projectOnLine(lane.pts, lane.cum, st.x, st.z);
-    // The front stops a little past the stop pole.
+    // The front stops a little past the stop pole, but clear of the junction's stop line.
+    const end = Math.max(lane.length - 3.5, lane.length / 2);
     b.stop = r.stops[b.next];
-    b.stopS = Math.max(Math.min(lane.length - 1, veh.spec.length + 1), Math.min(lane.length - 1, p.s + 3));
+    b.stopS = Math.max(Math.min(end, veh.spec.length + 1), Math.min(end, p.s + 3));
     // Serve it from the kerb lane.
     const el = this.graph.edgeLanes[lane.edge];
     const kerb = (lane.dir === 1 ? el.ab : el.ba)[0];
@@ -1042,6 +1133,15 @@ export class VehicleSim {
     }
   }
 
+  /** Can a bus on this lane of this leg follow its route on? On a short link between junctions there is no room to change lanes. */
+  private staysOn(b: Pick<BusState, 'route' | 'cyclic'>, leg: number, lane: number, depth = 3): boolean {
+    const g = this.graph, n = this.traffic.busRoutes[b.route].edges.length;
+    const next = leg + 1 < n ? leg + 1 : b.cyclic ? 0 : -1;
+    if (next < 0 || depth === 0 || g.lanes[lane].length > 60 || g.lanes[lane].approach < 0) return true;
+    const want = this.routeLegs[b.route][next];
+    return g.approaches[g.lanes[lane].approach].turns.some((t) => g.lanes[t].from === lane && want.includes(g.lanes[t].to) && this.staysOn(b, next, g.lanes[t].to, depth - 1));
+  }
+
   /** Picks the turn at the end of edge lane L (any lane of its approach unless `fromLaneOnly`). */
   private chooseTurn(veh: Vehicle, L: Lane, fromLaneOnly: boolean, before = -1): number {
     const g = this.graph;
@@ -1081,7 +1181,7 @@ export class VehicleSim {
         for (const t of opts) {
           const tl = g.lanes[t];
           if (!want.includes(tl.to)) continue;
-          const score = -g.lanes[tl.to].index * 2 - (tl.from === L.id ? 0 : 1) - g.lanes[tl.from].index;
+          const score = -g.lanes[tl.to].index * 2 - (tl.from === L.id ? 0 : 1) - g.lanes[tl.from].index - (this.staysOn(b, nextLeg, tl.to) ? 0 : 100);
           if (score > bestScore) { bestScore = score; best = t; }
         }
         if (best >= 0) { b.planLeg = nextLeg; return best; }
@@ -1189,10 +1289,10 @@ export class VehicleSim {
         if (v.stuck > 120 && v.blocked <= 0 && d > 150) { this.removeVehicle(v); this.stats.stuckRemoved++; excess--; }
         continue;
       }
-      if (d > R + 60 || (v.bus?.off && d > 150)) { this.removeVehicle(v); excess--; continue; }
+      if (d > R + 60 || (v.bus?.off && d > 70)) { this.removeVehicle(v, true); excess--; continue; }
       // Stuck: a jam at a junction clears sooner than a long queue.
       const jammed = (v.reg >= 0 && !v.atRed) || this.graph.lanes[v.lane].kind === 'turn';
-      if (v.stuck > (jammed ? 45 : 90) && v.blocked <= 0) { this.removeVehicle(v); this.stats.stuckRemoved++; excess--; continue; }
+      if (v.stuck > (v.bus ? 150 : jammed ? 45 : 90) && v.blocked <= 0) { this.removeVehicle(v); this.stats.stuckRemoved++; excess--; continue; }
       if (excess > 2 && !v.bus && d > 140) { this.removeVehicle(v); excess--; }
     }
     // Spawn.
@@ -1242,6 +1342,7 @@ export class VehicleSim {
     for (const u2 of this.onLane[li]) {
       if (u2.s + 10 > s - spec.length && u2.s - u2.spec.length - 10 < s) return false;
     }
+    if (!this.roomAt(li, s, spec.length)) return false;
     // Not right before a busy junction.
     if (L.length - s < 25 && this.onLane[li].length > 0) return false;
     // Speed: what the gap ahead allows.
@@ -1256,68 +1357,99 @@ export class VehicleSim {
     return true;
   }
 
+  /** Whether nobody's body is where a new vehicle would stand: the tail of one that turns off, one that cuts the corner. */
+  private roomAt(lane: number, s: number, length: number): boolean {
+    this.sampleLane(lane, s, this.tmp);
+    const { x, z } = this.tmp;
+    const near = this.vehicles.filter((v) => Math.hypot(v.x - x, v.z - z) < length + v.spec.length + 6);
+    for (let d = -6; near.length && d <= length + 1; d += 2) {
+      this.sampleLane(lane, Math.max(0, s - d), this.tmp);
+      for (const v of near) {
+        for (let e = 0; e <= v.spec.length + 1; e += 2) {
+          const p = this.behind(v, e, this.tmp2);
+          if (Math.hypot(p.x - this.tmp.x, p.z - this.tmp.z) < 2.8) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Puts a bus on the road for each trip of the timetable that is due near the player, out of sight. */
   private spawnBuses(inp: StepInput, px: number, pz: number, refill: boolean): void {
-    const level = busLevel(inp.hours);
-    const R = this.radius;
+    const sv = this.service, R = this.radius;
+    const jump = sv.update(this.clock, inp.hours, Math.min(1, Math.max(0, inp.density) + 0.3));
+    if (jump) for (const v of this.vehicles) if (v.bus) v.bus.trip = null;
     this.traffic.busRoutes.forEach((r, ri) => {
-      let have = 0;
-      for (const v of this.vehicles) if (v.bus && v.bus.route === ri && !v.bus.off) have++;
-      // Route length within reach.
-      const legs: number[] = [];
-      let len = 0;
-      r.edges.forEach((_e, i) => {
-        const lanes = this.routeLegs[ri][i];
-        if (!lanes.length) return;
-        const L = this.graph.lanes[lanes[0]];
-        const k = (L.cum.length >> 1) * 2;
-        if (Math.hypot(L.pts[k] - px, L.pts[k + 1] - pz) < R) { legs.push(i); len += L.length; }
-      });
-      if (!legs.length) return;
-      const want = Math.round(level * Math.min(3, Math.max(1, len / 1100)) * Math.min(1, inp.density + 0.3));
-      if (have >= want) return;
-      for (let tries = 0; tries < (refill ? 12 : 2); tries++) {
-        const leg = legs[Math.floor(this.rand() * legs.length)];
-        const L = this.graph.lanes[this.routeLegs[ri][leg][0]];
+      const along = this.routeAlong[ri];
+      for (const t of sv.trips[ri]) {
+        if (t.onRoad || t.done) continue;
+        const at = sv.place(t, this.clock);
+        // A bus of the line without a trip takes it over: one that came round again, or one from before a jump of the clock.
+        let free: Vehicle | null = null, best = Infinity;
+        for (const v of this.vehicles) {
+          const b = v.bus;
+          if (!b || b.route !== ri || b.off || b.trip) continue;
+          const d = Math.abs(along[b.leg] + v.s - at);
+          if (d < best) { best = d; free = v; }
+        }
+        if (free) { free.bus!.trip = t; t.onRoad = true; continue; }
+        let leg = 0;
+        while (leg + 1 < r.edges.length && along[leg + 1] <= at) leg++;
+        const lanes = this.routeLegs[ri][leg];
+        if (!lanes.length) continue;
+        const L = this.graph.lanes[lanes.find((l) => this.staysOn({ route: ri, cyclic: false }, leg, l)) ?? lanes[0]];
         const art = hashRoute(r.ref) < 0.35;
         const spec = SPECS[art ? 'bus18' : 'bus'];
         if (L.length < spec.length + 8) continue;
-        const s = spec.length + 1 + this.rand() * (L.length - spec.length - 7);
+        const s = Math.min(L.length - 6, Math.max(spec.length + 1, at - along[leg]));
         this.sampleLane(L.id, s, this.tmp);
         const d = Math.hypot(this.tmp.x - px, this.tmp.z - pz);
+        if (d > R) continue;
         if (!refill && (d < 90 || (this.inView(inp.view, this.tmp.x, this.tmp.y, this.tmp.z, spec.length) && d < 0.85 * R))) continue;
         if (refill && d < 30) continue;
-        let free = true;
-        for (const u of this.onLane[L.id]) if (u.s + 12 > s - spec.length && u.s - u.spec.length - 12 < s) free = false;
-        if (!free) continue;
-        const b = this.addBus(ri, leg, s, art);
-        if (b) { b.v = L.speed * 0.6; this.stats.spawned++; }
-        break;
+        let clear = true;
+        for (const u of this.onLane[L.id]) if (u.s + 12 > s - spec.length && u.s - u.spec.length - 12 < s) clear = false;
+        if (!clear || !this.roomAt(L.id, s, spec.length)) continue;
+        const v = this.addBus(ri, leg, s, art, L.id);
+        if (v) { v.v = L.speed * 0.6; v.bus!.trip = t; t.onRoad = true; this.stats.spawned++; }
       }
     });
+    // Out of service: no trip to drive, and none to wait for.
+    for (const v of this.vehicles) if (v.bus && !v.bus.trip && !v.bus.off && (jump || !v.bus.cyclic || !sv.running(v.bus.route))) v.bus.off = true;
   }
 
   // -------------------------------------------------------------------------------------------------------
   // Parked cars
 
-  private placeParked(share: number, seed: number): void {
+  private placeParked(share: number, seed: number, bays: NonNullable<SimOptions['bays']>): void {
     const runs = parkingRunsCache(this.traffic, this.graph);
+    const cells = new Map<number, ParkedCar[]>();
+    /** Whether a car stands in one that is parked already (slots of two kerbs at a bend or a corner, a bay beside the kerb). */
+    const taken = (c: ParkedCar) => {
+      const i = Math.floor(c.x / 16), j = Math.floor(c.z / 16);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const o of cells.get(cellKey(i + a, j + b)) ?? []) if (carsTouch(c, o, 0.15)) return true;
+      const k = cellKey(i, j), l = cells.get(k);
+      if (l) l.push(c); else cells.set(k, [c]);
+      return false;
+    };
+    const park = (r: () => number, at: { x: number; z: number; yaw: number }, slack: number) => {
+      const kind = pickWeighted([['sedan', 0.34], ['suv', 0.3], ['hatch', 0.2], ['pickup', 0.08], ['van', 0.08]] as [VehicleKind, number][], r());
+      const spec = SPECS[kind];
+      // Not quite centred in the slot, a little off the kerb line.
+      const fx = -Math.sin(at.yaw), fz = -Math.cos(at.yaw);
+      const jitter = (r() - 0.5) * Math.min(slack, Math.max(0, PARK_SLOT - spec.length - 0.3));
+      const x = at.x + fx * jitter, z = at.z + fz * jitter;
+      const half = spec.wheelbase / 2;
+      const yf = this.heightAt(x + fx * half, z + fz * half), yr = this.heightAt(x - fx * half, z - fz * half);
+      const paintU = r();
+      const paint = kind === 'van' && paintU < 0.5 ? 0xf1f1ee : pickWeighted(PAINTS, r());
+      const car: ParkedCar = { kind, paint, x, y: (yf + yr) / 2, z, yaw: at.yaw + (r() - 0.5) * 0.03, pitch: Math.atan2(yf - yr, spec.wheelbase) };
+      if (!taken(car)) this.parked.push(car);
+    };
     const r = rng(seed * 31 + 5);
-    for (const run of runs) {
-      for (const slot of run.slots) {
-        if (r() > share) continue;
-        const kind = pickWeighted([['sedan', 0.34], ['suv', 0.3], ['hatch', 0.2], ['pickup', 0.08], ['van', 0.08]] as [VehicleKind, number][], r());
-        const spec = SPECS[kind];
-        // Not quite centred in the slot, a little off the kerb line.
-        const fx = -Math.sin(slot.yaw), fz = -Math.cos(slot.yaw);
-        const jitter = (r() - 0.5) * 1.2;
-        const x = slot.x + fx * jitter, z = slot.z + fz * jitter;
-        const half = spec.wheelbase / 2;
-        const yf = this.heightAt(x + fx * half, z + fz * half), yr = this.heightAt(x - fx * half, z - fz * half);
-        const paintU = r();
-        const paint = kind === 'van' && paintU < 0.5 ? 0xf1f1ee : pickWeighted(PAINTS, r());
-        this.parked.push({ kind, paint, x, y: (yf + yr) / 2, z, yaw: slot.yaw + (r() - 0.5) * 0.03, pitch: Math.atan2(yf - yr, spec.wheelbase) });
-      }
-    }
+    for (const run of runs) for (const slot of run.slots) if (r() <= share) park(r, slot, 1.2);
+    const b = rng(seed * 37 + 9); // (its own numbers: the cars along the kerbs stay the same)
+    for (const [x, z, yaw] of bays) if (b() <= share) park(b, { x, z, yaw }, 0.3);
   }
 
   // -------------------------------------------------------------------------------------------------------
@@ -1400,6 +1532,21 @@ export class VehicleSim {
     }
     return out;
   }
+}
+
+type Body = Pick<ParkedCar, 'kind' | 'x' | 'z' | 'yaw'>;
+/** Whether two vehicles, seen from above, come closer than `gap` metres (two rectangles, by their four axes). */
+export function carsTouch(a: Body, b: Body, gap = 0): boolean {
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const reach = (c: Body, ux: number, uz: number) => {
+    const { length, width } = SPECS[c.kind], cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
+    return (Math.abs(sy * ux + cy * uz) * length + Math.abs(cy * ux - sy * uz) * width) / 2;
+  };
+  for (const c of [a, b]) for (const t of [c.yaw, c.yaw + Math.PI / 2]) {
+    const ux = Math.cos(t), uz = -Math.sin(t);
+    if (Math.abs(dx * ux + dz * uz) > reach(a, ux, uz) + reach(b, ux, uz) + gap) return false;
+  }
+  return true;
 }
 
 function wrapAngle(a: number): number {

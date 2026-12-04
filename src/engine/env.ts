@@ -227,6 +227,9 @@ export const FAR_SHADOW_TO = `		#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SH
 		RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 		#endif`;
 
+/** How far ahead of the player the near shadow box is centred, as a share of its side: it reaches ~0.8 of it ahead, 0.2 behind. */
+export const NEAR_SHADOW_AHEAD = 0.3;
+
 let farPatched = false;
 /** Installs the far-cascade lookup in three's lights chunk. Returns false if the chunk didn't match (three changed). */
 export function patchFarShadowChunk(): boolean {
@@ -292,7 +295,7 @@ export function farShadowStale(last: { x: number; z: number; dx: number; dy: num
 /**
  * A shadow map target like the one three makes for PCF shadows (a depth texture read with hardware comparison),
  * but with a one-byte colour attachment instead of RGBA8: the colour is never read, yet three's own target makes
- * the GPU clear and store 4 bytes per texel every pass (64 MB a frame for the 4096 near map on high). Three keeps
+ * the GPU clear and store 4 bytes per texel every pass (38 MB a frame for the 3072 near map on high). Three keeps
  * a map it finds already set, so this one is used as is.
  */
 export function makeShadowTarget(size: number, name: string): THREE.WebGLRenderTarget {
@@ -373,6 +376,7 @@ export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number
   farSun.shadow.autoUpdate = false;
   scene.add(farSun, farSun.target);
   const farLast = { x: Infinity, z: Infinity, dx: 0, dy: 0, dz: 0 };
+  const nearFocus = new THREE.Vector3();
   const farFocus = new THREE.Vector3();
   const hemi = new THREE.HemisphereLight(0xa8c6f0, 0x88785e, 1.5);
   hemi.name = 'sky light';
@@ -528,16 +532,18 @@ export function createEnv(scene: THREE.Scene, origin: { lat: number; lon: number
     fog.near = 30;
     fog.far = pal.fogFar;
 
-    // Shadow box follows the focus point, snapped to shadow-map texels so edges don't shimmer.
+    // The shadow box lies ahead of the focus point (what's behind the camera needs no shadows), snapped to shadow-map
+    // texels so edges don't shimmer.
     if (tier && tier.shadows) {
       const ext = tier.shadowExtent;
+      nearFocus.set(focus.x + fwd.x * ext * NEAR_SHADOW_AHEAD, focus.y, focus.z + fwd.z * ext * NEAR_SHADOW_AHEAD);
       const texel = ext / tier.shadowMapSize;
       right.crossVectors(Y, lightDir);
       if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
       right.normalize();
       up2.crossVectors(lightDir, right);
-      const cx = focus.dot(right), cy = focus.dot(up2);
-      centre.copy(focus)
+      const cx = nearFocus.dot(right), cy = nearFocus.dot(up2);
+      centre.copy(nearFocus)
         .addScaledVector(right, Math.round(cx / texel) * texel - cx)
         .addScaledVector(up2, Math.round(cy / texel) * texel - cy);
       sun.target.position.copy(centre);

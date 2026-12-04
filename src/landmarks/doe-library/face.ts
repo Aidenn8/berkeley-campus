@@ -58,66 +58,6 @@ export class Face {
   }
 }
 
-/** A beam along a sloped line in the facade plane (for raking cornices): cross-section below the line. */
-export function rakingBeam(b: Bucket, f: Face, s0: number, y0: number, s1: number, y1: number, below: number, d0: number, d1: number, color: number) {
-  const P = (s: number, y: number, d: number) => f.p(s, y, d);
-  const a0 = P(s0, y0, d0), a1 = P(s1, y1, d0), b0 = P(s0, y0 - below, d0), b1 = P(s1, y1 - below, d0);
-  const c0 = P(s0, y0, d1), c1 = P(s1, y1, d1), e0 = P(s0, y0 - below, d1), e1 = P(s1, y1 - below, d1);
-  // front (outside, d0), top, soffit; winding depends on the direction of travel
-  if (s1 > s0) {
-    b.quad(b1, b0, a0, a1, color);
-    b.quad(a1, a0, c0, c1, color);
-    b.quad(b1, e1, e0, b0, color);
-  } else {
-    b.quad(b0, b1, a1, a0, color);
-    b.quad(a0, a1, c1, c0, color);
-    b.quad(b0, e0, e1, b1, color);
-  }
-}
-
-/** Fluted column shaft (flat-shaded flutes), base and Corinthian-ish capital; returns nothing, fills buckets. */
-export function corinthianColumn(
-  b: Bucket, m: THREE.Matrix4, h: { base: number; shaft: number; cap: number }, r: number, tone: { shaft: number; cap: number; base: number },
-) {
-  // base: square plinth + torus
-  const plinth = r * 2.5;
-  b.geom(new THREE.BoxGeometry(plinth, h.base * 0.45, plinth), new THREE.Matrix4().multiplyMatrices(m, M.at(0, h.base * 0.225, 0)), tone.base, true);
-  b.geom(lathe([[r * 1.22, 0], [r * 1.25, h.base * 0.2], [r * 1.12, h.base * 0.38], [r * 1.05, h.base * 0.55]], 10),
-    new THREE.Matrix4().multiplyMatrices(m, M.at(0, h.base * 0.45, 0)), tone.base, false);
-  // shaft with 24 flutes: alternate radii on a 48-sided prism
-  const seg = 48;
-  const shaft = new THREE.CylinderGeometry(r * 0.86, r, h.shaft, seg, 1, true);
-  const P = shaft.getAttribute('position');
-  for (let i = 0; i < P.count; i++) {
-    const x = P.getX(i), z = P.getZ(i);
-    const a = Math.atan2(z, x);
-    const k = Math.round(((a + Math.PI) / (2 * Math.PI)) * seg) % 2 === 0 ? 1 : 0.93;
-    P.setX(i, x * k);
-    P.setZ(i, z * k);
-  }
-  b.geom(shaft, new THREE.Matrix4().multiplyMatrices(m, M.at(0, h.base + h.shaft / 2, 0)), tone.shaft, true);
-  // capital: bell + two rows of leaves + volutes + abacus
-  const y0 = h.base + h.shaft;
-  b.geom(lathe([[r * 0.88, 0], [r * 0.95, h.cap * 0.35], [r * 1.1, h.cap * 0.7], [r * 1.25, h.cap * 0.8]], 10),
-    new THREE.Matrix4().multiplyMatrices(m, M.at(0, y0, 0)), tone.cap, false);
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const row = i % 2;
-    const leafH = h.cap * (row ? 0.55 : 0.38);
-    const rr = r * (row ? 0.98 : 0.95);
-    const g = new THREE.ConeGeometry(r * 0.32, leafH, 3, 1, true);
-    const lm = new THREE.Matrix4().multiplyMatrices(m, M.at(Math.cos(a) * rr, y0 + leafH / 2 + (row ? h.cap * 0.18 : 0), Math.sin(a) * rr, -a));
-    b.geom(g, lm, tone.cap, true);
-  }
-  const ab = r * 2.7;
-  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-    // corner volutes, turned to face out of the corner
-    b.geom(new THREE.BoxGeometry(r * 0.5, h.cap * 0.32, r * 0.3), new THREE.Matrix4().multiplyMatrices(m,
-      M.at(sx * ab * 0.36, y0 + h.cap * 0.66, sz * ab * 0.36, -Math.atan2(sz, sx) + Math.PI / 2)), tone.cap, true);
-  }
-  b.geom(new THREE.BoxGeometry(ab, h.cap * 0.2, ab), new THREE.Matrix4().multiplyMatrices(m, M.at(0, y0 + h.cap * 0.9, 0)), tone.cap, true);
-}
-
 /** Lathe baluster of height h, footprint w. */
 export function baluster(b: Bucket, m: THREE.Matrix4, h: number, w: number, color: number, seg = 5) {
   const r = w / 2;

@@ -1,40 +1,41 @@
 import { describe, expect, it } from 'vitest';
-import { findBuilding } from '../registry';
+import { checkHall, colliderTop } from '../halls/check';
+import { hasRealData, walkableHeight } from '../wheeler-hall/testkit';
+import { LAWN, PLAZA_Y } from './bowl';
 import greek from './index';
-import { buildWith, realWorld, walkHeight } from '../memorial-stadium/testkit';
+import { W2 } from './stage';
 
-// Orchestra centre and stage frame (see index.ts).
-const O = [306.1, -179.3];
-const V = [0.789, -0.6145];
+/** World point at an angle from the axis (degrees, positive to the south-east) and a distance from the middle of the orchestra. */
+const at = (a: number, r: number) => W2(Math.sin((a * Math.PI) / 180) * r, Math.cos((a * Math.PI) / 180) * r);
 
-describe('greek-theatre on the real world data', () => {
-  it('replaces nothing it cannot find', async () => {
-    const w = await realWorld();
-    for (const k of greek.replaces) expect(findBuilding(w, k)).toBeGreaterThanOrEqual(0);
+describe('greek-theatre', () => {
+  it('has a lawn of nine kerbs that rise to the wall', () => {
+    expect(LAWN.r + LAWN.n * LAWN.dr).toBeCloseTo(LAWN.wall, 1);
+    expect(LAWN.y + LAWN.n * LAWN.dy).toBeLessThan(PLAZA_Y);
   });
 
-  it('builds within budget, on the OSM outline, with colliders and walkable seats', async () => {
-    const w = await realWorld();
-    const b = await buildWith(greek, w);
-    process.stderr.write(`greek-theatre: ${b.triangles} triangles, ${b.visible.length} meshes, ${b.colliders.length} colliders\n`);
-    expect(b.hasNaN).toBe(false);
-    expect(b.triangles).toBeLessThanOrEqual(40000);
-    expect(b.visible.length).toBeLessThanOrEqual(12);
-    expect(b.colliders.length).toBeGreaterThan(0);
-    // Centred on the OSM theatre outline (place polygon centre), base at the orchestra floor.
-    const place = w.places.find((p) => p.id === 'greek-theatre')!;
-    const cx = (b.box.min.x + b.box.max.x) / 2, cz = (b.box.min.z + b.box.max.z) / 2;
-    expect(Math.hypot(cx - place.center[0], cz - place.center[1])).toBeLessThan(15);
-    const orchestra = w.heightAt(O[0], O[1]);
-    expect(Math.abs(b.box.min.y - orchestra)).toBeLessThan(2.5); // backstage ground sits a little lower
-    // Seats: a point 30 m up the axis is on the 19 rows (lidar 128.2 m), never under the ground.
-    const x = O[0] + V[0] * 30, z = O[1] + V[1] * 30;
-    const y = walkHeight(b.walkables, x, z)!;
-    expect(y).toBeGreaterThan(127.4);
-    expect(y).toBeLessThan(129.4);
-    expect(y).toBeGreaterThan(w.heightAt(x, z));
-    // Stage deck is walkable at the lidar stage height (122.8 m).
-    const stage = b.colliders.find((c) => c.kind === 'prism' && c.walkableTop && Math.abs(c.yMax - 122.9) < 0.2);
-    expect(stage).toBeTruthy();
+  it.skipIf(!hasRealData)('stands within budget, and one can walk from the orchestra over the lawn to the plaza', async () => {
+    const b = await checkHall(greek, [], { near: 22500, mid: 7500, far: 3000, draws: 3, shifted: 4 });
+    const y = (a: number, r: number) => walkableHeight(b.walkables, ...at(a, r));
+    // Seats at the lidar heights (128.2 m half way up, 132.8 m on the walk), then the lawn and the plaza.
+    expect(Math.abs(y(0, 30)! - 128.2)).toBeLessThan(1);
+    expect(Math.abs(y(40, 41)! - 132.8)).toBeLessThan(0.3);
+    for (const a of [-16, -8, 8, 16]) {
+      const r0 = Math.abs(a) === 16 ? 40 : 44.5; // from the walk one gets up by the two flights only
+      let last = y(a, r0)!;
+      for (let r = r0 + 0.5; r < 59.6; r += 0.5) {
+        const h = y(a, r);
+        expect(h, `lawn at ${a} degrees, ${r} m`).not.toBeNull();
+        expect(h! - last, `step at ${a} degrees, ${r} m`).toBeLessThan(0.75);
+        last = h!;
+      }
+      expect(Math.abs(y(a, 62)! - PLAZA_Y)).toBeLessThan(0.1);
+    }
+    // The wall at the top stops you, the steps through it do not.
+    expect(colliderTop(b.colliders, ...at(8, LAWN.wall + 0.15))).toBeGreaterThan(PLAZA_Y + 0.9);
+    expect(colliderTop(b.colliders, ...at(16, LAWN.wall + 0.15)) ?? -Infinity).toBeLessThan(PLAZA_Y);
+    // The stage deck at its lidar height, and the ways in past both ends of the stage wall are open.
+    expect(colliderTop(b.colliders, ...W2(0, -13))).toBeCloseTo(122.8, 0);
+    for (const s of [-1, 1]) for (let v = -24; v < -8; v += 2) expect(colliderTop(b.colliders, ...W2(s * 25.6, v)) ?? -Infinity, `way in at u ${s * 25.6}, v ${v}`).toBeLessThan(124);
   });
 });

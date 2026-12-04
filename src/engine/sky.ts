@@ -177,6 +177,8 @@ void main() {
   col = gmix(col, uGlow, clamp(near, 0.0, 0.9) * uSunVis);
   float halo = 0.28 * pow(cs, 40.0) + 1.3 * pow(cs, 1100.0);
 
+  vec3 air = col; // the lit air, without what is behind it
+
   // Stars (turn with the sidereal angle). A city sky: a few hundred, lost in the skyglow low down.
   if (uStars > 0.001) {
     vec3 sd = uStarRot * v;
@@ -200,7 +202,8 @@ void main() {
       float lit = smoothstep(-0.06, 0.14, dot(n, s));
       float maria = 0.78 + 0.22 * vnoise(q * 2.3 + 4.0) - 0.1 * smoothstep(0.55, 0.7, vnoise(q * 1.3 + 9.0));
       vec3 mc = uMoonColor * (lit * maria + 0.035);
-      col = mix(col, mc, disc * uMoonVis);
+      // The air in front of the moon is as bright as beside it: by day the moon is paler than the sky, never darker.
+      col = mix(col, air + mc, disc * uMoonVis);
     }
   }
   col += uMoonColor * uMoonVis * (0.06 * pow(max(md, 0.0), 300.0) + 0.02 * pow(max(md, 0.0), 30.0));

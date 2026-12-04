@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAT, PART, ROOF, type Building, type World } from '../data/types';
-import { classify, footprintRects, houseStyle, institutional, maxRect, obbAxis, porchFor, roofChunks, roofRects, runAt, type HousePlan } from './houses';
+import { classify, footprintRects, housePieces, houseStyle, institutional, maxRect, obbAxis, porchFor, roofChunks, roofRects, runAt, styleFromYear, type HousePlan } from './houses';
 import { BAND, buildingPieces, extractWalls, facadeParams, SegmentGrid, STRIDE, type WallRun } from './buildingDetail';
 import { buildingSeed } from './shellFilter';
 import type { MeshChunk } from '../data/types';
@@ -111,6 +111,44 @@ describe('residential classification', () => {
   });
 });
 
+describe('house types', () => {
+  const styles = (o: Partial<Building>) => {
+    const n: Record<string, number> = {};
+    for (let i = 0; i < 300; i++) { const { style } = houseStyle(building({ id: `h${i * 31}`, index: i, ...o }), 'house'); n[style] = (n[style] ?? 0) + 1; }
+    return (k: string) => (n[k] ?? 0) / 300;
+  };
+
+  it('follow the year built, where it is known', () => {
+    const share = (year: number, style: string) => { let n = 0; for (let q = 0; q < 1; q += 0.01) if (styleFromYear(year, false, q) === style) n++; return n / 100; };
+    expect(share(1889, 'victorian')).toBeGreaterThan(0.7);
+    expect(share(1899, 'revival')).toBeGreaterThan(0.25);
+    expect(share(1910, 'shingle') + share(1910, 'craftsman')).toBeGreaterThan(0.6);
+    expect(share(1928, 'stucco')).toBeGreaterThan(0.5);
+    expect(share(1928, 'tudor')).toBeGreaterThan(0.1);
+    expect(share(1928, 'victorian')).toBe(0);
+    expect(styleFromYear(1926, true, 0.95)).toBe('stucco');
+    expect(styles({ year: 1890 })('victorian')).toBeGreaterThan(0.7);
+    expect(styles({ year: 1929 })('victorian')).toBe(0);
+  });
+
+  it('follow the form of the roof: boxes under hipped roofs are mostly Colonial Revival, plaster under a steep gable half-timbered', () => {
+    const hip = styles({ roof: ROOF.hipped }), gable = styles({ roof: ROOF.gabled });
+    expect(hip('revival')).toBeGreaterThan(0.2);
+    expect(hip('revival')).toBeGreaterThan(gable('revival') * 3);
+    expect(gable('tudor')).toBeGreaterThan(0.01);
+    expect(hip('tudor')).toBe(0);
+    for (const q of [hip, gable]) for (const k of ['shingle', 'craftsman', 'victorian', 'revival', 'stucco', 'tudor']) expect(q(k)).toBeLessThan(0.6);
+  });
+
+  it('are what photos show, where a source says', () => {
+    const b = building({ house: 'tudor', year: 1890, name: 'Some House', mat: MAT.wood });
+    expect(classify(b)).toBe('house');
+    expect(houseStyle(b, 'house').style).toBe('tudor');
+    expect(classify(building({ flats: 'dingbat', name: 'Some Flats' }))).toBe('apartment');
+    expect(classify(building({ flats: 'dingbat', landmark: 'x' }))).toBeNull();
+  });
+});
+
 describe('house roofs', () => {
   it('builds roofs facing up, soffits facing down and gable walls, for the planned buildings only', () => {
     const b = building();
@@ -137,6 +175,27 @@ describe('house roofs', () => {
     for (let v = 0; v < n; v++) { maxY = Math.max(maxY, c.position[v * 3 + 1]); minX = Math.min(minX, c.position[v * 3]); }
     expect(maxY).toBeCloseTo(b.eave + plan.roofs[0].rise, 3);
     expect(minX).toBeLessThan(200 - 0.4);
+  });
+
+  it('hangs the timbers under the gable on the roof, not on the bay in front of it', () => {
+    const b = building({ footprint: [[200, 800], [208, 800], [208, 812], [206, 812], [206, 813], [202, 813], [202, 812], [200, 812]], mat: MAT.wood });
+    const plan: HousePlan = {
+      bid: 0, kind: 'house', style: 'craftsman', wall: 0xc9b98a, trim: 0x8a3a2a, roof: 0x5a5a5a, mat: MAT.wood,
+      roofs: [{ cx: 204, cz: 806, ax: 0, az: 1, hl: 6, hw: 4, hip: false, rise: 2.8, extA: 0, extB: 0 }],
+      slope: 0.7, overhang: 0.6, porch: null, bay: false, chimney: false, balconies: false, tails: true,
+    };
+    const runs = extractWalls([b], bakeWalls(b)).runs.get(0)!;
+    const ends: number[] = [];
+    housePieces(plan, { b, p: facadeParams(b, 0.4), wall: [0.6, 0.5, 0.4], parapet: 0, house: plan }, runs, [], {
+      box: (_band, r, _u, v0, _v1, _w, o0, o1) => {
+        const wall = (r.x0 - 204) * r.nx + (r.z0 - 806) * r.nz; // from the middle of the house
+        if (Math.abs(r.nz) > 0.9 && v0 > 5) ends.push(wall + o0, wall + o1);
+      },
+      raw: () => {}, layers: [], heightAt: () => b.base,
+    });
+    expect(ends.length).toBeGreaterThanOrEqual(12);
+    expect(Math.min(...ends)).toBeGreaterThan(5.9);
+    expect(Math.max(...ends)).toBeLessThan(6.6);
   });
 
   it('finds the wall run a porch door point lies on', () => {

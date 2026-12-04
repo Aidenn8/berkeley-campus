@@ -6,7 +6,7 @@ export interface TierSettings {
   dprCap: number;
   shadows: boolean;
   shadowMapSize: number;
-  /** Side of the square shadow box around the player, metres. */
+  /** Side of the square shadow box ahead of the player, metres. */
   shadowExtent: number;
   /** Post chain (bloom + grade + vignette). Off on low: the scene renders straight to the canvas. */
   post: boolean;
@@ -33,7 +33,7 @@ export interface TierSettings {
 export const TIERS: Record<Quality, TierSettings> = {
   low: { dprCap: 1, shadows: false, shadowMapSize: 0, shadowExtent: 0, post: false, bloomScale: 0, msaa: 0, cloudOctaves: 3, ao: false, farShadowMapSize: 0, farShadowExtent: 0 },
   medium: { dprCap: 1.5, shadows: true, shadowMapSize: 2048, shadowExtent: 130, post: true, bloomScale: 0.5, msaa: 2, cloudOctaves: 4, ao: false, farShadowMapSize: 0, farShadowExtent: 0 },
-  high: { dprCap: 2, shadows: true, shadowMapSize: 4096, shadowExtent: 180, post: true, bloomScale: 1, msaa: 2, cloudOctaves: 5, ao: true, farShadowMapSize: 2048, farShadowExtent: 1800 },
+  high: { dprCap: 2, shadows: true, shadowMapSize: 3072, shadowExtent: 135, post: true, bloomScale: 1, msaa: 2, cloudOctaves: 5, ao: true, farShadowMapSize: 2048, farShadowExtent: 1800 },
 };
 
 /** Device pixel ratio to render at for a tier: low 1, medium ≤ 1.5, high min(2, dpr). */

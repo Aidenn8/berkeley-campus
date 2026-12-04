@@ -1,13 +1,15 @@
 /**
  * Grass tufts: small instanced clumps of blades on lawns, and taller paler straw tufts on the dry hills, within
  * ~25 m of the camera (medium/high tiers), so the ground has real depth at player height. Placement is a world-anchored jittered grid (stable as the camera
- * moves, no swimming), kept only where the baked ground map is lawn green; tufts shrink away toward the edge of
- * the radius, so nothing pops. Colour follows the ground map, light follows the ground (sun, shadows, lamp
+ * moves, no swimming), kept only where the baked surface is grass (src/world/surface.ts); tufts shrink away toward
+ * the edge of the radius, so nothing pops. Colour follows the ground, light follows the ground (sun, shadows, lamp
  * pools at night).
  */
 import * as THREE from 'three';
 import type { GroundTile } from '../data/types';
 import { hash1 } from './glsl';
+import { surfaceAt, SURFACE, SURFACE_COLORS, type SurfaceId } from './surface';
+import { GROUND_RENDER_ORDER } from './terrain';
 import type { SharedUniforms } from './uniforms';
 
 /** Grid cell (m): one candidate tuft per cell. */
@@ -15,14 +17,15 @@ export const TUFT_CELL = 0.3;
 /** Tufts are drawn out to this distance (m); they shrink to nothing over the last few metres. */
 export const TUFT_RADIUS = 20;
 
-/** sRGB bytes → is this ground-map texel a lawn (clearly green)? */
-export function isLawnTexel(r: number, g: number, b: number): boolean {
-  return g - Math.max(r, b) > 24 && g > 90;
-}
-
-/** sRGB bytes → is this ground-map texel woodland floor or creek bank (olive, dark; palette woodland/creekBank)? */
-export function isWoodTexel(r: number, g: number, b: number): boolean {
-  return Math.abs(r - 90) < 14 && Math.abs(g - 103) < 14 && Math.abs(b - 61) < 12 && g > r && g > b;
+/** How a surface grows: mown lawn, long dry grass, sparse clumps under trees and on banks, or nothing. */
+export type Growth = 'lawn' | 'dry' | 'wood' | null;
+export function growthOn(c: SurfaceId | null | undefined): Growth {
+  switch (c) {
+    case SURFACE.lawn: case SURFACE.field: return 'lawn';
+    case SURFACE.dry: case SURFACE.scrub: return 'dry';
+    case SURFACE.woodland: case SURFACE.creekBank: case SURFACE.yard: return 'wood';
+    default: return null;
+  }
 }
 
 /** Smooth value noise in [0, 1] (world-anchored), for clumping. */
@@ -49,11 +52,6 @@ export function tuftDensity(x: number, z: number, edge: number, shade: number): 
   d = Math.max(d, 0.15) * (1 - bare * 0.9);
   d = d * 1.05 + 0.6 * edge + 0.35 * shade;
   return Math.max(0, Math.min(1, d));
-}
-
-/** sRGB bytes → is this ground-map texel golden dry grass (the hills; not dirt paths or pale paving)? */
-export function isDryTexel(r: number, g: number, b: number): boolean {
-  return r - b > 85 && r > 150 && g <= r && b < 140;
 }
 
 /**
@@ -93,14 +91,14 @@ function tuftGeometry(): THREE.BufferGeometry {
     const w = 0.011 + 0.008 * hash1(b * 7 + 5);
     // Blade cross direction (perpendicular to the lean).
     const px = -Math.sin(a) * w, pz = Math.cos(a) * w;
-    const base = 0.78 + 0.12 * hash1(b * 7 + 6);
+    const base = 0.94 + 0.12 * hash1(b * 7 + 6);
     pos.push(bx - px, 0, bz - pz, bx + px, 0, bz + pz, tx, h, tz);
     for (let v = 0; v < 3; v++) {
       const top = v === 2 ? 1 : 0;
-      const k = top ? 1.12 : base;
+      const k = top ? 1.14 : base;
       col.push(k, k, k);
       // Normals lean up so tufts shade like the lawn they stand on, not like walls.
-      nor.push(Math.cos(a) * 0.3, 1, Math.sin(a) * 0.3);
+      nor.push(Math.cos(a) * 0.12, 1, Math.sin(a) * 0.12);
       tip.push(top);
     }
   }
@@ -153,64 +151,6 @@ const FRAG_EMIT = /* glsl */ `
 }
 `;
 
-interface DecodedTile { tile: GroundTile; data: Uint8ClampedArray; w: number; h: number; used: number }
-
-/** Decodes ground-map tiles on demand (a few at a time), for lawn tests near the camera. */
-function tileCache(tiles: readonly GroundTile[], keep = 4) {
-  const ready = new Map<GroundTile, DecodedTile>();
-  const loading = new Set<GroundTile>();
-  const failed = new Set<GroundTile>();
-  let clock = 0;
-  async function load(tile: GroundTile) {
-    loading.add(tile);
-    try {
-      const res = await fetch(tile.url);
-      const bmp = await createImageBitmap(await res.blob());
-      const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
-      const ctx = c.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
-      if (ctx) {
-        ctx.drawImage(bmp, 0, 0);
-        ready.set(tile, { tile, data: ctx.getImageData(0, 0, bmp.width, bmp.height).data, w: bmp.width, h: bmp.height, used: ++clock });
-        if (ready.size > keep) {
-          let old: DecodedTile | null = null;
-          for (const d of ready.values()) if (!old || d.used < old.used) old = d;
-          if (old) ready.delete(old.tile);
-        }
-      }
-      bmp.close();
-    } catch (err) { failed.add(tile); console.warn('grass: ground tile failed', tile.url, err); }
-    loading.delete(tile);
-  }
-  return {
-    /** Tiles overlapping the square around (x, z); starts loading missing ones. True when all are ready. */
-    want(x: number, z: number, r: number): boolean {
-      let all = true;
-      for (const t of tiles) {
-        if (x + r < t.x0 || x - r > t.x1 || z + r < t.z0 || z - r > t.z1) continue;
-        const d = ready.get(t);
-        if (d) { d.used = ++clock; continue; }
-        if (failed.has(t)) continue;
-        all = false;
-        if (!loading.has(t) && typeof createImageBitmap === 'function') void load(t);
-      }
-      return all;
-    },
-    /** sRGB bytes at (x, z), or null. */
-    at(x: number, z: number, out: [number, number, number]): [number, number, number] | null {
-      for (const d of ready.values()) {
-        const t = d.tile;
-        if (x < t.x0 || x >= t.x1 || z < t.z0 || z >= t.z1) continue;
-        const i = Math.min(d.w - 1, Math.floor(((x - t.x0) / (t.x1 - t.x0)) * d.w));
-        const j = Math.min(d.h - 1, Math.floor(((z - t.z0) / (t.z1 - t.z0)) * d.h));
-        const k = (j * d.w + i) * 4;
-        out[0] = d.data[k]; out[1] = d.data[k + 1]; out[2] = d.data[k + 2];
-        return out;
-      }
-      return null;
-    },
-  };
-}
-
 export interface GrassView {
   mesh: THREE.InstancedMesh;
   update(camera: THREE.Camera, enabled: boolean, force?: boolean): void;
@@ -225,6 +165,8 @@ export function createGrass(tiles: readonly GroundTile[], shared: SharedUniforms
   const geo = tuftGeometry();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
   mat.name = 'grass tufts';
+  // Left out of the depth buffer (and drawn last): the ambient occlusion pass would paint every blade near black.
+  mat.depthWrite = false;
   mat.onBeforeCompile = (s) => {
     s.uniforms.uTimeG = shared.env.uTime;
     s.uniforms.uWindG = shared.env.uWind;
@@ -235,16 +177,19 @@ export function createGrass(tiles: readonly GroundTile[], shared: SharedUniforms
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\n${VERT_PARS}`)
       .replace('#include <begin_vertex>', VERT)
-      .replace('#include <project_vertex>', VERT_END);
+      .replace('#include <project_vertex>', VERT_END)
+      // A blade is as sunlit as the lawn it stands in: look the shadow up a little above it, clear of the ground's own.
+      .replace('#include <shadowmap_vertex>', '#ifdef USE_SHADOWMAP\n  worldPosition.y += 0.2;\n#endif\n#include <shadowmap_vertex>');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG_PARS}`)
-      // Both faces shade with the blade's up-leaning normal (no dark undersides).
-      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  normal *= faceDirection;')
+      // Both faces shade like the ground they stand on (no dark undersides).
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);')
       .replace('#include <emissivemap_fragment>', FRAG_EMIT);
   };
-  mat.customProgramCacheKey = () => 'grass-tufts-v3';
+  mat.customProgramCacheKey = () => 'grass-tufts-v6';
   const mesh = new THREE.InstancedMesh(geo, mat, MAX_TUFTS);
   mesh.name = 'grass tufts';
+  mesh.renderOrder = GROUND_RENDER_ORDER + 2;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_TUFTS * 3), 3);
   mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -254,68 +199,66 @@ export function createGrass(tiles: readonly GroundTile[], shared: SharedUniforms
   mesh.count = 0;
   mesh.visible = false;
 
-  const cache = tileCache(tiles);
+  const at = (x: number, z: number) => surfaceAt(tiles, x, z);
   const camPos = new THREE.Vector3();
   const last = new THREE.Vector3(Infinity, 0, 0);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
   const Y = new THREE.Vector3(0, 1, 0);
-  const rgb: [number, number, number] = [0, 0, 0];
-  const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const base = {
+    lawn: new THREE.Color(SURFACE_COLORS.lawn), dry: new THREE.Color(SURFACE_COLORS.dry), wood: new THREE.Color(0x46552c),
+  };
+  const col = new THREE.Color();
   let pendingTiles = false;
 
   function rebuild() {
     const arr = mesh.instanceMatrix.array as Float32Array;
     const carr = mesh.instanceColor!.array as Float32Array;
     let n = 0;
-    const rgb2: [number, number, number] = [0, 0, 0];
+    let waiting = false;
     /** Fraction of four neighbours ~0.6 m away that are not lawn: the lawn's edge. */
     const edgeAt = (x: number, z: number) => {
       let e = 0;
-      for (const [dx, dz] of [[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]]) {
-        const q = cache.at(x + dx, z + dz, rgb2);
-        if (q && !isLawnTexel(q[0], q[1], q[2])) e++;
-      }
+      for (const [dx, dz] of [[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]]) if (growthOn(at(x + dx, z + dz)) !== 'lawn') e++;
       return e / 4;
     };
     const tilt = new THREE.Euler();
     const qt = new THREE.Quaternion();
     for (const c of tuftCandidates(camPos.x, camPos.z, TUFT_RADIUS, TUFT_CELL, 1)) {
       if (n >= MAX_TUFTS) break;
-      const px = cache.at(c.x, c.z, rgb);
-      if (!px) continue;
-      const lawn = isLawnTexel(px[0], px[1], px[2]);
-      // Dry hills: taller, wider straw tufts (knee-high wild oats and fescue), a little sparser.
-      const dry = !lawn && isDryTexel(px[0], px[1], px[2]);
-      // Woodland floor and creek banks: sparse dark clumps (ferns, ivy runners, grass in the shade).
-      const wood = !lawn && !dry && isWoodTexel(px[0], px[1], px[2]);
-      if (!lawn && !dry && !wood) continue;
-      // Shade from the bake (ground under canopy is darker): lawn texels well under the open-lawn brightness.
-      const lum = 0.3 * px[0] + 0.55 * px[1] + 0.15 * px[2];
-      const shade = lawn ? Math.max(0, Math.min(1, (150 - lum) / 40)) : 0;
+      const here = at(c.x, c.z);
+      if (here === undefined) waiting = true;
+      // Lawn; on the dry hills taller, wider straw tufts (knee-high wild oats and fescue), a little sparser; under
+      // trees and on banks sparse dark clumps (ferns, ivy runners, grass in the shade).
+      const growth = growthOn(here);
+      if (!growth) continue;
+      const lawn = growth === 'lawn', dry = growth === 'dry', wood = growth === 'wood';
       const edge = lawn ? edgeAt(c.x, c.z) : 0;
-      const dens = tuftDensity(c.x, c.z, edge, shade) * (lawn ? 1 : dry ? 0.7 : 0.45);
+      const dens = tuftDensity(c.x, c.z, edge, 0) * (here === SURFACE.field ? 0.5 : lawn ? 0.8 : dry ? 0.7 : 0.45);
       if (c.k > dens) continue;
       if (exclude(c.x, c.z)) continue;
+      // The tall clumps of beds and banks keep their leaves off the paving beside them.
+      if (wood && [[0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].some(([dx, dz]) => !growthOn(at(c.x + dx, c.z + dz)) || exclude(c.x + dx, c.z + dz))) continue;
       // Clump-correlated height and tint: neighbours in a clump look alike, clumps differ.
       const cl = valueNoise(c.x * 0.9, c.z * 0.9, 71);
       const tint = valueNoise(c.x * 0.45, c.z * 0.45, 97);
       q.setFromAxisAngle(Y, c.h * Math.PI * 2);
       tilt.set((hash1((c.x * 1000) | 0) - 0.5) * 0.5, 0, (hash1((c.z * 1000) | 0) - 0.5) * 0.5);
       q.multiply(qt.setFromEuler(tilt));
-      const s = (0.6 + 0.5 * c.k / Math.max(dens, 0.05)) * (0.8 + 0.5 * cl) * (1 + 0.35 * edge + 0.25 * shade);
-      const w = dry ? s * 1.15 : wood ? s * 1.3 : s, hgt = dry ? s * (1.6 + 1.6 * c.h) : wood ? s * (1.4 + 1.2 * c.h) : s * (0.65 + 0.7 * c.h) * (0.75 + 0.5 * cl);
+      const s = (0.6 + 0.5 * c.k / Math.max(dens, 0.05)) * (0.8 + 0.5 * cl) * (1 + 0.35 * edge);
+      const w = dry ? s * 1.15 : wood ? s * 1.3 : s, hgt = dry ? s * (1.6 + 1.6 * c.h) : wood ? s * (1.4 + 1.2 * c.h) : s * (0.5 + 0.55 * c.h) * (0.75 + 0.5 * cl);
       m4.compose(p.set(c.x, heightAt(c.x, c.z) - 0.02, c.z), q, sc.set(w * (0.8 + 0.4 * c.h), hgt, w));
       m4.toArray(arr, n * 16);
-      // The ground's own colour (as the ground shader darkens it), varied per clump (yellower or bluer, lighter
-      // or darker) and a little per tuft; straw is paler, woodland clumps a deeper green.
+      // The ground's own colour, varied per clump (yellower or bluer, lighter or darker) and a little per tuft.
       const v = (0.82 + 0.3 * cl) * (0.94 + 0.12 * c.h);
       const warm = (tint - 0.5) * 0.3;
-      const k = dry ? [1.0, 0.92, 0.74] : wood ? [0.62, 0.82, 0.5] : [0.66 * (1 + warm), 0.64, 0.62 * (1 - warm)];
-      carr[n * 3] = lin(px[0]) * k[0] * v;
-      carr[n * 3 + 1] = lin(px[1]) * k[1] * v;
-      carr[n * 3 + 2] = lin(px[2]) * k[2] * v;
+      col.copy(base[growth]);
+      if (lawn) col.lerp(base.dry, 0.3 * Math.max(0, tint - 0.45)).multiplyScalar(0.86);
+      carr[n * 3] = col.r * (1 + warm) * v;
+      carr[n * 3 + 1] = col.g * v;
+      carr[n * 3 + 2] = col.b * (1 - warm) * v;
       n++;
     }
+    pendingTiles = waiting;
     mesh.count = n;
     mesh.instanceMatrix.clearUpdateRanges();
     mesh.instanceMatrix.addUpdateRange(0, n * 16);
@@ -335,7 +278,6 @@ export function createGrass(tiles: readonly GroundTile[], shared: SharedUniforms
       if (!on) { last.set(Infinity, 0, 0); return; }
       const moved = (camPos.x - last.x) ** 2 + (camPos.z - last.z) ** 2;
       if (!force && !pendingTiles && moved < 2.5 * 2.5) return;
-      pendingTiles = !cache.want(camPos.x, camPos.z, TUFT_RADIUS);
       last.copy(camPos);
       rebuild();
       mesh.visible = mesh.count > 0;

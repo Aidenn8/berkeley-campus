@@ -10,7 +10,9 @@ import { createEngine } from '../src/engine';
 import type { Quality } from '../src/engine/types';
 import type { World } from '../src/data/types';
 import { makeStubWorld } from '../src/data/stub';
+import { dataBase } from '../src/data/base';
 import { loadWorld } from '../src/data/load';
+import { digCreekBeds } from '../src/world/creekBed';
 import { buildWorld } from '../src/world';
 import { createSharedMaterials } from '../src/landmarks/materials';
 import { createSharedUniforms } from '../src/world/uniforms';
@@ -57,7 +59,8 @@ async function character(): Promise<CharacterRig | null> {
 
 async function main() {
   const stub = params.has('stub');
-  const world: World = stub ? makeStubWorld() : await loadWorld(new URL('/data/', location.href).href, (f) => { $('stats').textContent = `loading ${(f * 100) | 0}%`; });
+  const world: World = stub ? makeStubWorld() : await loadWorld(dataBase('/data/'), (f) => { $('stats').textContent = `loading ${(f * 100) | 0}%`; });
+  digCreekBeds(world);
   if (!world.traffic) throw new Error('This world has no traffic data (walking graph) yet.');
   const registry = params.has('lm') && !stub ? await import('../src/landmarks/registry') : null;
   registry?.markReplaced(world);

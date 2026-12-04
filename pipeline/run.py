@@ -14,23 +14,34 @@ import time
 from pathlib import Path
 
 import numpy as np
-import shapely
+from shapely.geometry import Point
+from shapely.ops import unary_union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bake import config  # noqa: E402
+from bake import changes as C  # noqa: E402
+from bake import imagery, kerbs, lamps, roads, streetside, wires  # noqa: E402
 from bake.buildings import MAT, collect, load_styles, measure, rectangularity, style  # noqa: E402
 from bake.features import box_polygon, campus_area, creeks, path_lines, ponds, street_points  # noqa: E402
 from bake.grids import core_bounds, core_grid  # noqa: E402
+from bake.massing import alter, newer, shape_all  # noqa: E402
 from bake.groundmap import render as render_ground  # noqa: E402
-from bake.osm import OSM, fetch_osm, polygons_of  # noqa: E402
+from bake.osm import OSM, fetch_osm  # noqa: E402
 from bake.origin import make_frame  # noqa: E402
+from bake.surfaces import ID, PAVED, walk_on_paving  # noqa: E402
 from bake.places import resolve as resolve_places  # noqa: E402
 from bake.world import write_world  # noqa: E402
 from bake.shells import bake_all  # noqa: E402
-from bake.terrain import build_dtm, build_outer, core_dem, outer_grid, survey  # noqa: E402
+from bake.colours import RoofPhoto, load_kits, paint_roofs, paint_walls, resolve_looks  # noqa: E402
+from bake.grades import regrade  # noqa: E402
+from bake.lots import assign_types, load_parcels, load_years, soft_addresses  # noqa: E402
+from bake.levels import Levels  # noqa: E402
+from bake.terrain import build_dtm, build_outer, close_shafts, core_dem, outer_grid, survey  # noqa: E402
 from bake import trees as T  # noqa: E402
-from bake.traffic import bake_traffic  # noqa: E402
+from bake.canopy import vegetation  # noqa: E402
+from bake.zones import Survey  # noqa: E402
+from bake.traffic import bake_traffic, blocks  # noqa: E402
 from bake.shops import bake_shops  # noqa: E402
 
 T0 = time.time()
@@ -66,21 +77,36 @@ def main():
     sv = survey(frame, grid, dem, [b.poly for b in buildings], log=lambda m: log(m))
     report["lidar"] = sv["info"]
     fine = sv["fine"]
-    dtm = build_dtm(sv["gsum"], sv["gcnt"], 0.0)
+    # Raised decks and the steps to them: part of `dtm`, but not of the height grid the game draws (levels.ground).
+    bare = close_shafts(build_dtm(sv["gsum"], sv["gcnt"], 0.0), sv["dsm"], log=log)
+    levels = Levels(regrade(bare, grid), sv["dsm"], grid, [b.poly for b in buildings])
+    dtm = levels.stand
     report["dtm"] = {"min": r2(dtm.min()), "max": r2(dtm.max())}
+    report["levels"] = levels.report
     np.save(config.CACHE / "dtm.npy", dtm)
     np.savez(config.CACHE / "survey.npz", gsum=sv["gsum"], gcnt=sv["gcnt"], dsm=sv["dsm"])
     np.save(config.CACHE / "dem15_core.npy", dem)
 
     log("buildings")
     styles = load_styles()
+    changes = C.load(frame)
+    gone, renamed = C.gone(changes), C.names(changes)
+    new = {b.id: b for b in newer(changes, {b.id: b for b in buildings}, dtm, grid)}
     kept = []
     for b in buildings:
+        if b.id in gone:
+            if b.id in new:
+                kept.append(new[b.id])
+            continue
+        b.name = renamed.get(b.id, b.name)
         st = styles.get(b.id)
         if measure(b, dtm, grid, sv["dsm"], fine, sv["gcnt"], override=st):
             kept.append(b)
+    kept += [b for b in new.values() if all(b is not k for k in kept)]
     for i, b in enumerate(kept):
         b.index = i
+        if b.id in new:
+            continue
         st = style(b, styles)
         # curated roof shape steers the lidar result where the lidar fit is ambiguous
         if st and st.get("roof") == "flat" and b.roof != "flat":
@@ -93,10 +119,18 @@ def main():
             elif want in ("hipped", "pyramid", "mansard", "gabled") and f.get("hipSlope", 0) >= 0.3 \
                     and f.get("inHip", 0) >= 0.8 * f.get("inFlat", 1) and f["hipTop"] - f["hipEave"] >= 1.0:
                 b.roof, b.slope, b.top, b.eave = "hipped", f["hipSlope"], f["hipTop"], f["hipEave"]
+    altered = {o: c for c in changes if c.action == "alter" for o in c.osm}
+    for b in kept:
+        if b.id in altered:
+            alter(b, altered[b.id])
+    nd = imagery.ndvi(np.asarray(imagery.load(frame, grid)[0])).astype(np.float32).reshape(fine.nz, 2, fine.nx, 2).mean((1, 3))
+    report["zones"] = shape_all(kept, Survey(sv["dsm"], fine, dtm, grid, sv["gcnt"], nd), osm, cache=config.CACHE / "zones.pkl", log=log)
+    del nd
+    log(f"  {report['zones']}")
     chunks, tops = bake_all(kept, MAT, log=log)
     for b in kept:
         b.top = max(b.eave, tops.get(b.index, b.top))
-        if b.roof == "hipped" and b.poly.minimum_rotated_rectangle.area > 0:
+        if not b.zones and b.roof == "hipped" and b.poly.minimum_rotated_rectangle.area > 0:
             r = np.asarray(b.poly.minimum_rotated_rectangle.exterior.coords)[:4]
             a, c = np.linalg.norm(r[1] - r[0]), np.linalg.norm(r[2] - r[1])
             if max(a, c) / max(min(a, c), 1e-6) < 1.15 and b.poly.area / (a * c) > 0.9:
@@ -109,62 +143,43 @@ def main():
     }
     log(f"  {report['buildings']}")
 
-    log("trees")
-    chm = T.chm_grid(sv["dsm"], fine, dtm, grid)
-    bmask = np.zeros(grid.shape, bool)
-    from bake.buildings import cells_in
-    for b in kept:
-        iz, ix, _, _ = cells_in(b.poly.buffer(1.5), grid)
-        bmask[iz, ix] = True
+    log("roof colours and facades")
+    photo = RoofPhoto(frame, grid)
+    newer_ids = {o for c in changes if c.action != "rename" for o in c.osm} | set(new)  # not standing when the photo was flown
+    roof_tints = paint_roofs(chunks, kept, photo, styles, grid, dtm, fine, sv["dsm"], newer_ids, log=log)
+    C.tint_roofs(chunks, kept, changes, roof_tints)
+    walls = paint_walls(kept, photo, styles, newer_ids)
+    report["flats"] = assign_types(kept, load_parcels(frame), soft_addresses(), styles, newer_ids, log, load_years(frame))
+    looks = resolve_looks(kept, styles, load_kits(), changes)
+    report["looks"] = {"facades": len(looks), "wallsFromPhoto": walls, "buildings": sum(getattr(b, "look", None) is not None for b in kept),
+                       "roofsFromPhoto": sum(getattr(b, "roof_kind", None) is not None for b in kept)}
+
     plist = path_lines(osm, clip.buffer(150))
     pond_list = ponds(osm, clip, dtm, grid)
-    for p in pond_list:
-        iz, ix, _, _ = cells_in(p["poly"], grid)
-        bmask[iz, ix] = True
-    ix, iz, th, sm = T.find_trees(chm, grid, bmask)
-    rough = ndimage_std(chm, 5)[iz, ix]
-    keep = rough > 0.45  # flat-topped peaks are unmapped structures, not trees
-    ix, iz, th = ix[keep], iz[keep], th[keep]
-    tr = T.crown_radius(sm, ix, iz, th)
-    tr = T.limit_crowns(ix * grid.cell, iz * grid.cell, th, tr)
-    # tall, needle-thin peaks are poles, cranes or tower edges, not trees
-    keep = (tr >= 1.2) & (tr >= 0.06 * th)
-    ix, iz, th, tr = ix[keep], iz[keep], th[keep], tr[keep]
-    tx = grid.x0 + ix * grid.cell
-    tz = grid.z0 + iz * grid.cell
-    ty = dtm[iz, ix]
-    osm_trees = []
-    for ft in osm.points(lambda t: t.get("natural") == "tree"):
-        s = T.osm_tree_species(ft.tags)
-        if s is not None:
-            osm_trees.append((ft.geom.x, ft.geom.y, s))
-    grove = None
-    gpolys = []
-    for ft in osm.areas(lambda t: "eucalyptus" in (t.get("name", "") + t.get("genus", "") + t.get("species", "")).lower()
-                        or t.get("leaf_type") == "eucalyptus"):
-        gpolys += polygons_of(ft.geom)
-    if gpolys:
-        grove = shapely.union_all(gpolys)
-    else:
-        # Eucalyptus Grove (west end of campus, by the West Circle): use the curated place centre
-        pl = json.loads((config.PIPELINE / "places.json").read_text())["places"]
-        g = next((p for p in pl if p["id"] == "eucalyptus-grove"), None)
-        if g:
-            gx, gz = frame.lonlat_to_xz(*g["lonlat"])
-            grove = shapely.Point(float(gx), float(gz)).buffer(max(60.0, g.get("radius", 60)))
-    streets = shapely.union_all([p["line"] for p in plist if p["kind"] in ("road", "major")])
-    tsp = T.species(tx, tz, th, tr, ty, osm_trees, grove, hills_y=160.0, street_lines=streets)
-    inside = (tx >= bounds[0]) & (tx <= bounds[1]) & (tz >= bounds[2]) & (tz <= bounds[3])
-    tx, tz, ty, th, tr, tsp = tx[inside], tz[inside], ty[inside], th[inside], tr[inside], tsp[inside]
-    report["trees"] = {"count": int(len(tx)), "species": {k: int((tsp == v).sum()) for k, v in
-                       (("oak", 0), ("redwood", 1), ("eucalyptus", 2), ("palm", 3), ("plane", 4), ("pine", 5), ("broadleaf", 6))},
-                       "heightMedian": r2(np.median(th), 1), "heightMax": r2(th.max(), 1)}
-    log(f"  {report['trees']}")
+
+    log("streets")
+    graph = roads.build_graph(osm, bounds, kerbs=kerbs.load())
+    graph.report["kerbs"]["paths"] = kerbs.fit_paths(plist, graph)
+    bed = kerbs.roadbed(graph)
+    drawn = bed + kerbs.junctions(graph)  # with the corners of the junctions as the game rounds them
+    drawn += kerbs.islands(graph, drawn)[1]
+    streets = {"bed": drawn, "medians": streetside.medians(graph, bed, campus=campus_area(osm)), "aisles": streetside.aisles(osm, graph),
+               "arms": [e["line"] for e in streetside.load()["arms"]],
+               "wires": wires.sides(graph, sv["dsm"], dtm, grid, [b.poly for b in kept], [e["street"] for e in streetside.load()["underground"]])}
+    log(f"  {graph.report['kerbs']}; {len(streets['medians'])} medians, {len(streets['aisles'])} side aisles, "
+        f"{sum(e.line.length for e, w in zip(graph.edges, streets['wires']) if w) / 1000:.1f} km of streets with overhead wires")
 
     log("paths, points, creeks, ponds")
     campus = campus_area(osm)
-    pts = street_points(osm, clip, plist, campus)
-    report["points"] = {"lamps": len(pts["lamps"]), **pts["stats"], "benches": len(pts["benches"]),
+    pts = street_points(osm, clip, plist)
+    closed = unary_union([c.site.poly for c in changes if c.site is not None and c.site.fence])
+    guessed = []
+    pts["lamps"], lamp_stats = lamps.place(pts["lamps"], plist, campus, clip, sv["dsm"], levels.stand, grid, [b.poly for b in kept], closed, made=guessed)
+    pts["lamps"], off = kerbs.off_road(pts["lamps"], drawn + [a["area"] for a in streets["aisles"]])
+    lamp_stats.update({"backToTheKerb": off["back"], "inTheRoad": off["gone"]})
+    for k in ("benches", "bikeRacks", "fountains"):  # nothing stands behind the fences of a building site
+        pts[k] = [e for e in pts[k] if not closed.contains(Point(e["x"], e["z"]))]
+    report["points"] = {"lamps": len(pts["lamps"]), **lamp_stats, "benches": len(pts["benches"]),
                         "fountains": len(pts["fountains"]), "bikeRacks": len(pts["bikeRacks"])}
     creek_list = creeks(osm, clip.buffer(150))
 
@@ -173,9 +188,14 @@ def main():
     if gdir.exists():
         shutil.rmtree(gdir)
     preview = config.CACHE / "ground_preview.png"
-    tiles = render_ground(osm, plist, creek_list, pond_list, kept, bounds, mpp=0.5, tile_px=1024, outdir=gdir,
-                          log=lambda m: None, preview=str(preview), lidar={"isum": sv["isum"], "gcnt": sv["gcnt"],
-                          "chm": chm, "dtm": dtm, "grid": grid, "campus": campus})
+    surface = render_ground(osm, plist, creek_list, pond_list, kept, bounds, mpp=0.5, tile_px=1024, outdir=gdir,
+                            log=lambda m: None, preview=str(preview), changes=changes,
+                            lidar={"dtm": dtm, "dsm": sv["dsm"], "grid": grid, "campus": campus}, streets=streets)
+    tiles = surface["tiles"]
+    report["ground"] = surface["stats"]
+    pts["lamps"], report["points"]["lampsOffPaving"] = lamps.beside_paving(pts["lamps"], guessed, surface["labels"], surface["origin"], 0.5, [ID[k] for k in PAVED])
+    report["points"]["lamps"] = len(pts["lamps"])
+    log(f"  {surface['stats']}")
 
     log("outer DEM")
     og = outer_grid()
@@ -194,7 +214,7 @@ def main():
     log("traffic and street detail")
 
     def ground(x, z):
-        y = grid.sample(dtm, x, z)
+        y = levels.at(x, z)
         bad = ~np.isfinite(y)
         if bad.any():
             y[bad] = og.sample(outer, np.asarray(x, np.float64)[bad], np.asarray(z, np.float64)[bad])
@@ -202,17 +222,32 @@ def main():
 
     # skybridges and similar overhead structures don't block people walking underneath
     walk_blds = [{"index": b.index, "poly": b.poly, "name": b.name,
-                  "blocks": b.tags.get("building") not in ("bridge", "roof", "canopy")} for b in kept]
-    traffic, details, report["traffic"] = bake_traffic(osm, bounds, walk_blds, ground, campus=campus, log=log)
+                  "blocks": blocks(b.tags, [z.open or z.lo is not None for z in b.zones])} for b in kept]
+    barriers = levels.barriers()
+    traffic, details, report["traffic"] = bake_traffic(osm, bounds, walk_blds, ground, campus=campus, closed=barriers, graph=graph, streets=streets, log=log)
+
+    report["ground"]["walks"] = walk_on_paving(plist, traffic, [b["poly"] for b in walk_blds if b["blocks"]] + barriers, ground)
+    log(f"  {report['ground']['walks']}")
+    report["levels"]["pathsCut"] = levels.cut_paths(traffic)
+
+    # After the ground and the walks: those move paths to where the photo shows them, and trunks keep off all paths.
+    log("trees")
+    veg = vegetation(frame, grid, dtm, sv["info"], log=log)
+    tw = T.bake(osm, frame, grid, dsm=sv["dsm"], dtm=dtm, veg=veg, footprints=[b.poly for b in kept], plist=plist, pond_list=pond_list,
+                creek_list=creek_list, campus=campus, changes=changes, ground=(surface["labels"], surface["origin"]),
+                roadway=drawn + [a["area"] for a in streets["aisles"]], log=log)
+    report["trees"] = tw["report"]
+    log(f"  {report['trees']}")
 
     log("shops")
     shops, report["shops"] = bake_shops(osm, bounds, kept, plist, log=log)
 
     log("packs")
-    wr = write_world(out, frame=frame, bounds=bounds, grid=grid, dtm=dtm, og=og, outer=outer, tiles=tiles, kept=kept,
-                     chunks=chunks, tree_arrays=(tx, tz, ty, th, tr, tsp), pts=pts, creek_list=creek_list,
+    wr = write_world(out, frame=frame, bounds=bounds, grid=grid, dtm=levels.ground, og=og, outer=outer, tiles=tiles, kept=kept,
+                     chunks=chunks, tree_arrays=(tw["x"], tw["z"], tw["y"], tw["h"], tw["r"], tw["kind"]), under=tw["under"], pts=pts, creek_list=creek_list,
                      pond_list=pond_list, plist=plist, places=places, spawn=spawn, clip=clip, traffic=traffic,
-                     details=details, shops=shops)
+                     details=details, shops=shops, roof_tints=roof_tints, looks=looks,
+                     ground_detail={**{k: surface[k] for k in ("axes", "tint", "paint", "bays")}, "terraces": levels.draw()})
     sizes = wr["files"]
     report["shells"] = wr["shells"]
     report["files"] = sizes
@@ -222,14 +257,6 @@ def main():
     log(f"done: total {report['totalBytes'] / 1e6:.2f} MB")
     for k, v in sorted(sizes.items(), key=lambda kv: -kv[1])[:12]:
         log(f"  {k:28s} {v / 1024:9.1f} KB")
-
-
-def ndimage_std(a, size):
-    from scipy import ndimage
-
-    m = ndimage.uniform_filter(a.astype(np.float64), size)
-    m2 = ndimage.uniform_filter(a.astype(np.float64) ** 2, size)
-    return np.sqrt(np.maximum(m2 - m * m, 0))
 
 
 if __name__ == "__main__":

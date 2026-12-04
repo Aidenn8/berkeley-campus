@@ -18,23 +18,29 @@
  *   front of 12 bays (2-8-2: end pavilions with tall brick chimney piers, centre block with paired middle
  *   windows), 8 arched dormers in a 3-2-3 rhythm on the centre mansard, oculus dormers on the pavilions,
  *   red-brown brick, grey-tan trim, grey rusticated base, grey-purple shingle mansard, black cresting, red doors.
+ * - End walls, pavilion piers, basement and stair from Flickr photos of the south end ("ischool berkeley southside
+ *   of South Hall", "South Hall, Berkeley") and the front ("South Hall, Built 1873"): five bays between four brick
+ *   piers that carry on as chimneys with tapered tops, arched windows below and cast-iron plant panels above, tall
+ *   basement windows between blocks of rock-faced granite. The ivy of old pictures is gone from all later ones.
  */
 import * as THREE from 'three';
 import type { Landmark, LandmarkCtx } from '../types';
-import { Bucket, M, assemble, colliders, frameFromFootprint, groundFn, painted, shade, toWorld, type Frame, type V2 } from '../doe-library/kit';
+import { Bucket, M, assemble, colliders, frameFromFootprint, groundFn, painted, shade, toWorld, type Frame, type V2, type V3 } from '../doe-library/kit';
 import { Face, balustrade } from '../doe-library/face';
 
 const NAME = 'South Hall';
 
-const BRICK = 0x8c4a3b;
+const BRICK = 0x84665d; // weathered: measured on six photos, the red is only 1.4 times the green
 const TRIM = 0xa39580; // sand-painted cast iron and wood
 const TRIM_DARK = 0x857a68;
 const STONE = 0x8f8b84; // rusticated base
-const STONE_JOINT = 0x6f6b65;
-const SLATE = 0x4f5560;
-const SLATE_B = 0x5c5059;
-const SLATE_C = 0x666b74;
+const STONE_JOINT = 0x5f5c57;
+const SLATE = 0x60656a;
+const SLATE_B = 0x6a625c;
+const SLATE_C = 0x72767a;
 const DOOR = 0x7a3528;
+const IRON_PANEL = 0x7f6850; // cast-iron panels of the end walls
+const BLIND = 0xa9a69c;
 
 // heights above the ground line G
 const Y = {
@@ -48,17 +54,22 @@ const CB = 11.6; // centre block half length (pavilions beyond)
 /** Arched window: glass, surround (jambs, arched hood with keystone, sill), sash bars. */
 function archWindow(f: Face, trim: Bucket, glass: Bucket, s: number, y0: number, ySpring: number, w: number) {
   const r = w / 2, crown = ySpring + r;
-  // glass just proud of the brick, recessed behind the cast-iron surround
-  const pts: V2[] = [[s - r, y0], [s + r, y0]];
-  for (let i = 0; i <= 10; i++) { const a = (Math.PI * i) / 10; pts.push([s + Math.cos(a) * r, ySpring + Math.sin(a) * r]); }
-  const tris = THREE.ShapeUtils.triangulateShape(pts.map(([a, b]) => new THREE.Vector2(a, b)), []);
-  for (const [i, j, k] of tris) {
-    const A = f.p(pts[i][0], pts[i][1], -0.03), B = f.p(pts[j][0], pts[j][1], -0.03), C = f.p(pts[k][0], pts[k][1], -0.03);
+  // glass just proud of the brick, recessed behind the cast-iron surround; most windows have their blinds down part way
+  const pane = (b: Bucket, yb: number, d: number, color: number) => {
+    const pts: V2[] = [[s - r, yb], [s + r, yb]];
+    for (let i = 0; i <= 10; i++) { const a = (Math.PI * i) / 10; pts.push([s + Math.cos(a) * r, ySpring + Math.sin(a) * r]); }
     const out = f.uv(0, -1), o = f.uv(0, 0);
-    const nx = (B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]);
-    const nz = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
-    if (nx * (out[0] - o[0]) + nz * (out[1] - o[1]) >= 0) glass.tri(A, B, C, 0xffffff); else glass.tri(A, C, B, 0xffffff);
-  }
+    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(pts.map(([a, c]) => new THREE.Vector2(a, c)), [])) {
+      const A = f.p(pts[i][0], pts[i][1], d), B = f.p(pts[j][0], pts[j][1], d), C = f.p(pts[k][0], pts[k][1], d);
+      const nx = (B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]);
+      const nz = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+      if (nx * (out[0] - o[0]) + nz * (out[1] - o[1]) >= 0) b.tri(A, B, C, color); else b.tri(A, C, B, color);
+    }
+  };
+  pane(glass, y0, -0.03, 0xffffff);
+  const [hu, hv] = f.uv(s, 0);
+  const h = Math.abs(Math.sin(hu * 12.9898 + hv * 78.233 + ySpring * 4.1) * 43758.5453) % 1;
+  if (h > 0.3) pane(trim, y0 + (ySpring - y0) * (h > 0.8 ? 0.02 : 0.95 - h * 0.8), -0.042, shade(BLIND, 0.8 + 0.25 * h));
   // sash bars (white-grey)
   f.box(trim, s - 0.035, y0, -0.06, s + 0.035, ySpring + r * 0.9, -0.03, 0xd8d4cc, 'i');
   f.box(trim, s - r, (y0 + ySpring) / 2 - 0.035, -0.06, s + r, (y0 + ySpring) / 2 + 0.035, -0.03, 0xd8d4cc, 'i');
@@ -122,6 +133,86 @@ function buildSouthHall(ctx: LandmarkCtx): THREE.Object3D {
 
   const brick = new Bucket(), trim = new Bucket(), slate = new Bucket(), glass = new Bucket(), iron = new Bucket(), walk = new Bucket();
 
+  /** Rock-faced granite base from s0 to s1 in rows of blocks, with tall windows at `wins`; its face stands `d` out. */
+  const base = (f: Face, s0: number, s1: number, wins: number[], d: number, back = 0.6) => {
+    f.box(trim, s0, lo, -d, s1, G + Y.base, back, STONE_JOINT, 'i');
+    const hw = 0.62, top = G + 2.25, e = -d - 0.02;
+    const rows = 5, y1 = G + Y.base, rh = Y.base / rows;
+    for (let i = -1; i < rows; i++) {
+      const ya = i < 0 ? lo : y1 - rh * (rows - i), yb = y1 - rh * (rows - 1 - i) - 0.035;
+      // solid stretches of this row, cut by the windows
+      const cut = ya < top && yb > G + 0.45 ? wins.filter((w) => w > s0 && w < s1) : [];
+      let from = s0;
+      for (const w of [...cut, NaN]) {
+        const to = Number.isNaN(w) ? s1 : w - hw - 0.14;
+        const n = Math.max(1, Math.round((to - from) / 0.85));
+        for (let k = 0; k < n && to - from > 0.1; k++) {
+          const shift = i % 2 ? 0.5 : 0;
+          const a = from + ((to - from) * Math.max(0, k - shift + (n > 1 ? 0 : shift))) / n;
+          const c = k === n - 1 ? to : from + ((to - from) * (k + 1 - (n > 1 ? shift : 0))) / n;
+          const tone = 0.84 + 0.3 * (Math.abs(Math.sin((a + f.ou) * 91.7 + (i + f.ov) * 37.1) * 4375.85) % 1);
+          f.quad(trim, [c - 0.03, ya, e], [a, ya, e], [a, yb, e], [c - 0.03, yb, e], shade(STONE, tone));
+        }
+        from = w + hw + 0.14;
+      }
+    }
+    for (const w of wins) {
+      f.box(trim, w - hw - 0.12, G + 0.36, -d - 0.05, w + hw + 0.12, top + 0.1, -d, TRIM, 'i');
+      f.quad(glass, [w + hw, G + 0.48, -d - 0.056], [w - hw, G + 0.48, -d - 0.056], [w - hw, top, -d - 0.056], [w + hw, top, -d - 0.056], 0xffffff);
+      for (const [x0, y0, x1, yt] of [[w - 0.03, G + 0.48, w + 0.03, top], [w - hw, G + 1.34, w + hw, G + 1.4]]) {
+        f.quad(trim, [x1, y0, -d - 0.066], [x0, y0, -d - 0.066], [x0, yt, -d - 0.066], [x1, yt, -d - 0.066], 0xcfcbc2);
+      }
+    }
+  };
+  /** A chimney over the cornice: slotted shaft, hood with a small gable on each side, brick top drawn in. */
+  const chimney = (f: Face, s: number, d: number, hw: number, hd: number, h: number) => {
+    const y0 = G + Y.top - 0.25, y1 = G + Y.top + h * 0.55, y2 = G + Y.top + h;
+    f.box(brick, s - hw, y0, d - hd, s + hw, y1, d + hd, BRICK, 'bt');
+    const slots = Math.max(1, Math.round(hw / 0.45));
+    for (let i = 0; i < slots; i++) {
+      const x = s + (i - (slots - 1) / 2) * ((2 * hw) / (slots + 0.4));
+      f.box(brick, x - 0.07, y0 + 0.55, d - hd - 0.012, x + 0.07, y1 - 0.35, d - hd, shade(BRICK, 0.5), 'i');
+    }
+    f.box(trim, s - hw - 0.14, y1, d - hd - 0.14, s + hw + 0.14, y1 + 0.16, d + hd + 0.14, TRIM, '');
+    const gh = Math.min(0.5, hw * 0.55), gw = Math.min(hw * 0.75, 0.75);
+    for (const o of [d - hd - 0.15, d + hd + 0.15]) {
+      const q = o < d ? ([[gw, 0], [-gw, 0], [0, gh]] as V2[]) : ([[-gw, 0], [gw, 0], [0, gh]] as V2[]);
+      f.tri(trim, [s + q[0][0], y1 + 0.16 + q[0][1], o], [s + q[1][0], y1 + 0.16 + q[1][1], o], [s + q[2][0], y1 + 0.16 + q[2][1], o], TRIM);
+    }
+    // the drawn-in top
+    const a = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => [s + x * hw, d + z * hd]);
+    const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => [s + x * (hw - 0.22), d + z * (hd - 0.2)]);
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      f.quad(brick, [a[j][0], y1 + 0.16, a[j][1]], [a[i][0], y1 + 0.16, a[i][1]], [c[i][0], y2, c[i][1]], [c[j][0], y2, c[j][1]], shade(BRICK, 0.82));
+    }
+    f.box(trim, s - hw + 0.16, y2, d - hd + 0.14, s + hw - 0.16, y2 + 0.1, d + hd - 0.14, TRIM_DARK, 'b');
+    const [u0, v0] = f.uv(s - hw, d - hd), [u1, v1] = f.uv(s + hw, d + hd);
+    C.box(Math.min(u0, u1), y0, Math.min(v0, v1), Math.max(u0, u1), y2, Math.max(v0, v1), true);
+  };
+  /** Frieze, brackets and wooden cornice along a wall. */
+  const cornice = (f: Face, len: number, back = 0.6) => {
+    f.box(trim, -0.2, G + Y.frieze, -0.06, len + 0.2, G + Y.corn, back, TRIM, 'i');
+    for (let s = 0.25; s < len; s += 0.85) f.box(trim, s, G + Y.corn - 0.55, -0.75, s + 0.18, G + Y.corn, -0.06, TRIM_DARK, 'i');
+    f.box(trim, -0.85, G + Y.corn, -0.85, len + 0.85, G + Y.top, back, TRIM, 'i');
+  };
+  /** A storey of arched windows over another, with spandrel and frieze panels. */
+  const bay = (f: Face, s: number, w: number, lower = true) => {
+    if (lower) {
+      archWindow(f, trim, glass, s, G + Y.s1, G + Y.a1, w);
+      f.box(trim, s - 0.75, G + Y.belt - 0.95, -0.06, s + 0.75, G + Y.belt - 0.1, 0.0, TRIM_DARK, 'i');
+    }
+    archWindow(f, trim, glass, s, G + Y.s2, G + Y.a2, w - 0.05);
+    f.box(trim, s - 0.75, G + Y.frieze, -0.06, s + 0.75, G + Y.frieze + 0.7, 0.0, TRIM_DARK, 'i');
+  };
+  /** Fluted cast-iron pilaster, two storeys. */
+  const pilaster = (f: Face, s: number, hw: number, color: number) => {
+    f.box(trim, s - hw, G + Y.water, -0.12, s + hw, G + Y.frieze, 0.0, color, 'i');
+    for (const [y0, y1] of [[Y.water + 0.6, Y.belt - 0.3], [Y.belt2 + 0.35, Y.frieze - 0.35]]) {
+      for (const x of [-0.5, 0.5]) f.quad(trim, [s + (x + 0.22) * hw, G + y0, -0.125], [s + (x - 0.22) * hw, G + y0, -0.125], [s + (x - 0.22) * hw, G + y1, -0.125], [s + (x + 0.22) * hw, G + y1, -0.125], shade(color, 0.72));
+    }
+  };
+
   // ---- the four walls ----
   // east: s from the north corner going south; west: s from the south corner going north; ends likewise
   const faces: { f: Face; len: number; kind: 'long' | 'end'; east?: boolean }[] = [
@@ -130,63 +221,75 @@ function buildSouthHall(ctx: LandmarkCtx): THREE.Object3D {
     { f: new Face(-W, -HL, 0), len: 2 * W, kind: 'end' },
     { f: new Face(W, HL, Math.PI), len: 2 * W, kind: 'end' },
   ];
+  const PIER = 17.17; // middle of the pavilions' broad brick piers
   for (const { f, len, kind, east } of faces) {
-    // window bays (s positions along the face)
-    let bays: number[];
+    const wallBox = (b: Bucket, s0: number, y0: number, d: number, s1: number, y1: number, color: number) => f.box(b, s0, G + y0, d, s1, G + y1, 0.6, color, 'i');
+    wallBox(brick, 0, Y.water, 0, len, Y.frieze, BRICK);
+    cornice(f, len);
     if (kind === 'long') {
-      const v = [-20.0, -14.35, -9.84, -6.88, -3.97, -0.88, 0.88, 3.97, 6.88, 9.84, 14.35, 20.0];
-      bays = v.map((x) => x + HL);
-    } else bays = [len / 2 - 4.6, len / 2, len / 2 + 4.6];
-    const porch = (s: number) => east === true && Math.abs(s - HL) < 2.6;
-    // rusticated stone base with joints
-    f.box(trim, -0.15, lo, -0.15, len + 0.15, G + Y.base, 0.6, STONE, 'i');
-    for (let y = G + 0.55; y < G + Y.base; y += 0.55) f.box(trim, -0.15, y - 0.03, -0.17, len + 0.15, y + 0.03, -0.15, STONE_JOINT, 'i');
-    for (const s of bays) {
-      if (porch(s)) continue;
-      f.box(glass, s - 0.6, G + 0.7, 0.0, s + 0.6, G + 1.9, 0.02, 0xffffff, 'io');
-      f.box(trim, s - 0.75, G + 0.55, -0.2, s + 0.75, G + 0.7, 0.0, TRIM_DARK, 'i');
-    }
-    f.box(trim, -0.25, G + Y.base, -0.25, len + 0.25, G + Y.water, 0.6, TRIM, 'i');
-    // brick walls in two storeys, belts with cast-iron panels, frieze with brackets, wooden cornice
-    f.box(brick, 0, G + Y.water, 0, len, G + Y.frieze, 0.6, BRICK, 'i');
-    for (let y = G + Y.water + 0.6; y < G + Y.frieze - 0.2; y += 1.4) f.box(brick, 0, y, -0.004, len, y + 0.04, 0, shade(BRICK, 0.86), 'i');
-    f.box(trim, -0.12, G + Y.belt, -0.14, len + 0.12, G + Y.belt2, 0.6, TRIM, 'i');
-    for (const s of bays) {
-      if (!porch(s)) f.box(trim, s - 0.75, G + Y.belt - 0.95, -0.06, s + 0.75, G + Y.belt - 0.1, 0.0, TRIM_DARK, 'i'); // spandrel panel
-      f.box(trim, s - 0.75, G + Y.frieze - 0.0, -0.06, s + 0.75, G + Y.frieze + 0.7, 0.0, TRIM_DARK, 'i');
-    }
-    f.box(trim, -0.2, G + Y.frieze, -0.06, len + 0.2, G + Y.corn, 0.6, TRIM, 'i');
-    for (let s = 0.25; s < len; s += 0.85) f.box(trim, s, G + Y.corn - 0.55, -0.75, s + 0.18, G + Y.corn, -0.06, TRIM_DARK, 'i');
-    f.box(trim, -0.85, G + Y.corn, -0.85, len + 0.85, G + Y.top, 0.6, TRIM, 'i');
-    // fluted cast-iron corner pilasters (and at the pavilion lines on the long fronts)
-    const pil = kind === 'long' ? [0.35, HL - CB, HL + CB, len - 0.35] : [0.35, len - 0.35];
-    for (const s of pil) f.box(trim, s - 0.35, G + Y.water, -0.12, s + 0.35, G + Y.frieze, 0.0, TRIM, 'i');
-    // arched windows on both floors
-    for (const s of bays) {
-      if (!porch(s)) archWindow(f, trim, glass, s, G + Y.s1, G + Y.a1, 1.45);
-      archWindow(f, trim, glass, s, G + Y.s2, G + Y.a2, 1.4);
-    }
-    // pavilion chimney piers rising through the cornice
-    if (kind === 'long') {
-      for (const s of [HL - 17.15, HL + 17.15]) {
-        f.box(brick, s - 1.15, G + Y.top - 0.2, -0.05, s + 1.15, G + 18.6, 0.9, BRICK, 'b');
-        f.box(trim, s - 1.3, G + 18.3, -0.2, s + 1.3, G + 18.6, 1.05, TRIM_DARK, 'b');
-        for (const d of [-0.7, 0, 0.7]) f.box(brick, s + d - 0.18, G + 15.6, -0.1, s + d + 0.18, G + 17.9, -0.05, shade(BRICK, 0.82), 'b');
+      // window bays (s positions along the face); on the west the projecting centre bay hides the middle ones
+      const all = [-20.0, -14.35, -9.84, -6.88, -3.97, -0.88, 0.88, 3.97, 6.88, 9.84, 14.35, 20.0];
+      const bays = all.filter((v) => east || proj < 0.3 || Math.abs(v) > 12.4).map((x) => x + HL);
+      const porch = (s: number) => east === true && Math.abs(s - HL) < 2.6;
+      base(f, -0.15, len + 0.15, bays.filter((s) => !porch(s) && (!east || Math.abs(s - HL) > 5)), 0.15);
+      f.box(trim, -0.25, G + Y.base, -0.25, len + 0.25, G + Y.water, 0.6, TRIM, 'i');
+      f.box(trim, -0.12, G + Y.belt, -0.14, len + 0.12, G + Y.belt2, 0.6, TRIM, 'i');
+      for (const s of bays) bay(f, s, 1.45, !porch(s));
+      for (const s of [0.35, HL - CB, HL + CB, len - 0.35]) pilaster(f, s, 0.35, TRIM);
+      for (const s of [HL - PIER, HL + PIER]) {
+        // broad brick pier between the two windows of a pavilion, up to a broad chimney
+        f.box(trim, s - 1.6, lo, -0.42, s + 1.6, G + Y.base, 0, STONE, 'i');
+        f.box(trim, s - 1.6, G + Y.base, -0.5, s + 1.6, G + Y.water, 0, TRIM, 'i');
+        f.box(brick, s - 1.5, G + Y.water, -0.3, s + 1.5, G + Y.frieze, 0, BRICK, 'i');
+        f.box(trim, s - 1.58, G + Y.belt, -0.4, s + 1.58, G + Y.belt2, 0, TRIM, 'i');
+        f.box(trim, s - 1.6, G + Y.frieze, -0.38, s + 1.6, G + Y.corn, 0, TRIM, 'i');
+        chimney(f, s, 0.35, 1.5, 0.64, 3.3);
       }
+    } else {
+      // end walls: five bays between four brick piers that go on as chimneys
+      const mid = len / 2, bays = [-6.4, -3.2, 0, 3.2, 6.4].map((x) => mid + x), piers = [-4.8, -1.6, 1.6, 4.8].map((x) => mid + x);
+      base(f, -0.15, len + 0.15, bays, 0.15);
+      f.box(trim, -0.25, G + Y.base, -0.25, len + 0.25, G + Y.water, 0.6, TRIM, 'i');
+      f.box(trim, -0.12, G + Y.belt, -0.14, len + 0.12, G + Y.belt2, 0.6, TRIM, 'i');
+      for (const s of bays) {
+        archWindow(f, trim, glass, s, G + Y.s1, G + Y.a1 + 0.15, 1.15);
+        // cast-iron panels: a tall one with a plant in relief, a small one over it
+        for (const [y0, y1, hw] of [[Y.belt2 + 0.45, Y.belt2 + 3.15, 0.66], [Y.belt2 + 3.4, Y.belt2 + 4.15, 0.6]]) {
+          f.box(trim, s - hw, G + y0, -0.09, s + hw, G + y1, 0, IRON_PANEL, 'i');
+          f.quad(trim, [s + hw - 0.14, G + y0 + 0.14, -0.095], [s - hw + 0.14, G + y0 + 0.14, -0.095], [s - hw + 0.14, G + y1 - 0.14, -0.095], [s + hw - 0.14, G + y1 - 0.14, -0.095], shade(IRON_PANEL, 0.72));
+        }
+        const yp = G + Y.belt2 + 0.75;
+        for (const [dx, h] of [[0, 2.15], [-0.14, 1.8], [0.15, 1.7], [-0.27, 1.3], [0.28, 1.2], [-0.2, 0.75], [0.2, 0.8]]) {
+          const x1 = s + dx, ym = yp + h * 0.78, xm = s + dx * 0.85;
+          f.tri(trim, [s + 0.03, yp, -0.11], [s - 0.03, yp, -0.11], [xm, ym, -0.112], shade(IRON_PANEL, 1.0));
+          f.tri(trim, [xm + 0.07, ym - 0.08, -0.115], [xm - 0.07, ym - 0.02, -0.115], [x1, yp + h, -0.11], shade(IRON_PANEL, 1.1));
+        }
+        f.box(trim, s - 0.45, G + Y.belt - 0.85, -0.08, s + 0.45, G + Y.belt - 0.15, 0, shade(IRON_PANEL, 1.1), 'i'); // crest over the window
+      }
+      for (const s of piers) {
+        f.box(trim, s - 0.72, lo, -0.5, s + 0.72, G + Y.base, 0, STONE, 'i');
+        for (let y = G + 0.5; y < G + Y.base; y += 0.52) f.box(trim, s - 0.725, y, -0.505, s + 0.725, y + 0.035, 0, STONE_JOINT, 'itb');
+        f.box(trim, s - 0.74, G + Y.base, -0.56, s + 0.74, G + Y.water, 0, TRIM, 'i');
+        f.box(brick, s - 0.64, G + Y.water, -0.42, s + 0.64, G + Y.belt, 0, BRICK, 'i');
+        f.box(trim, s - 0.7, G + Y.belt, -0.5, s + 0.7, G + Y.belt2 - 0.25, 0, IRON_PANEL, 'i');
+        f.box(brick, s - 0.6, G + Y.belt2 - 0.25, -0.34, s + 0.6, G + Y.frieze, 0, BRICK, 'i');
+        f.box(trim, s - 0.68, G + Y.frieze - 0.1, -0.46, s + 0.68, G + Y.corn - 0.2, 0, TRIM, 'i');
+        chimney(f, s, 0.3, 0.6, 0.62, 3.3);
+      }
+      for (const s of [0.4, len - 0.4]) pilaster(f, s, 0.4, IRON_PANEL);
     }
   }
   // the west centre bay projects 1.15 m (the original front)
   if (proj > 0.3) {
-    const wf = new Face(-W - proj, 12.4, Math.PI / 2);
-    wf.box(trim, -0.15, lo, -0.15, 24.8, G + Y.base, proj + 0.1, STONE, 'i');
-    wf.box(brick, 0, G + Y.water, 0, 24.8, G + Y.frieze, proj + 0.1, shade(BRICK, 0.97), 'i');
-    wf.box(trim, -0.2, G + Y.frieze, -0.06, 24.8 + 0.2, G + Y.corn, proj + 0.1, TRIM, 'i');
-    wf.box(trim, -0.85, G + Y.corn, -0.85, 24.8 + 0.85, G + Y.top, proj + 0.1, TRIM, 'i');
-    for (const s of [3.0, 6.0, 9.0, 12.4 - 0.88, 12.4 + 0.88, 15.8, 18.8, 21.8]) {
-      archWindow(wf, trim, glass, s, G + Y.s1, G + Y.a1, 1.4);
-      archWindow(wf, trim, glass, s, G + Y.s2, G + Y.a2, 1.4);
-    }
-    for (const s of [0.35, 24.45]) wf.box(trim, s - 0.35, G + Y.water, -0.12, s + 0.35, G + Y.frieze, 0.0, TRIM, 'i');
+    const wf = new Face(-W - proj, 12.4, Math.PI / 2), back = proj + 0.1;
+    const bays = [2.4, 5.5, 8.5, 12.4 - 0.88, 12.4 + 0.88, 16.3, 19.3, 22.4];
+    base(wf, -0.15, 24.95, bays.filter((s) => Math.abs(s - 12.4) > 1), 0.15, back);
+    wf.box(trim, -0.25, G + Y.base, -0.25, 25.05, G + Y.water, back, TRIM, 'i');
+    wf.box(brick, 0, G + Y.water, 0, 24.8, G + Y.frieze, back, BRICK, 'i');
+    wf.box(trim, -0.12, G + Y.belt, -0.14, 24.92, G + Y.belt2, back, TRIM, 'i');
+    cornice(wf, 24.8, back);
+    for (const s of bays) bay(wf, s, 1.4);
+    for (const s of [0.35, 24.45]) pilaster(wf, s, 0.35, TRIM);
   }
   const body: V2[] = [[-W, -HL], [W, -HL], [W, HL], [-W, HL], [-W, 12.4], [-W - proj, 12.4], [-W - proj, -12.4], [-W, -12.4]];
   C.prism(body, lo, G + Y.top, false);
@@ -228,10 +331,11 @@ function buildSouthHall(ctx: LandmarkCtx): THREE.Object3D {
   trim.boxMM(-cu - 0.12, G + Y.curb - 0.15, -CB, cu + 0.12, G + Y.curb + 0.1, CB, TRIM, 'b');
   // end pavilions: lower mansards with flat tops
   for (const sg of [-1, 1]) {
-    const v0 = sg < 0 ? -HL - 0.55 : CB, v1 = sg < 0 ? -CB : HL + 0.55;
+    // (lidar: they start at the wall line, behind the cornice's ledge, and lean in 2.4 m)
+    const lean = 2.4, v0 = sg < 0 ? -HL - 0.05 : CB, v1 = sg < 0 ? -CB : HL + 0.05;
     const sides = sg < 0 ? [true, true, false, true] : [false, true, true, true];
-    mansard(-W - 0.55, v0, W + 0.55, v1, yT, G + Y.pav, 1.3, sides);
-    const pu = W + 0.55 - 1.3, pv0 = sg < 0 ? v0 + 1.3 : v0 - 1.45, pv1 = sg < 0 ? v1 + 1.45 : v1 - 1.3;
+    mansard(-W - 0.05, v0, W + 0.05, v1, yT, G + Y.pav, lean, sides);
+    const pu = W + 0.05 - lean, pv0 = sg < 0 ? v0 + lean : v0 - 1.45, pv1 = sg < 0 ? v1 + 1.45 : v1 - lean;
     slate.boxMM(-pu, G + Y.pav - 0.3, pv0, pu, G + Y.pav, pv1, shade(SLATE, 0.85), 'b');
     walk.upQuad([-pu, G + Y.pav, pv0], [pu, G + Y.pav, pv0], [pu, G + Y.pav, pv1], [-pu, G + Y.pav, pv1], 0);
     trim.boxMM(-pu - 0.1, G + Y.pav - 0.12, pv0 - (sg < 0 ? 0.1 : 0), pu + 0.1, G + Y.pav + 0.08, pv1 + (sg > 0 ? 0.1 : 0), TRIM, 'b');
@@ -246,17 +350,17 @@ function buildSouthHall(ctx: LandmarkCtx): THREE.Object3D {
     // oculus dormers on the long sides and the end
     for (const v of [sg * 14.3, sg * 20.0]) {
       for (const su of [-1, 1]) {
-        const m = M.at(su * (W - 0.1), yT + 1.45, v, su > 0 ? Math.PI / 2 : -Math.PI / 2);
-        trim.geom(new THREE.CylinderGeometry(0.62, 0.62, 0.5, 12), new THREE.Matrix4().multiplyMatrices(m, new THREE.Matrix4().makeRotationX(Math.PI / 2)), TRIM, true);
-        glass.geom(new THREE.CircleGeometry(0.4, 12), new THREE.Matrix4().multiplyMatrices(m, M.at(0, 0, 0.26)), 0xffffff, true);
-        trim.geom(new THREE.ConeGeometry(0.3, 0.45, 4), new THREE.Matrix4().multiplyMatrices(m, M.at(0, 0.8, 0)), TRIM_DARK, true);
+        const m = M.at(su * (W - 0.75), yT + 1.35, v, su > 0 ? Math.PI / 2 : -Math.PI / 2);
+        trim.geom(new THREE.CylinderGeometry(0.62, 0.62, 1.2, 12), new THREE.Matrix4().multiplyMatrices(m, new THREE.Matrix4().makeRotationX(Math.PI / 2)), TRIM, true);
+        glass.geom(new THREE.CircleGeometry(0.4, 12), new THREE.Matrix4().multiplyMatrices(m, M.at(0, 0, 0.61)), 0xffffff, true);
+        trim.geom(new THREE.ConeGeometry(0.3, 0.45, 4), new THREE.Matrix4().multiplyMatrices(m, M.at(0, 0.8, 0.35)), TRIM_DARK, true);
       }
     }
-    const ev = sg * (HL - 0.1);
-    for (const u of [-3.6, 3.6]) {
-      const m = M.at(u, yT + 1.45, ev, sg > 0 ? 0 : Math.PI);
-      trim.geom(new THREE.CylinderGeometry(0.62, 0.62, 0.5, 12), new THREE.Matrix4().multiplyMatrices(m, new THREE.Matrix4().makeRotationX(Math.PI / 2)), TRIM, true);
-      glass.geom(new THREE.CircleGeometry(0.4, 12), new THREE.Matrix4().multiplyMatrices(m, M.at(0, 0, 0.26)), 0xffffff, true);
+    const ev = sg * (HL - 0.75);
+    for (const u of [-3.2, 0, 3.2]) {
+      const m = M.at(u, yT + 1.35, ev, sg > 0 ? 0 : Math.PI);
+      trim.geom(new THREE.CylinderGeometry(0.62, 0.62, 1.2, 12), new THREE.Matrix4().multiplyMatrices(m, new THREE.Matrix4().makeRotationX(Math.PI / 2)), TRIM, true);
+      glass.geom(new THREE.CircleGeometry(0.4, 12), new THREE.Matrix4().multiplyMatrices(m, M.at(0, 0, 0.61)), 0xffffff, true);
     }
   }
   // centre-block dormers: round-arched windows with ornate hoods, 3-2-3 on each long side
@@ -278,9 +382,9 @@ function buildSouthHall(ctx: LandmarkCtx): THREE.Object3D {
   const cc: V2[] = [[-cu, -CB], [cu, -CB], [cu, CB], [-cu, CB]];
   for (let e = 0; e < 4; e++) cresting(iron, cc[e], cc[(e + 1) % 4], G + Y.curb + 0.1, 0.75);
   for (const [u, v] of [[-cu, -CB], [cu, -CB], [cu, CB], [-cu, CB]]) iron.boxMM(u - 0.06, G + Y.curb + 0.1, v - 0.06, u + 0.06, G + Y.curb + 1.4, v + 0.06, 0x2c2c2e);
-  // roof chimneys (lidar peaks ~113.2-114.9 m)
-  for (const [u, v, h] of [[-3.4, -12.4, 1.6], [3.8, -12.4, 1.6], [-3.4, 12.4, 1.6], [3.8, 12.4, 1.6], [-1.0, -5.0, 2.1], [-1.0, 5.0, 2.1], [2.6, -6.5, 1.9], [2.6, 6.5, 1.9]]) {
-    const yb = v === 12.4 || v === -12.4 ? G + Y.pav - 0.2 : G + Y.ridge - 1.2;
+  // roof chimneys (lidar: 113.2 m at the ends of the centre block, 114.9 m on its ridge)
+  for (const [u, v, h] of [[-3.9, -12.4, -0.2], [4.2, -12.4, -0.2], [-3.4, 12.6, -0.2], [3.8, 12.6, -0.2], [-0.7, -4.2, 1.55], [-1.9, 5.0, 1.55], [1.9, -6.0, 1.55], [2.5, 7.0, 1.55]]) {
+    const yb = Math.abs(v) > CB ? G + Y.pav - 0.2 : G + Y.ridge - 1.2;
     const yt = G + Y.ridge + h;
     brick.boxMM(u - 0.45, yb, v - 0.7, u + 0.45, yt, v + 0.7, BRICK, 'b');
     trim.boxMM(u - 0.55, yt, v - 0.8, u + 0.55, yt + 0.22, v + 0.8, TRIM_DARK, 'b');
@@ -318,8 +422,23 @@ function buildSouthHall(ctx: LandmarkCtx): THREE.Object3D {
   E.box(glass, -0.95, pf + 3.25, -0.12, 0.95, pf + 3.9, -0.1, 0xffffff, 'i');
   // landing in front of the porch, twin flights falling away to the north and south
   const lb = Math.min(ground(W + 2, -7), ground(W + 2, 7)) - 0.4;
-  E.box(trim, -3.1, lb, -PD - 0.3, 3.1, pf, 0, STONE, 'b');
+  const STAIR = shade(TRIM, 0.92);
+  const front = -PD - 0.55; // outer face of the panelled front
+  E.box(trim, -3.1, lb, -PD - 0.3, 3.1, pf, 0, STAIR, 'b');
+  E.box(trim, -3.4, lb, front, 3.4, pf + 0.12, -PD - 0.3, STAIR, 'b');
   C.box(W, lb, -3.1, W + PD + 0.3, pf, 3.1, true);
+  const panel = (s0: number, s1: number, yb: number, ya0: number, ya1: number) => {
+    // a sunk panel on the front, its top may slope
+    E.quad(trim, [s1, yb, front - 0.006], [s0, yb, front - 0.006], [s0, ya0, front - 0.006], [s1, ya1, front - 0.006], TRIM_DARK);
+  };
+  for (const s of [-2.35, -0.8, 0.8, 2.35]) panel(s - 0.62, s + 0.62, G + 0.4, pf - 0.3, pf - 0.3);
+  const post = (s: number, y: number) => {
+    const [u, v] = E.uv(s, -PD - 0.42);
+    trim.boxMM(u - 0.24, lb, v - 0.24, u + 0.24, y, v + 0.24, STAIR, 'b');
+    trim.boxMM(u - 0.3, y, v - 0.3, u + 0.3, y + 0.12, v + 0.3, TRIM, '');
+    trim.geom(new THREE.SphereGeometry(0.22, 8, 6), M.at(u, y + 0.36, v, 0, 1, 1.25, 1), TRIM, true);
+  };
+  balustrade(trim, E.uv(-3.1, -PD - 0.42), E.uv(3.1, -PD - 0.42), pf + 0.12, TRIM, { h: 0.85, spacing: 0.3 });
   const nSteps = Math.max(4, Math.round((pf - G) / 0.18));
   const run = 0.3;
   for (const sg of [-1, 1]) {
@@ -330,19 +449,34 @@ function buildSouthHall(ctx: LandmarkCtx): THREE.Object3D {
       const [ua, va] = E.uv(Math.min(s0, s1), -PD - 0.3), [ub, vb] = E.uv(Math.max(s0, s1), -0.9);
       C.box(Math.min(ua, ub), lb, Math.min(va, vb), Math.max(ua, ub), top, Math.max(va, vb), true);
     }
-    // solid panelled cheek wall on the outer side, sloping, with balustrade and urns
+    // panelled cheek wall on the outer side along the steps, a sloping balustrade on it
     const sEnd = sg * (3.1 + run * nSteps);
-    const yA = pf + 0.95, yB = G + 0.95;
-    const a = E.p(sg * 3.1, yA, -PD - 0.3), b = E.p(sEnd, yB, -PD - 0.3), c = E.p(sEnd, lb, -PD - 0.3), d = E.p(sg * 3.1, lb, -PD - 0.3);
-    trim.quad(d, c, b, a, TRIM);
-    trim.quad(c, d, a, b, TRIM);
-    const a2 = E.p(sg * 3.1, yA, -PD - 0.55), b2 = E.p(sEnd, yB, -PD - 0.55);
-    trim.upQuad(a2, b2, b, a, TRIM_DARK);
-    for (const [s, y] of [[sg * 3.1, pf + 0.95], [sEnd, G + 0.95]] as [number, number][]) {
-      const [u, v] = E.uv(s, -PD - 0.42);
-      trim.boxMM(u - 0.3, lb, v - 0.3, u + 0.3, y + 0.2, v + 0.3, TRIM, 'b');
-      trim.geom(new THREE.SphereGeometry(0.26, 8, 6), M.at(u, y + 0.55, v, 0, 1, 1.3, 1), TRIM, true);
+    const slope = (s: number) => pf + ((G - pf) * (Math.abs(s) - 3.1)) / (run * nSteps);
+    const bar = (y0: number, y1: number, d0: number, d1: number, color: number) => {
+      // a beam of constant height following the stair, between heights y0 and y1 above it
+      const [a, b] = sg > 0 ? [3.1, sEnd] : [sEnd, -3.1];
+      const q = (d: number, flip: boolean) => {
+        const P: V3[] = [[b, slope(b) + y0, d], [a, slope(a) + y0, d], [a, slope(a) + y1, d], [b, slope(b) + y1, d]];
+        if (flip) P.reverse();
+        E.quad(trim, P[0], P[1], P[2], P[3], color);
+      };
+      q(d0, false);
+      q(d1, true);
+      trim.upQuad(E.p(a, slope(a) + y1, d0), E.p(b, slope(b) + y1, d0), E.p(b, slope(b) + y1, d1), E.p(a, slope(a) + y1, d1), color);
+    };
+    bar(lb - pf - 3, 0.14, front, -PD - 0.28, STAIR);
+    bar(0.82, 0.98, -PD - 0.54, -PD - 0.3, TRIM);
+    for (let s = 3.5; s < Math.abs(sEnd) - 0.25; s += 0.3) {
+      const [u, v] = E.uv(sg * s, -PD - 0.42), y = slope(sg * s);
+      trim.boxMM(u - 0.055, y + 0.12, v - 0.055, u + 0.055, y + 0.84, v + 0.055, TRIM, 'tb');
     }
+    const pe = [3.75, 4.75, 5.75];
+    for (const p of pe) {
+      const [a, b] = sg > 0 ? [p - 0.4, p + 0.4] : [-p - 0.4, -p + 0.4];
+      if (Math.min(slope(a), slope(b)) - 0.25 > G + 0.5) panel(a, b, G + 0.4, slope(a) - 0.25, slope(b) - 0.25);
+    }
+    post(sg * 3.2, pf + 1.05);
+    post(sEnd, G + 1.15);
     const [ca, cb] = [E.uv(sg * 3.1, -PD - 0.42), E.uv(sEnd, -PD - 0.42)];
     C.box(Math.min(ca[0], cb[0]) - 0.15, lb, Math.min(ca[1], cb[1]) - 0.05, Math.max(ca[0], cb[0]) + 0.15, G + 1.2, Math.max(ca[1], cb[1]) + 0.05);
   }

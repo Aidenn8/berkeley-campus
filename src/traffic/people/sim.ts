@@ -22,6 +22,7 @@
 import type { Crossing, RoadEdge, RoadNode, Shop, World } from '../../data/types';
 import type { TrafficShared } from '../types';
 import { EK, PathCache, RoadIndex, buildWalkGraph, inPlace, lastExpanded, pointInRing, type WalkGraph } from './graph';
+import { Footing } from './footing';
 import { mulberry32, range, type Rng } from './rng';
 import { capacityFor, crowdFraction, doorSurge, isWeekend, ZONE, ZONES, ZONE_DENSITY, zoneActivity } from './schedule';
 import { institutional } from '../../world/houses';
@@ -99,6 +100,8 @@ export interface SolidWorld {
   capsuleFree(x: number, y: number, z: number, radius?: number, height?: number): boolean;
   /** Pushes a capsule horizontally out of blocking colliders; returns true if it moved. */
   pushOut(pos: { x: number; y: number; z: number }, radius: number, height: number): boolean;
+  /** Highest walked surface (ground, decks, terraces, stairs) at or below yFrom. Absent: the bare ground. */
+  groundAt?(x: number, z: number, yFrom: number): number;
 }
 
 /** The vehicle simulation, when it is running: road cyclists brake behind cars and buses and keep out of them. */
@@ -243,8 +246,18 @@ export class PeopleSim {
   readonly cdodge: Float32Array;
   /** Road cyclists: speed cap from a vehicle ahead (-1: none). */
   readonly vcap: Float32Array;
+  /** Height the feet are heading for: y follows it at a person's pace up and down steps. */
+  readonly foot: Float32Array;
+  private solidWorld: SolidWorld | null = null;
+  /** Heights of what people walk on (with the engine's colliders); null: the bare ground. */
+  private footing: Footing | null = null;
   /** The engine's colliders, when running in the game (props and buildings people walk around). */
-  solids: SolidWorld | null = null;
+  get solids(): SolidWorld | null { return this.solidWorld; }
+  set solids(s: SolidWorld | null) {
+    this.solidWorld = s;
+    const at = s?.groundAt;
+    this.footing = at ? new Footing(this.graph, this.heightAt, (x, z, y) => at.call(s, x, z, y)) : null;
+  }
   /** The vehicles (cars, buses, parked cars), when running in the game. */
   vehicles: VehicleWorld | null = null;
   /** Scooter Chaos: knockdowns instead of the gentle stagger, and events for the score. */
@@ -362,7 +375,7 @@ export class PeopleSim {
     this.x = f(); this.z = f(); this.y = f(); this.vx = f(); this.vz = f(); this.yaw = f(); this.speed = f(); this.pref = f();
     this.lat = f(); this.dodge = f(); this.dodgeT = f(); this.timer = f(); this.phase = f(); this.headYaw = f(); this.lookT = f();
     this.stagT = f(); this.stagVX = f(); this.stagVZ = f(); this.sitK = f(); this.talk = f(); this.crank = f(); this.wheel = f();
-    this.lean = f(); this.seed = f(); this.leaveAt = f(); this.gAngle = f(); this.stuck = f(); this.cdodge = f(); this.vcap = f();
+    this.lean = f(); this.seed = f(); this.leaveAt = f(); this.gAngle = f(); this.stuck = f(); this.cdodge = f(); this.vcap = f(); this.foot = f();
     this.cSkin = f(); this.cHair = f(); this.cTop = f(); this.cBottom = f(); this.cShoes = f(); this.cPack = f(); this.style = f();
     this.height = f(); this.build = f(); this.cBike = f();
     this.kT = f(); this.kSev = f(); this.kSpin = f(); this.kChain = f(); this.kVX = f(); this.kVZ = f(); this.kbX = f(); this.kbZ = f();
@@ -377,7 +390,7 @@ export class PeopleSim {
       this.timer, this.phase, this.headYaw, this.lookT, this.stagT, this.stagVX, this.stagVZ, this.sitK, this.talk, this.crank,
       this.wheel, this.lean, this.seed, this.leaveAt, this.gAngle, this.stuck, this.cdodge, this.vcap, this.cSkin, this.cHair, this.cTop, this.cBottom, this.cShoes,
       this.cPack, this.style, this.height, this.build, this.cBike, this.kT, this.kSev, this.kSpin, this.kChain, this.kVX, this.kVZ,
-      this.kbX, this.kbZ, this.kbYaw, this.kCool, this.nmCool, this.kSaid, this.pointT, this.kAge];
+      this.kbX, this.kbZ, this.foot, this.kbYaw, this.kCool, this.nmCool, this.kSaid, this.pointT, this.kAge];
     this.i32 = [this.seg, this.cleared, this.xing, this.group, this.seat, this.id, this.gSlot];
     this.u8 = [this.state, this.kind, this.prevState, this.home];
 
@@ -609,7 +622,7 @@ export class PeopleSim {
     const xs: number[] = [], zs: number[] = [];
     for (let k = 0; k < pl.sx.length; k++) {
       const x = pl.sx[k], z = pl.sz[k];
-      if (this.solids.capsuleFree(x, this.heightAt(x, z), z, 0.45, 1.6)) { xs.push(x); zs.push(z); }
+      if (!Number.isNaN(this.standFree(x, z, 0.45, 1.6))) { xs.push(x); zs.push(z); }
     }
     pl.sx = Float32Array.from(xs); pl.sz = Float32Array.from(zs);
   }
@@ -759,7 +772,7 @@ export class PeopleSim {
     this.vx[i] = r.ux[k] * this.pref[i] * 0.9;
     this.vz[i] = r.uz[k] * this.pref[i] * 0.9;
     this.speed[i] = this.pref[i] * 0.9;
-    this.y[i] = this.groundY(i);
+    this.setFeet(i, this.routeY(i));
   }
 
   private makeRoute(path: readonly number[] | null, startAt: [number, number] | null, end: [number, number] | null,
@@ -818,19 +831,51 @@ export class PeopleSim {
     return r;
   }
 
-  private groundY(i: number): number {
+  /**
+   * Height somebody can stand at on a spot (the deck, terrace or paving people walk there, over the bare ground) with
+   * r and h metres round them free of solids. NaN when there is no room or no floor (the top of a wall, a bench).
+   */
+  private standFree(x: number, z: number, r: number, h: number): number {
+    const y = this.footing ? this.footing.stand(x, z) : this.heightAt(x, z);
+    return this.solids && !Number.isNaN(y) && !this.solids.capsuleFree(x, y, z, r, h) ? Number.NaN : y;
+  }
+
+  /** Height of somebody put down on their route. */
+  private routeY(i: number): number {
     const x = this.x[i], z = this.z[i];
+    return this.footing && this.kind[i] !== KIND.roadBike ? this.footing.at(x, z) : this.bareY(i, x, z);
+  }
+
+  private setFeet(i: number, y: number): void { this.y[i] = y; this.foot[i] = y; }
+
+  /** Without colliders: the ground, or the walking network's own height where a bridge takes it clearly off it. */
+  private bareY(i: number, x: number, z: number): number {
     const h = this.heightAt(x, z);
     const r = this.routes[i];
-    if (!r || this.state[i] === ST.sit || this.state[i] === ST.chat) return h;
+    if (!r || this.state[i] === ST.chat) return h;
     const k = Math.min(this.seg[i], r.n - 2);
     if (k < 0) return h;
     const ya = r.py[k], yb = r.py[k + 1];
     if (Number.isNaN(ya) || Number.isNaN(yb)) return h;
     const t = clamp(((x - r.px[k]) * r.ux[k] + (z - r.pz[k]) * r.uz[k]) / r.len[k], 0, 1);
     const yl = ya + (yb - ya) * t;
-    // Follow the ground unless the walkway is clearly above it (a bridge) or below it.
     return Math.abs(yl - h) > 1.2 ? yl : h;
+  }
+
+  /**
+   * Feet after this step: they follow what is walked on, as the player's do. Looked up every frame near the camera and
+   * every fourth further off; people who stand still keep their height.
+   */
+  private followGround(i: number, dt: number): void {
+    const x = this.x[i], z = this.z[i];
+    if (this.state[i] === ST.sit) return;
+    const F = this.footing;
+    if (!F || this.kind[i] === KIND.roadBike) { this.setFeet(i, this.bareY(i, x, z)); return; }
+    const dx = x - this.lastPlayer.x, dz = z - this.lastPlayer.z, far = dx * dx + dz * dz > 45 * 45;
+    const still = Math.abs(this.vx[i]) + Math.abs(this.vz[i]) < 0.02;
+    if (((this.frame + i) & (still ? 31 : far ? 3 : 0)) === 0) this.foot[i] = F.step(x, z, this.foot[i]);
+    const d = this.foot[i] - this.y[i];
+    this.y[i] += clamp(d, -6 * dt, 4 * dt);
   }
 
   // -------------------------------------------------------------------------------------------------------
@@ -1094,7 +1139,7 @@ export class PeopleSim {
       const t = k / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
       if (L * (1 - t) > outEnd && !pointInRing(pl.ring, x, z)) return false;
       if (this.roads.clearance(x, z, 2) < 0.8 || this.nearObstacle(x, z, 0.05)) return false;
-      if (this.solids && !this.solids.capsuleFree(x, this.heightAt(x, z), z, 0.3, 1.5)) return false;
+      if (this.solids && Number.isNaN(this.standFree(x, z, 0.3, 1.5))) return false;
     }
     return true;
   }
@@ -1202,13 +1247,14 @@ export class PeopleSim {
     const size = this.rng() < 0.5 ? 2 : this.rng() < 0.7 ? 3 : 4;
     const r = 0.42 + 0.13 * size;
     const base = this.rng() * TAU;
-    const pts: [number, number][] = [];
+    const pts: [number, number, number][] = [];
     for (let k = 0; k < size; k++) {
       const ang = base + (k / size) * TAU + range(this.rng, -0.25, 0.25);
       const x = a.x + Math.cos(ang) * r, z = a.z + Math.sin(ang) * r;
       if (this.roads.inside(x, z) || (!warm && ctx.inView(x, this.heightAt(x, z) + 0.9, z))) return false;
-      if (this.solids && !this.solids.capsuleFree(x, this.heightAt(x, z), z, 0.3, 1.6)) return false;
-      pts.push([x, z]);
+      const y = this.standFree(x, z, 0.3, 1.6);
+      if (Number.isNaN(y)) return false;
+      pts.push([x, y, z]);
     }
     // Not on top of someone already standing there.
     for (let i = 0; i < this.n; i++) if (hyp(this.x[i] - a.x, this.z[i] - a.z) < r + 1.2) return false;
@@ -1216,7 +1262,7 @@ export class PeopleSim {
     const gid = this.nextGroup++;
     const until = this.time + range(this.rng, 50, 260);
     this.groups.set(gid, { x: a.x, z: a.z, r, size, until, speaker: 0, nextTalk: this.time + range(this.rng, 1, 4) });
-    pts.forEach(([x, z], k) => {
+    pts.forEach(([x, y, z], k) => {
       const i = this.newAgent(KIND.walker);
       if (i < 0) return;
       this.state[i] = ST.chat;
@@ -1226,7 +1272,7 @@ export class PeopleSim {
       this.x[i] = x; this.z[i] = z;
       this.yaw[i] = Math.atan2(-(a.x - x), -(a.z - z)) + range(this.rng, -0.2, 0.2);
       this.leaveAt[i] = until + range(this.rng, 0, 6) * k;
-      this.y[i] = this.heightAt(x, z);
+      this.setFeet(i, y);
     });
     this.stats.spawnGroup++;
     return true;
@@ -1255,7 +1301,9 @@ export class PeopleSim {
     this.vx[i] = 0; this.vz[i] = 0;
     this.leaveAt[i] = this.time + range(this.rng, 60, 420);
     this.routes[i] = null;
-    this.y[i] = this.heightAt(b.x, b.z);
+    // Benches stand on the bare ground; one on a deck or terrace has its floor in front of it.
+    const h = this.heightAt(b.x, b.z), f = this.footing ? this.footing.at(b.x - Math.sin(b.yaw) * 0.6, b.z - Math.cos(b.yaw) * 0.6) : h;
+    this.setFeet(i, Math.abs(f - h) > 0.3 ? f : h);
   }
 
   private spawnPathBike(ctx: StepContext, warm: boolean): boolean {
@@ -2422,7 +2470,7 @@ export class PeopleSim {
       if (r && k < r.n - 1) this.yaw[i] += wrapAngle(Math.atan2(-r.ux[k], -r.uz[k]) - this.yaw[i]) * Math.min(1, dt * 3);
     }
     this.yaw[i] = wrapAngle(this.yaw[i]);
-    this.y[i] = this.groundY(i);
+    this.followGround(i, dt);
     if (this.kind[i] === KIND.walker) {
       this.phase[i] = (this.phase[i] + dt * cycleRate(this.speed[i], this.height[i])) % 1;
     } else {

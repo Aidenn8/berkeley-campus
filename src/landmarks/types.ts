@@ -62,11 +62,20 @@ export interface Landmark {
   views?: LandmarkView[];
   /** Circles (world metres) where lidar-detected trees are false (e.g. on top of walls) and are removed. */
   clearTrees?: { x: number; z: number; r: number }[];
+  /** Decks (middle line and half the width, world metres) that tree trunks are moved off, see world/trunks.ts. */
+  decks?: { a: readonly [number, number]; b: readonly [number, number]; half: number }[];
   /**
    * Circles (world metres) where the world's street furniture (lamps, benches, bike racks, fountains from the
-   * data) is removed because the landmark models its own there.
+   * data) is removed because the landmark models its own there. `art`: public art and name boards (World.details.artwork, info signs) as well.
    */
-  clearProps?: { x: number; z: number; r: number }[];
+  clearProps?: { x: number; z: number; r: number; art?: boolean }[];
+  /** Removes the generated shop fronts (World.shops) from the buildings this one replaces: the model has its own ground floor. */
+  clearShops?: boolean;
+  /**
+   * Stairwells and shafts in the ground (one height per metre cannot hold them): inside `ring` (world metres) one stands at
+   * `height`, not on the terrain. The module draws the shaft and cuts the ground over it out (downtown-berkeley-station).
+   */
+  pits?: { ring: [number, number][]; height(x: number, z: number): number }[];
   /** Returns an object in world coordinates (already positioned). */
   build(ctx: LandmarkCtx): THREE.Object3D | Promise<THREE.Object3D>;
 }

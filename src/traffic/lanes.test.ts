@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { makeStubWorld } from '../data/stub';
 import {
-  buildLaneGraph, cutLine, edgeLayout, lanePoint, lineLength, offsetLine, parkingRuns, projectOnLine, roadMarkings,
+  buildLaneGraph, crossLines, cutLine, edgeLayout, lanePoint, lineLength, offsetLine, parkingRuns, projectOnLine, roadMarkings,
   STOP_BEFORE_CROSSING,
 } from './lanes';
-import { crossTraffic } from './vehicles/testNets';
+import { crossTraffic, forkTraffic } from './vehicles/testNets';
 
 describe('polyline helpers', () => {
   it('offsets to the right of the direction of travel (x east, z south)', () => {
@@ -53,6 +53,26 @@ describe('edge layout', () => {
       expect(l.bandLeft).toBeGreaterThanOrEqual(-w / 2 - 1e-6);
       expect(l.bandRight).toBeLessThanOrEqual(w / 2 + 1e-6);
     }
+  });
+});
+
+describe('crosswalks', () => {
+  /** A street along x, 12 m wide, crossed at x = 40 from (40 - slant, -8) to (40 + slant, 8). */
+  const street = (slant: number, more: object[] = []) => ({
+    nodes: [{ x: 0, z: 0, control: 'none' }, { x: 100, z: 0, control: 'none' }],
+    edges: [{ a: 0, b: 1, points: [[0, 0], [100, 0]], width: 12, lanesAB: 1, lanesBA: 1, kind: 'road' }],
+    crossings: [{ x: 40, z: 0, edge: 0, t: 0.4, signal: false, width: 3 }, ...more],
+    ped: { nodes: new Float32Array([40 - slant, 0, -8, 40, 0, 0, 40 + slant, 0, 8]), edges: new Uint32Array([0, 1, 1, 2]), kind: new Uint8Array([4, 4]) },
+  }) as never;
+  it('run along the walking line, also where it slants', () => {
+    const [c] = crossLines(street(4));
+    expect(c.skew).toBeCloseTo(0.5);
+    expect(c.half).toBeCloseTo(1.5 * Math.hypot(1, 0.5)); // 3 m wide for those who walk
+    expect(crossLines(street(0))[0].skew).toBeCloseTo(0);
+  });
+  it('count once when the map has them twice, as the one with lights', () => {
+    const twice = crossLines(street(0, [{ x: 40.5, z: 0, edge: 0, t: 0.405, signal: true, width: 3 }, { x: 60, z: 0, edge: 0, t: 0.6, signal: false, width: 3 }]));
+    expect(twice.map((c) => c.same)).toEqual([1, -1, -1]);
   });
 });
 
@@ -194,6 +214,12 @@ describe('lane graph', () => {
     const t3 = crossTraffic({ control: 'yield' });
     t3.approaches = [{ node: 0, edge: 3, control: 'yield' }];
     expect(buildLaneGraph(t3).approaches.find((a) => a.node === 0 && a.edge === 3)!.control).toBe('yield');
+  });
+
+  it('at a fork the right lane goes right and the others left, without crossing', () => {
+    const g = buildLaneGraph(forkTraffic());
+    const ways = g.lanes.filter((l) => l.turn).map((l) => `${g.lanes[l.from].index} to ${g.lanes[l.to].edge === 2 ? 'right' : 'left'} ${g.lanes[l.to].index}`);
+    expect(ways.sort()).toEqual(['0 to right 0', '1 to left 0', '2 to left 1']);
   });
 
   it('every incoming lane has a way out', () => {

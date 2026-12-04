@@ -423,16 +423,19 @@ export function junctionTrims(t: Traffic): { a: Float32Array; b: Float32Array } 
       (ei.atA ? a : b)[ei.edge] = setback;
     }
   }
-  // Crosswalks close to a junction: stop line before them.
-  for (const c of t.crossings) {
+  // Crosswalks close to a junction: stop line before them, also where they slant towards the lanes that arrive.
+  const cross = crossLines(t);
+  t.crossings.forEach((c, ci) => {
+    const { half, skew } = cross[ci], e = t.edges[c.edge], w = e.width / 2;
+    const out = half + Math.max(0, -skew * w, e.lanesAB && e.lanesBA ? 0 : skew * w) + STOP_BEFORE_CROSSING;
     const L = lens[c.edge];
     const da = c.t * L, db = (1 - c.t) * L;
     const nodeA = t.nodes[t.edges[c.edge].a], nodeB = t.nodes[t.edges[c.edge].b];
     const nearA = da < a[c.edge] + 8 && (ends[t.edges[c.edge].a].length >= 2 || nodeA.control !== 'none');
     const nearB = db < b[c.edge] + 8 && (ends[t.edges[c.edge].b].length >= 2 || nodeB.control !== 'none');
-    if (nearA && da <= db) a[c.edge] = Math.max(a[c.edge], da + c.width / 2 + STOP_BEFORE_CROSSING);
-    else if (nearB) b[c.edge] = Math.max(b[c.edge], db + c.width / 2 + STOP_BEFORE_CROSSING);
-  }
+    if (nearA && da <= db) a[c.edge] = Math.max(a[c.edge], da + out);
+    else if (nearB) b[c.edge] = Math.max(b[c.edge], db + out);
+  });
   // Short edges: shrink both trims so some lane is left.
   for (let i = 0; i < t.edges.length; i++) {
     const L = lens[i], keep = Math.min(4, L * 0.3);
@@ -443,6 +446,101 @@ export function junctionTrims(t: Traffic): { a: Float32Array; b: Float32Array } 
     }
   }
   return { a, b };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Crosswalks
+
+/** A crosswalk on its street: where it cuts the centre line, the street's direction there, and how it slants. */
+export interface CrossLine {
+  x: number;
+  z: number;
+  dx: number;
+  dz: number;
+  /** Metres along the street (a → b) per metre to the right of it: people cross at an angle where the corners do not face each other. */
+  skew: number;
+  /** Half its extent along the street, for its width measured square to the way people walk. */
+  half: number;
+  /** An earlier crossing this one repeats (OSM has some twice, and two ends of one street meet in one), else -1. */
+  same: number;
+}
+/** The steepest slant of a crosswalk (metres along the street per metre across). */
+const SKEW_MAX = 1.2;
+
+/**
+ * The crosswalks of the streets, one per Traffic.crossings. They run along the mapped walking line (PedGraph crossing
+ * edges) from kerb to kerb; without one, square across the street.
+ */
+export function crossLines(t: Traffic): CrossLine[] {
+  const pn = t.ped?.nodes ?? new Float32Array(0), pe = t.ped?.edges ?? new Uint32Array(0), pk = t.ped?.kind ?? new Uint8Array(0);
+  const next = new Map<number, number[]>(), cell = new Map<string, number[]>();
+  const key = (x: number, z: number) => `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
+  for (let i = 0; i < pk.length; i++) {
+    if (pk[i] !== 4) continue;
+    for (const [a, b] of [[pe[i * 2], pe[i * 2 + 1]], [pe[i * 2 + 1], pe[i * 2]]]) {
+      const l = next.get(a);
+      if (l) { l.push(b); continue; }
+      next.set(a, [b]);
+      const k = key(pn[a * 3], pn[a * 3 + 2]), c = cell.get(k);
+      if (c) c.push(a); else cell.set(k, [a]);
+    }
+  }
+  const at = (x: number, z: number): number => {
+    let best = -1, bd = 1.5;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const n of cell.get(key(x + i * 4, z + j * 4)) ?? []) {
+      const d = Math.hypot(pn[n * 3] - x, pn[n * 3 + 2] - z);
+      if (d < bd) { bd = d; best = n; }
+    }
+    return best;
+  };
+  const out: CrossLine[] = [];
+  t.crossings.forEach((c, ci) => {
+    const e = t.edges[c.edge];
+    if (!e) { out.push({ x: c.x, z: c.z, dx: 1, dz: 0, skew: 0, half: c.width / 2, same: -1 }); return; }
+    const line = clean(e.points), L = lineLength(line), s = c.t * L, q = pointOnLine(line, s);
+    // The way the traffic runs: that of the street before the corner, not of the last bend of its centre line at the junction.
+    const p0 = pointOnLine(line, s < 10 && s <= L - s ? s : Math.max(0, s - (L - s < 10 ? 12 : 5)));
+    const p1 = pointOnLine(line, L - s < 10 && s > L - s ? s : Math.min(L, s + (s < 10 ? 12 : 5)));
+    const run = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+    if (run > 4) { q.dx = (p1.x - p0.x) / run; q.dz = (p1.z - p0.z) / run; }
+    // Along the walking line to both kerbs: [metres right of the street, metres along it].
+    const ends: [number, number][] = [];
+    const start = at(c.x, c.z);
+    for (const side of start < 0 ? [] : [1, -1]) {
+      let n = start, from = -1, end: [number, number] = [0, 0];
+      const here = (m: number): [number, number] => {
+        const vx = pn[m * 3] - pn[start * 3], vz = pn[m * 3 + 2] - pn[start * 3 + 2];
+        return [-q.dz * vx + q.dx * vz, q.dx * vx + q.dz * vz];
+      };
+      for (let k = 0; k < 8 && Math.abs(end[0]) < e.width * 0.35; k++) {
+        let to = -1, gain = 0.2;
+        for (const m of next.get(n) ?? []) {
+          const g = (here(m)[0] - here(n)[0]) * side;
+          if (m !== from && g > gain) { gain = g; to = m; }
+        }
+        if (to < 0) break;
+        from = n; n = to; end = here(n);
+      }
+      if (Math.abs(end[0]) > 0.5) ends.push(end);
+    }
+    let skew = 0;
+    if (ends.length) {
+      const [p, r] = ends.length === 2 ? ends : [ends[0], [0, 0]];
+      if (Math.abs(p[0] - r[0]) > e.width * 0.35) skew = (p[1] - r[1]) / (p[0] - r[0]);
+    }
+    skew = Math.max(-SKEW_MAX, Math.min(SKEW_MAX, skew));
+    let same = -1;
+    for (let k = 0; k < ci && same < 0; k++) {
+      const o = out[k];
+      if (o.same >= 0 || t.edges[t.crossings[k].edge]?.kind !== e.kind) continue;
+      const d = Math.hypot(o.x - q.x, o.z - q.z);
+      if (d >= 3 || Math.abs(o.dx * q.dx + o.dz * q.dz) < 0.9 || Math.abs((q.x - o.x) * -o.dz + (q.z - o.z) * o.dx) > 1.5) continue;
+      if (c.signal && !t.crossings[k].signal) { o.same = ci; break; } // (the one with lights counts)
+      same = k;
+    }
+    out.push({ x: q.x, z: q.z, dx: q.dx, dz: q.dz, skew, half: (c.width / 2) * Math.hypot(1, skew), same });
+  });
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -531,6 +629,11 @@ function crossAt(l: Lane, x0: number, z0: number, x1: number, z1: number): numbe
     }
   }
   return -1;
+}
+
+/** Straight on, lane to lane: `n` incoming lanes from index `first` on, into `nOut` (each has at least one partner). */
+function laneToLane(first: number, n: number, nOut: number): [number, number][] {
+  return Array.from({ length: Math.max(n, nOut) }, (_, k) => [first + Math.min(k, n - 1), Math.min(k, nOut - 1)]);
 }
 
 /** Paths closer than this (m) through a junction conflict: two vehicles can't be on them at once. */
@@ -697,13 +800,22 @@ export function buildLaneGraph(t: Traffic, opts: LaneOptions = {}): LaneGraph {
         const pairs: [number, number][] = [];
         if (turn === 'right') pairs.push([0, 0]);
         else if (turn === 'left' || turn === 'uturn') pairs.push([nIn - 1, nOut - 1]);
-        else {
-          for (let k = 0; k < Math.max(nIn, nOut); k++) {
-            const p: [number, number] = [Math.min(k, nIn - 1), Math.min(k, nOut - 1)];
-            if (!pairs.some((q) => q[0] === p[0] && q[1] === p[1])) pairs.push(p);
-          }
-        }
+        else pairs.push(...laneToLane(0, nIn, nOut));
         candidates.push({ turn, nOut, pairs, exLanes: ex.lanes });
+      }
+      // A fork: the right lanes go to the right branch and the left ones to the left, so that their paths don't cross.
+      const ahead = candidates.filter((c) => c.turn === 'straight');
+      if (ahead.length === 2 && nIn > 1) {
+        const side = (c: (typeof ahead)[number]) => {
+          const l = lanes[c.exLanes[0]];
+          lanePoint(l, Math.min(12, l.length), tmp);
+          return (tmp.z - lastIn.pts[lastIn.pts.length - 1]) * d0[0] - (tmp.x - lastIn.pts[lastIn.pts.length - 2]) * d0[1];
+        };
+        const [r, l] = ahead.sort((a, b) => side(b) - side(a));
+        let toR = Math.min(nIn, r.nOut), fromL = Math.max(0, nIn - l.nOut);
+        if (toR < fromL) { if (r.nOut > l.nOut) toR = fromL; else fromL = toR; }
+        r.pairs = laneToLane(0, toR, r.nOut);
+        l.pairs = laneToLane(fromL, nIn - fromL, l.nOut);
       }
       // Every incoming lane needs a way out: a lane the lane rules left without a turn takes the nearest exit
       // lane of the straightest exit.
@@ -766,17 +878,17 @@ export function buildLaneGraph(t: Traffic, opts: LaneOptions = {}): LaneGraph {
   // Crossings on lanes: wherever a lane path cuts the crosswalk's line across the road (edge lanes, and the turns
   // through a junction when the crosswalk sits between the stop line and the junction).
   const laneCrossings: LaneCrossing[][] = lanes.map(() => []);
+  const cross = crossLines(t);
   t.crossings.forEach((c, ci) => {
     const e = t.edges[c.edge];
     if (!e) return;
-    const line = clean(e.points);
-    const q = pointOnLine(line, c.t * lineLength(line));
-    const nx = -q.dz, nz = q.dx, hw = e.width / 2 + 0.5;
+    const { dx, dz, skew, half } = cross[ci];
+    const nx = -dz + dx * skew, nz = dx + dz * skew, hw = e.width / 2 + 0.5;
     const x0 = c.x - nx * hw, z0 = c.z - nz * hw, x1 = c.x + nx * hw, z1 = c.z + nz * hw;
     const cand = [...edgeLanes[c.edge].ab, ...edgeLanes[c.edge].ba, ...junctions[e.a].turns, ...junctions[e.b].turns];
     for (const id of cand) {
       const s = crossAt(lanes[id], x0, z0, x1, z1);
-      if (s >= 0) laneCrossings[id].push({ crossing: ci, s, half: c.width / 2 });
+      if (s >= 0) laneCrossings[id].push({ crossing: ci, s, half });
     }
   });
   for (const list of laneCrossings) list.sort((x, y) => x.s - y.s);

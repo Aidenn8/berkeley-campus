@@ -72,6 +72,38 @@ def build_dtm(gsum, gcnt, offset: float) -> np.ndarray:
     return np.where(far, filled, 0.5 * filled + 0.5 * sm).astype(np.float32)
 
 
+def close_shafts(h: np.ndarray, dsm: np.ndarray, deep: float = 0.4, small: int = 12, most: int = 60, log=None) -> np.ndarray:
+    """Fills false pits: where the pulse went through a grate, a vent or a manhole, the ground class has the bottom of the
+    shaft, yet the first surface (dsm, on the grid twice as fine) lies level with the ground round it. A real hole, such as
+    an open stair or a light well, has its first surface down in it and stays."""
+    r = 5
+    y, x = np.mgrid[-r:r + 1, -r:r + 1]
+    lid = ndimage.grey_closing(h, footprint=x * x + y * y <= r * r)
+    depth = lid - h
+    lab, n = ndimage.label(depth > deep)
+    out, filled = h.copy(), 0
+    for i, s in enumerate(ndimage.find_objects(lab), 1):
+        m = lab[s] == i
+        cells = int(m.sum())
+        if cells > most or depth[s][m].max() < 0.7:
+            continue  # shallow: the bed of a creek, rough ground
+        iz, ix = np.nonzero(m)
+        iz, ix = iz + s[0].start, ix + s[1].start
+        first = np.stack([dsm[2 * iz + a, 2 * ix + b] for a in (0, 1) for b in (0, 1)]) - lid[iz, ix]
+        first = first[np.isfinite(first)]
+        if not len(first) or (first < -deep).mean() >= 0.05:
+            continue  # open to the sky: a real one
+        if (np.abs(first) <= deep).mean() < 0.3 and cells > small:
+            continue  # under a tree or a roof, and too wide for a shaft
+        w = tuple(slice(max(q.start - 2, 0), q.stop + 2) for q in s)
+        hit = ndimage.binary_dilation(lab[w] == i, iterations=2) & (depth[w] > 0.05) & ((lab[w] == i) | (lab[w] == 0))
+        out[w] = np.where(hit, lid[w], out[w])
+        filled += 1
+    if log:
+        log(f"  {filled} shafts under grates and manholes closed")
+    return out
+
+
 def core_dem(frame: Frame, grid: Grid) -> np.ndarray:
     """Terrain-tile DEM (z15, ~3.8 m) sampled on the core grid; the reference for the datum check."""
     m = Mosaic(config.WEST - 0.002, config.SOUTH - 0.002, config.EAST + 0.002, config.NORTH + 0.002, 15)

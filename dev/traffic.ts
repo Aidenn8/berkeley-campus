@@ -10,7 +10,9 @@ import { createEngine } from '../src/engine';
 import type { Engine, Quality } from '../src/engine/types';
 import type { World } from '../src/data/types';
 import { makeStubWorld } from '../src/data/stub';
+import { dataBase } from '../src/data/base';
 import { loadWorld } from '../src/data/load';
+import { digCreekBeds } from '../src/world/creekBed';
 import { buildWorld } from '../src/world';
 import { createSharedMaterials } from '../src/landmarks/materials';
 import { makeRoadCyclists, type TrafficShared } from '../src/traffic/types';
@@ -23,7 +25,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 async function getWorld(): Promise<{ world: World; stub: boolean }> {
   if (params.has('stub')) return { world: makeStubWorld(), stub: true };
-  const world = await loadWorld(new URL('/data/', location.href).href, (f) => { $('stats').textContent = `loading ${(f * 100) | 0}%`; });
+  const world = await loadWorld(dataBase('/data/'), (f) => { $('stats').textContent = `loading ${(f * 100) | 0}%`; });
+  digCreekBeds(world);
   if (world.traffic && world.traffic.edges.length) return { world, stub: false };
   console.warn('The real data has no road graph yet: using the stub world.');
   return { world: makeStubWorld(), stub: true };

@@ -1,0 +1,35 @@
+{
+ "note": "Street furniture corrected by hand, over what the bake works out from the lidar and the map (bake/lamps.py, bake/details.py). World metres: x east, z south of the Campanile. lamps.none: no lamp in this polygon (`poly`) or circle (`at`, `r`). lamps.add: a lamp `at`; `mast` for the city's street mast instead of the campus lantern. hedges.none: the map's hedges inside this polygon are left out (a landmark draws its own).",
+ "sources": {
+  "law": "campus access guide, The Law Building (photos of the west terrace and the south court), and the hedges of src/landmarks/law-building",
+  "sproul": "Wikimedia Commons, Upper Sproul Plaza empty on a Sunday morning.jpg, and Flickr, 'Berkeley - UC Berkeley: Sproul Plaza': no lamp posts between the plane trees",
+  "hertz": "campus access guide, Hertz Hall, and Flickr, 'Plaza by Bauer Wurster Hall at night': no lamp post in front of the south wall with the name",
+  "cwnight": "Flickr, 'Campanile Way at night' (view west from between Wheeler and California Hall): pairs of lanterns on both verges the whole way",
+  "cweast": "Flickr, 'Looking east along Campanile Way toward the Sather Tower', and Wikimedia Commons, Uc berkeley campus.jpg (2023): lanterns by the steps of the Valley Life Sciences Building and opposite",
+  "cwplanes": "Flickr, 'Campanile Way' (view west from the Esplanade): lanterns left and right between the planes by Wheeler Hall and Doe Library",
+  "knots": "lidar survey of 2021, raw points: a knot of dark returns at lantern height in the rim of a tree's crown (too close to it for bake/posts.py)"
+ },
+ "lamps": {"none": [
+  {"poly": [[-152, 246], [-118, 241], [-106, 352], [-142, 357]], "src": "sproul", "note": "Upper Sproul Plaza, from the fountain to Bancroft Way"},
+  {"poly": [[180, 130], [211, 124.6], [212, 133], [181, 138]], "src": "hertz", "note": "terrace south of Hertz Hall"}],
+  "add": [
+   {"at": [-124.2, 32.3], "src": "cwplanes knots", "note": "Campanile Way, by Doe Library"},
+   {"at": [-104.4, 42.6], "src": "cwplanes knots", "note": "Campanile Way, by the bed at Wheeler Hall's north-east corner"},
+   {"at": [-119.0, 46.4], "src": "cwplanes knots", "note": "Campanile Way, before the north front of Wheeler Hall"},
+   {"at": [-142.4, 37.0], "src": "cwplanes", "note": "Campanile Way, behind the round beds by Doe Library, halfway in the row"},
+   {"at": [-161.0, 42.7], "src": "cwplanes knots", "note": "Campanile Way, by Doe Library's south-west corner"},
+   {"at": [-150.3, 59.0], "src": "cwplanes knots", "note": "Campanile Way, by Wheeler Hall's north-west corner"},
+   {"at": [-173.9, 31.4], "src": "knots", "note": "Sather Road, east of California Hall"},
+   {"at": [-177.3, 42.5], "src": "knots", "note": "east of California Hall"},
+   {"at": [-145.1, 52.9], "src": "cwnight knots", "note": "Campanile Way, by Wheeler Hall"},
+   {"at": [-172.2, 63.5], "src": "cwnight knots", "note": "Campanile Way, corner of Sather Road"},
+   {"at": [-207.4, 58.4], "src": "cwnight cwplanes", "note": "Campanile Way, opposite the lantern at Durant Hall, where the lines of sight of the two photos cross"},
+   {"at": [-227.3, 75.1], "src": "cwnight knots", "note": "Campanile Way, between the planes west of Durant Hall"},
+   {"at": [-254.7, 73.9], "src": "cwnight", "note": "Campanile Way, under the conifers, by the spacing of the row"},
+   {"at": [-300.1, 86.3], "src": "cwnight knots", "note": "Campanile Way, by Valley Life Sciences"},
+   {"at": [-312.1, 102.0], "src": "cweast knots", "note": "Campanile Way, by Dwinelle Hall"},
+   {"at": [-383.3, 112.8], "src": "cweast knots", "note": "Campanile Way, by the west steps of Valley Life Sciences"}]},
+ "hedges": {"none": [
+  {"poly": [[314, 224], [326, 224], [326, 268], [314, 268]], "src": "law", "note": "west terrace of the Law Building: the hedges stand on its wall"},
+  {"poly": [[361, 256], [375, 256], [375, 270.5], [361, 270.5]], "src": "law", "note": "south court of the Law Building"}]}
+}

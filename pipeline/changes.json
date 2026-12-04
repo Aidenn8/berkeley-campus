@@ -1,0 +1,3382 @@
+{
+  "asOf": "2026-12-03",
+  "changes": [
+    {
+      "id": "gateway",
+      "action": "replace",
+      "osm": ["w1460048471"],
+      "name": "Barbara and Gerson Bakar Gateway",
+      "status": "complete",
+      "built": "2026",
+      "ground": 79.9,
+      "mat": "modern",
+      "wall": "#b9b0a2",
+      "roof": "flat",
+      "roofColor": "#d9d7d2",
+      "trim": "#eef0ee",
+      "parts": [
+        {
+          "what": "entry level west of the open passage (Morgan Bikeway runs through the building)",
+          "outline": [[-122.264379, 37.874258], [-122.264094, 37.874319], [-122.264062, 37.874243], [-122.263983, 37.874095], [-122.263956, 37.874], [-122.263922, 37.873835], [-122.26417, 37.873817], [-122.2642, 37.873868]],
+          "min": 0,
+          "height": 5.9,
+          "floors": 1,
+          "approx": true,
+          "wall": "#8f9a9c"
+        },
+        {
+          "what": "entry level east of the passage",
+          "outline": [[-122.263739, 37.874395], [-122.263195, 37.874481], [-122.262613, 37.873984], [-122.262927, 37.87394], [-122.262959, 37.873964], [-122.263027, 37.874012], [-122.263103, 37.874073], [-122.263166, 37.874122], [-122.26322, 37.874148], [-122.263273, 37.874159], [-122.263318, 37.874153], [-122.263348, 37.874127], [-122.263365, 37.874085], [-122.263364, 37.874027], [-122.263345, 37.873959], [-122.263324, 37.873888], [-122.263746, 37.87385], [-122.263766, 37.873945], [-122.26379, 37.874029], [-122.263805, 37.874108], [-122.263801, 37.874176], [-122.263775, 37.874233]],
+          "min": 0,
+          "height": 5.9,
+          "floors": 1,
+          "approx": true,
+          "wall": "#8f9a9c"
+        },
+        {
+          "what": "levels 2 to 4, over the passage",
+          "outline": [[-122.262914, 37.873919], [-122.262542, 37.873979], [-122.263183, 37.874491], [-122.263779, 37.874416], [-122.263786, 37.874308], [-122.263798, 37.874253], [-122.263824, 37.87419], [-122.26385, 37.874154], [-122.263882, 37.874134], [-122.263892, 37.874133], [-122.263923, 37.874131], [-122.263964, 37.874153], [-122.264005, 37.8742], [-122.264041, 37.874268], [-122.264071, 37.874346], [-122.264416, 37.874278], [-122.264206, 37.873784], [-122.263867, 37.873815], [-122.263316, 37.873864], [-122.263332, 37.8739], [-122.263353, 37.873953], [-122.263366, 37.874014], [-122.263365, 37.874071], [-122.263342, 37.874118], [-122.263297, 37.874143], [-122.263263, 37.874147], [-122.263204, 37.874137], [-122.263141, 37.87411], [-122.263064, 37.874058], [-122.263, 37.874005]],
+          "min": 5.9,
+          "height": 21.0,
+          "floors": 3,
+          "roofColor": "#b98a78",
+          "roofKind": "paving"
+        },
+        {
+          "what": "level 5 west pavilion, under a thin overhanging roof",
+          "outline": [[-122.264372, 37.874255], [-122.264103, 37.874313], [-122.264073, 37.874248], [-122.264035, 37.874179], [-122.263969, 37.874084], [-122.263901, 37.874036], [-122.263808, 37.874022], [-122.26364, 37.874032], [-122.263431, 37.874056], [-122.263394, 37.87389], [-122.264167, 37.873824]],
+          "min": 21.0,
+          "height": 27.7,
+          "floors": 1,
+          "approx": true,
+          "wall": "#8f9a9c"
+        },
+        {
+          "what": "level 5 east pavilion and plant",
+          "outline": [[-122.263718, 37.874394], [-122.263216, 37.874474], [-122.262647, 37.873986], [-122.262861, 37.873957], [-122.262951, 37.874032], [-122.263076, 37.874144], [-122.263153, 37.874213], [-122.263228, 37.874261], [-122.263282, 37.874283], [-122.263341, 37.874294], [-122.263438, 37.874287], [-122.263528, 37.874274], [-122.263745, 37.874219]],
+          "min": 21.0,
+          "height": 27.7,
+          "floors": 1,
+          "approx": true,
+          "wall": "#8f9a9c"
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://regents.universityofcalifornia.edu/regmeet/mar22/f2attach3.pdf",
+        "https://capitalstrategies.berkeley.edu/sites/default/files/2021lrdpeir_addendum1-gatewaynewacademicbuilding-final_withappendices.pdf",
+        "https://capitalstrategies.berkeley.edu/gateway",
+        "https://news.berkeley.edu/2026/05/13/new-gateway-building-creates-dedicated-campus-hub-for-ai-computing/",
+        "https://www.berkeley.edu/map/barbara-and-gerson-bakar-gateway/",
+        "https://inspire.berkeley.edu/o/barbara-and-gerson-bakar-gateway-opens/"
+      ],
+      "note": "Official name The Barbara and Gerson Bakar Gateway. Level 1 is at 262 ft (79.9 m), level 5 and its red-paved roof terrace 69 ft higher, roof edge 91 ft (27.7 m); a basement level 17 ft down shows on the west side. Vertical glass strips, dark glass between pale etched glass and metal fins; white steel round canopy in the south courtyard; oval skylight in the terrace. Opened for autumn 2026"
+    },
+    {
+      "id": "undergraduate-academic-building",
+      "action": "replace",
+      "osm": ["w1460053154"],
+      "name": "Undergraduate Academic Building",
+      "status": "complete",
+      "built": "2026",
+      "ground": 72.8,
+      "mat": "stucco",
+      "wall": "#e6e0d2",
+      "trim": "#d6a56c",
+      "roof": "flat",
+      "roofColor": "#d8d5cd",
+      "parts": [
+        {
+          "what": "north wing along Campanile Way, five floors",
+          "outline": [[-122.261893, 37.870819], [-122.261945, 37.870961], [-122.261402, 37.871086], [-122.261349, 37.870944], [-122.261523, 37.870904]],
+          "min": 0,
+          "height": 21.9,
+          "floors": 5
+        },
+        {
+          "what": "floors 4 and 5 of the north wing on steel legs over the west entrance plaza",
+          "outline": [[-122.261893, 37.870819], [-122.26205, 37.870783], [-122.262102, 37.870925], [-122.261945, 37.870961]],
+          "min": 13.1,
+          "height": 21.9,
+          "floors": 2
+        },
+        {
+          "what": "east wing facing Dwinelle, three floors with open timber galleries on the court side",
+          "outline": [[-122.261523, 37.870904], [-122.261349, 37.870944], [-122.261219, 37.870591], [-122.261392, 37.870551]],
+          "min": 0,
+          "height": 13.4,
+          "floors": 3
+        },
+        {
+          "what": "auditorium, roof is a planted terrace at level 2",
+          "outline": [[-122.261538, 37.870902], [-122.261418, 37.870611], [-122.261676, 37.870551], [-122.261706, 37.870587], [-122.261738, 37.870624], [-122.261779, 37.87066], [-122.261812, 37.870687], [-122.261828, 37.870708], [-122.261839, 37.870731], [-122.261841, 37.870753], [-122.261831, 37.870779], [-122.261815, 37.870798], [-122.261793, 37.870811], [-122.261793, 37.870843]],
+          "min": 0,
+          "height": 4.6,
+          "floors": 1,
+          "approx": true,
+          "wall": "#b5a898",
+          "mat": "concrete",
+          "roofColor": "#b9b4aa",
+          "roofKind": "paving"
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://lmnarchitects.com/project/undergraduate-academic-building-university-of-california-berkeley",
+        "https://capitalstrategies.berkeley.edu/sites/default/files/2021lrdpeir_addendum3-acadrepbldg-withappendices.pdf",
+        "https://capitalstrategies.berkeley.edu/undergraduate-academic-building",
+        "https://news.berkeley.edu/2026/08/19/in-the-heart-of-campus-a-new-hub-opens-for-undergraduate-education/"
+      ],
+      "note": "L shape on the old Dwinelle car park. Cream panels, narrow dark windows in pairs, timber ceilings and beams showing in the galleries. Heights: about 72 ft for five floors, split between floors by scaling the west elevation of the architects; the auditorium parapet is 1.1 m higher than its terrace"
+    },
+    {
+      "id": "anchor-house",
+      "action": "replace",
+      "osm": ["w1024370045"],
+      "name": "Anchor House",
+      "status": "complete",
+      "built": "2024",
+      "ground": 64.5,
+      "mat": "brick",
+      "wall": "#8b8b8e",
+      "trim": "#d3c6b4",
+      "roof": "flat",
+      "roofColor": "#9d9c98",
+      "parts": [
+        {
+          "what": "street level, dark brick, shops",
+          "outline": [[-122.266379, 37.873239], [-122.266948, 37.873171], [-122.266805, 37.872493], [-122.26629, 37.872563]],
+          "min": 0,
+          "height": 6.6,
+          "floors": 1,
+          "wall": "#4b4342"
+        },
+        {
+          "what": "levels 2 and 3, dark brick, open corner porch at Oxford and University",
+          "outline": [[-122.26695, 37.873169], [-122.266377, 37.873241], [-122.266314, 37.872737], [-122.26645, 37.87272], [-122.266435, 37.872651], [-122.26653, 37.872639], [-122.266508, 37.872533], [-122.266804, 37.872496]],
+          "holes": [
+            [[-122.266747, 37.873055], [-122.266534, 37.873082], [-122.266482, 37.872677], [-122.266661, 37.872655]]
+          ],
+          "min": 6.6,
+          "height": 13.5,
+          "floors": 2,
+          "approx": true,
+          "wall": "#4b4342"
+        },
+        {
+          "what": "levels 4 to 12 round a courtyard: grid of cream brick piers with grey metal between the windows",
+          "outline": [[-122.266379, 37.873239], [-122.266948, 37.873171], [-122.266805, 37.872493], [-122.26629, 37.872563]],
+          "holes": [
+            [[-122.266747, 37.873055], [-122.266534, 37.873082], [-122.266482, 37.872677], [-122.266661, 37.872655]]
+          ],
+          "min": 13.5,
+          "height": 43.7,
+          "floors": 9,
+          "approx": true
+        },
+        {
+          "what": "levels 13 and 14, dark metal, open terraces at the south-east and north-west corners under the roof",
+          "outline": [[-122.26684, 37.873183], [-122.266377, 37.873241], [-122.266301, 37.87268], [-122.266432, 37.872664], [-122.266407, 37.872546], [-122.266804, 37.872496], [-122.26693, 37.873078], [-122.26682, 37.873092]],
+          "holes": [
+            [[-122.266747, 37.873055], [-122.266534, 37.873082], [-122.266482, 37.872677], [-122.266661, 37.872655]]
+          ],
+          "min": 43.7,
+          "height": 50.0,
+          "floors": 2,
+          "approx": true,
+          "wall": "#41464c",
+          "mat": "modern",
+          "trim": "#41464c"
+        },
+        {
+          "what": "roof slab over the corner terraces",
+          "outline": [[-122.266379, 37.873239], [-122.266948, 37.873171], [-122.266805, 37.872493], [-122.26629, 37.872563]],
+          "holes": [
+            [[-122.266747, 37.873055], [-122.266534, 37.873082], [-122.266482, 37.872677], [-122.266661, 37.872655]]
+          ],
+          "min": 50.0,
+          "height": 50.7,
+          "approx": true,
+          "wall": "#41464c",
+          "mat": "modern",
+          "trim": "#41464c"
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://regents.universityofcalifornia.edu/regmeet/july21/f5attach3.pdf",
+        "https://regents.universityofcalifornia.edu/regmeet/july21/f5.pdf",
+        "https://capitalstrategies.berkeley.edu/anchorhouse"
+      ],
+      "note": "Helen Diller Anchor House, 1950 Oxford Street, for transfer students, opened August 2024. Roof edge 170 ft 6 in above the University and Oxford corner, 161 ft 11 in at Berkeley Way; metal screens round the roof plant rise another 3.3 m (6.7 m over the lifts). Double-height terraces in the middle of the Oxford and Walnut fronts at levels 4, 7, 10 and 13. The lidar saw the older buildings on the site"
+    },
+    {
+      "id": "judith-heumann-house",
+      "action": "replace",
+      "osm": ["w1433636686", "w7805676"],
+      "name": "Judith E. Heumann House",
+      "status": "construction",
+      "visible": "Both wings stand at full height with all facade panels on since October 2026; interior work goes on. The rest of the block is bare dirt with machines and stored material, closed off by a double row of brown shipping containers",
+      "ground": 80.2,
+      "mat": "modern",
+      "wall": "#dcdcda",
+      "trim": "#4a4e52",
+      "roof": "flat",
+      "roofColor": "#cfcfcb",
+      "parts": [
+        {
+          "what": "north wing along Haste Street, 12 floors, white and pale grey panels with dark window strips; end walls are red",
+          "outline": [[-122.257557, 37.866051], [-122.256429, 37.866195], [-122.256394, 37.866026], [-122.257523, 37.865882]],
+          "min": 0,
+          "height": 38.6,
+          "floors": 12
+        },
+        {
+          "what": "north lift tower, blue glass strip, above the roof of the north wing",
+          "outline": [[-122.256955, 37.866139], [-122.256824, 37.866156], [-122.25678, 37.865935], [-122.25691, 37.865918]],
+          "min": 38.6,
+          "height": 43.6,
+          "approx": true,
+          "wall": "#7d8e97"
+        },
+        {
+          "what": "lift machine room",
+          "outline": [[-122.256926, 37.866112], [-122.256837, 37.866123], [-122.256819, 37.866031], [-122.256907, 37.86602]],
+          "min": 43.6,
+          "height": 46.9,
+          "approx": true,
+          "wall": "#5b6165"
+        },
+        {
+          "what": "south wing, six floors in red panels over an open passage, solar panels on the roof",
+          "outline": [[-122.256952, 37.865913], [-122.256737, 37.86594], [-122.256638, 37.865447], [-122.256852, 37.86542]],
+          "min": 8.2,
+          "height": 27.0,
+          "floors": 6,
+          "wall": "#854539",
+          "roofColor": "#3f4a5a",
+          "roofKind": "solar"
+        },
+        {
+          "what": "south wing, pillars and lobby at the north end of the passage",
+          "outline": [[-122.256937, 37.865915], [-122.256753, 37.865938], [-122.256727, 37.865814], [-122.256912, 37.86579]],
+          "min": 0,
+          "height": 8.2,
+          "floors": 2,
+          "approx": true,
+          "mat": "concrete",
+          "wall": "#b7b1a8"
+        },
+        {
+          "what": "south wing, concrete core at the Dwight Way end of the passage",
+          "outline": [[-122.256854, 37.865524], [-122.256674, 37.865547], [-122.256653, 37.865445], [-122.256833, 37.865422]],
+          "min": 0,
+          "height": 8.2,
+          "floors": 2,
+          "approx": true,
+          "mat": "concrete",
+          "wall": "#b7b1a8"
+        }
+      ],
+      "site": {
+        "outline": [[-122.257845, 37.865291], [-122.25793, 37.865694], [-122.257998, 37.866029], [-122.256435, 37.866235], [-122.256289, 37.865483]],
+        "fence": "containers",
+        "surface": "dirt",
+        "what": "People's Park building site: brown shipping containers stacked two high along all four streets"
+      },
+      "confidence": "high",
+      "sources": [
+        "https://regents.universityofcalifornia.edu/regmeet/sept21/f3attach4.pdf",
+        "https://regents.universityofcalifornia.edu/regmeet/sept21/f3.pdf",
+        "https://www.berkeleyside.org/2026/10/16/peoples-park-student-housing-facade-in-place",
+        "https://www.berkeleyside.org/2026/09/29/uc-berkeley-construction-map",
+        "https://peoplesparkhousing.berkeley.edu/student-housing"
+      ],
+      "note": "UC Berkeley housing for about 1,100 students on People's Park, opens autumn 2027. Roof of the north wing about 133 ft above the Haste Street sidewalk, lift tower up to 154 ft. The OSM outline is 7 m short at the Bowditch end: the outline here is the Regents plan laid on the property corners. The supportive housing planned for the west edge had not started when last reported"
+    },
+    {
+      "id": "heathcock-hall",
+      "action": "replace",
+      "osm": ["w1537594654", "w128463206"],
+      "name": "Heathcock Hall",
+      "status": "construction",
+      "visible": "Frame and glass walls are complete, white machinery covers the roof, a hoist runs up the Gayley Road side and the tower crane still stands. Blue screened fence round the site",
+      "ground": 106.7,
+      "mat": "modern",
+      "wall": "#5f6f6d",
+      "trim": "#a9c0b4",
+      "roof": "flat",
+      "roofColor": "#c9ccca",
+      "parts": [
+        {
+          "what": "six floors and a glass screen round the roof as high as a floor, dark green-grey glass with pale green bands at the floors",
+          "outline": [[-122.255699, 37.873568], [-122.255421, 37.873635], [-122.2553, 37.873314], [-122.255555, 37.87315], [-122.255605, 37.87328], [-122.255591, 37.873284]],
+          "min": 0,
+          "height": 31.8,
+          "floors": 7
+        },
+        {
+          "what": "white roof machinery",
+          "outline": [[-122.255644, 37.873535], [-122.255486, 37.873572], [-122.255395, 37.87333], [-122.255553, 37.873293]],
+          "min": 31.8,
+          "height": 35.8,
+          "approx": true,
+          "wall": "#e8e9e8",
+          "trim": "#b5b8b8"
+        }
+      ],
+      "site": {
+        "outline": [[-122.255884, 37.873517], [-122.255828, 37.873417], [-122.255852, 37.873345], [-122.25567, 37.87338], [-122.255647, 37.873362], [-122.25557, 37.873145], [-122.255535, 37.873154], [-122.255535, 37.87319], [-122.255398, 37.873289], [-122.255269, 37.873335], [-122.25497, 37.873057], [-122.25481, 37.873145], [-122.254922, 37.873257], [-122.255112, 37.873414], [-122.255185, 37.873493], [-122.25525, 37.873577], [-122.255315, 37.873637], [-122.255451, 37.873667], [-122.255612, 37.873672], [-122.255599, 37.873653], [-122.255667, 37.873625], [-122.255968, 37.873555]],
+        "fence": "screened",
+        "surface": "dirt",
+        "cranes": [[-122.2552195, 37.8734766, 58]],
+        "what": "blue fence screens along Gayley Road and University Drive; crane mast on the Gayley Road side (position from a March 2026 satellite picture)",
+        "screen": "#4565a0",
+        "craneColors": [
+          "#d6cba2"
+        ],
+        "craneJibs": [[208, 50, 0]]
+      },
+      "confidence": "high",
+      "sources": [
+        "https://capitalstrategies.berkeley.edu/sites/default/files/2021lrdpeir_addendum4-heathcockhall_appendices.pdf",
+        "https://capitalstrategies.berkeley.edu/heathcock",
+        "https://drive.google.com/file/d/1eYUiHWGpyb9TRQfReFpKt3umY4OUwfhj/view",
+        "https://www.berkeleyside.org/2026/09/29/uc-berkeley-construction-map"
+      ],
+      "note": "Chemistry laboratories between Latimer and Lewis halls. Level 1 is at 350 ft 1 in and the roof at 439 ft 8 in (project newsletter, October 2026); the glass goes on above it to a parapet about 95 ft above grade at the north-west corner (110.4 m), which is also where the March 2026 satellite picture puts it. The old link building between Latimer and Lewis (OSM w128463206) came down in June 2025. Project completion November 2027"
+    },
+    {
+      "id": "bancroft-parking-structure",
+      "action": "replace",
+      "osm": ["w24025044"],
+      "name": "Bancroft Parking Structure",
+      "status": "complete",
+      "built": "2026",
+      "ground": 91.8,
+      "mat": "concrete",
+      "wall": "#cfc9c5",
+      "trim": "#cfc9c5",
+      "roof": "flat",
+      "roofColor": "#c6c6bd",
+      "parts": [
+        {
+          "what": "eight parking levels, pale precast concrete frame with wide open bays; the top deck is open to the sky",
+          "outline": [[-122.256052, 37.869882], [-122.255625, 37.869937], [-122.255498, 37.869307], [-122.255924, 37.869252]],
+          "min": 0,
+          "height": 26.4,
+          "floors": 8,
+          "approx": true
+        },
+        {
+          "what": "lift tower at the north-west corner",
+          "outline": [[-122.256029, 37.869858], [-122.255979, 37.869864], [-122.255963, 37.869784], [-122.256013, 37.869777]],
+          "min": 26.4,
+          "height": 33.5,
+          "approx": true,
+          "wall": "#d8d6d2"
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://capitalstrategies.berkeley.edu/sites/default/files/2021lrdpeir_addendum6-bancroftparking_20240823.pdf",
+        "https://capitalstrategies.berkeley.edu/bancroft-parking",
+        "https://www.berkeleyside.org/2026/09/29/uc-berkeley-construction-map",
+        "https://www.clarkpacific.com/project/uc-berkeley-bancroft-parking-structure/"
+      ],
+      "note": "660 spaces, opened September 2026. Top deck about 83 ft (25.3 m) above the ground, lift tower up to 114 ft. It replaced the sunken garage with tennis courts on top that the lidar and the 2022 aerial show. The OSM outline still has the 3,550 m2 shape of the old garage. A light net on curved posts rings the top deck"
+    },
+    {
+      "id": "grimes-engineering-center",
+      "action": "replace",
+      "osm": ["w25079275"],
+      "name": "Grimes Engineering Center",
+      "was": "Bechtel Engineering Center",
+      "status": "complete",
+      "built": "2025",
+      "ground": 102.3,
+      "mat": "concrete",
+      "wall": "#b9ada0",
+      "trim": "#3c4647",
+      "roof": "flat",
+      "roofColor": "#f1f1ee",
+      "parts": [
+        {
+          "what": "level 1 (Kresge Engineering Library), tan concrete of 1980, shows on the south-west side below the plaza",
+          "outline": [[-122.258451, 37.873976], [-122.258391, 37.873989], [-122.258363, 37.873913], [-122.258105, 37.87397], [-122.258078, 37.873894], [-122.258222, 37.873862], [-122.258229, 37.873883], [-122.258404, 37.873844]],
+          "min": -4.6,
+          "height": 0.6,
+          "wall": "#ad967c",
+          "roofColor": "#b9b6ae",
+          "roofKind": "paving"
+        },
+        {
+          "what": "level 2, pale panels with wide dark windows; its roof is the paved terrace round the pavilion",
+          "outline": [[-122.258543, 37.874235], [-122.257848, 37.87439], [-122.25775, 37.874115], [-122.257811, 37.874101], [-122.257789, 37.874041], [-122.258363, 37.873913], [-122.258391, 37.873989], [-122.258451, 37.873976]],
+          "min": 0,
+          "height": 4.4,
+          "floors": 1,
+          "roofColor": "#a9a7a2",
+          "roofKind": "paving"
+        },
+        {
+          "what": "levels 3 and 4, dark glass pavilion set back behind the terrace",
+          "outline": [[-122.258432, 37.874195], [-122.257916, 37.87431], [-122.257835, 37.874083], [-122.258352, 37.873968]],
+          "min": 4.4,
+          "height": 12.2,
+          "floors": 2,
+          "mat": "modern",
+          "wall": "#36403f",
+          "trim": "#e4e3df"
+        },
+        {
+          "what": "thin white louvred roof canopy on white steel columns",
+          "outline": [[-122.258533, 37.874207], [-122.257877, 37.874354], [-122.257755, 37.874012], [-122.258411, 37.873866]],
+          "min": 12.9,
+          "height": 13.6,
+          "open": true,
+          "mat": "modern",
+          "wall": "#e9e8e4",
+          "trim": "#e9e8e4"
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://capitalstrategies.berkeley.edu/sites/default/files/2021lrdpeir_addendum2-bechtel-final-with-appendices-locked.pdf",
+        "https://www.berkeleyside.org/2026/09/29/uc-berkeley-construction-map",
+        "https://engineering.berkeley.edu/grimes-engineering-center/"
+      ],
+      "note": "The old underground Bechtel Engineering Center with two new glass floors, reopened in 2025. Level 2 is at 335.5 ft, level 3 is 14 ft higher; canopy edge measured on the south elevation view. OSM tags it layer -1, so it was not drawn. Canopy columns stand about every 8 m along the terrace edge"
+    },
+    {
+      "id": "bancroft-fulton-student-housing",
+      "action": "replace",
+      "osm": ["w1531752525", "w1500943799"],
+      "name": "Bancroft-Fulton Student Housing",
+      "status": "construction",
+      "visible": "Raw concrete frame: the Bancroft end had reached its ninth floor in mid-November 2026, the long east wing about seven, the low Fulton Street part two or three. First grey facade panels on level 2 along Bancroft; two tower cranes (green and red)",
+      "ground": 61.5,
+      "mat": "concrete",
+      "wall": "#a49d93",
+      "trim": "#3f6fa3",
+      "roof": "flat",
+      "roofColor": "#b09a7c",
+      "parts": [
+        {
+          "what": "tower on Bancroft Way, bare slabs and columns with blue nets, nine of 23 floors",
+          "outline": [[-122.265348, 37.867816], [-122.265799, 37.867759], [-122.265762, 37.86758], [-122.265529, 37.86761], [-122.265312, 37.867637]],
+          "min": 0,
+          "height": 32.0,
+          "floors": 9
+        },
+        {
+          "what": "east wing towards Durant Avenue, bare slabs, about seven of ten floors",
+          "outline": [[-122.265529, 37.86761], [-122.265312, 37.867637], [-122.265209, 37.867125], [-122.265425, 37.867098]],
+          "min": 0,
+          "height": 24.5,
+          "floors": 7,
+          "approx": true
+        },
+        {
+          "what": "low part along Fulton Street, tall columns",
+          "outline": [[-122.265529, 37.86761], [-122.265762, 37.86758], [-122.265659, 37.867069], [-122.265425, 37.867098]],
+          "min": 0,
+          "height": 9.5,
+          "floors": 2,
+          "approx": true
+        }
+      ],
+      "site": {
+        "outline": [[-122.265666, 37.867028], [-122.265189, 37.867084], [-122.265355, 37.867862], [-122.265536, 37.867838], [-122.265539, 37.867852], [-122.265889, 37.867806], [-122.265734, 37.867037]],
+        "fence": "screened",
+        "surface": "dirt",
+        "cranes": [[-122.2656709, 37.8675216, 72], [-122.2657358, 37.8672787, 52]],
+        "what": "truck lane inside the fence along Fulton Street",
+        "craneColors": [
+          "#5a7d60",
+          "#a04c43"
+        ],
+        "craneJibs": [[95, 45, 55], [60, 38, 60]]
+      },
+      "confidence": "medium",
+      "sources": [
+        "https://sfyimby.com/2026/11/facade-installation-starts-at-2200-bancroft-way-berkeley.html",
+        "https://capitalstrategies.berkeley.edu/bancroft-fulton-construction-updates",
+        "https://capitalstrategies.berkeley.edu/Bancroft-Fulton",
+        "https://sfyimby.com/2026/03/construction-starts-on-23-story-uc-berkeley-dorms-will-become-citys-tallest.html"
+      ],
+      "note": "Will be 23 floors and 276 ft (84.1 m) with a 118 ft wing, opening in 2028. Frame heights are floor counts times about 3.5 m. Crane places are read off a drone picture in the November 2026 newsletter"
+    },
+    {
+      "id": "innovation-zone",
+      "action": "add",
+      "osm": ["w209399845"],
+      "name": "UC Berkeley Innovation Zone",
+      "status": "construction",
+      "visible": "Cleared block with foundation work: concrete mat and reinforcement at the Addison Street end, dug ground at the University Avenue end, one red tower crane",
+      "site": {
+        "outline": [[-122.266901, 37.872247], [-122.266265, 37.872326], [-122.266226, 37.87228], [-122.266131, 37.871534], [-122.266424, 37.871496], [-122.266714, 37.871459], [-122.267039, 37.871417], [-122.267114, 37.871793], [-122.267303, 37.871767], [-122.267329, 37.871763], [-122.267353, 37.871885], [-122.267354, 37.871891], [-122.267402, 37.872138], [-122.267404, 37.872149], [-122.267409, 37.872179]],
+        "fence": "screened",
+        "surface": "dirt",
+        "depth": 3.0,
+        "cranes": [[-122.2665895, 37.8717724, 50]],
+        "what": "fence and orange barriers along University, Oxford and Addison",
+        "craneColors": [
+          "#a04c43"
+        ]
+      },
+      "confidence": "medium",
+      "sources": [
+        "https://sfyimby.com/2026/09/foundation-underway-for-2140-university-avenue-downtown-berkeley.html",
+        "https://sfyimby.com/2025/10/university-hall-demolished-for-uc-berkeley-innovation-zone-downtown-berkeley.html",
+        "https://www.berkeleyside.org/2026/09/29/uc-berkeley-construction-map"
+      ],
+      "note": "Site of University Hall (demolished 2024-25) and its neighbours. Bakar Labs for Energy & Materials (five floors, south, 2028) and the Innovative Genomics Institute with Bakar Labs (north, 2029). Last picture found is from September 2026: steel for the first building may have started since. Crane place and pit depth are estimates"
+    },
+    {
+      "id": "clean-energy-campus",
+      "action": "add",
+      "osm": ["w1541173525"],
+      "name": "Clean Energy Campus Project",
+      "status": "construction",
+      "visible": "North Field and the ground round it fenced off and dug up: earth mounds, excavators, no grass",
+      "site": {
+        "outline": [[-122.256839, 37.870695], [-122.257083, 37.870873], [-122.257185, 37.870877], [-122.25734, 37.870891], [-122.258073, 37.870584], [-122.258055, 37.870534], [-122.257991, 37.870556], [-122.257983, 37.870541], [-122.25797, 37.870539], [-122.257958, 37.870555], [-122.257692, 37.870436], [-122.257595, 37.870384], [-122.257543, 37.870343], [-122.257514, 37.870274], [-122.257457, 37.870235], [-122.257406, 37.869999], [-122.257432, 37.869994], [-122.257457, 37.869914], [-122.25752, 37.869851], [-122.257569, 37.869783], [-122.257289, 37.869849], [-122.257242, 37.869742], [-122.25718, 37.869757], [-122.257172, 37.869736], [-122.256782, 37.869828], [-122.256789, 37.869848], [-122.256671, 37.869876], [-122.2567, 37.869954], [-122.256426, 37.870019], [-122.256386, 37.869915], [-122.255883, 37.869999], [-122.255943, 37.870314], [-122.256271, 37.870254], [-122.256381, 37.870606], [-122.255837, 37.870681], [-122.255933, 37.870803]],
+        "fence": "screened",
+        "surface": "dirt",
+        "what": "green screened chain-link fence; trees round the edge stay",
+        "screen": "#3f6b4a"
+      },
+      "confidence": "high",
+      "sources": [
+        "https://www.berkeleyside.org/2026/09/29/uc-berkeley-construction-map",
+        "https://cleanenergycampus.berkeley.edu/",
+        "https://capitalstrategies.berkeley.edu/news/building-sustainable-future-introducing-berkeley-clean-energy-campus-project"
+      ],
+      "note": "An electric heating and cooling plant is being built under the field, to finish about 2030. The lidar, the aerial and the March 2026 satellite picture still show the lawn; work started after that"
+    },
+    {
+      "id": "cal-beach-volleyball-complex",
+      "action": "add",
+      "osm": ["w1455952054"],
+      "name": "Cal Beach Volleyball Complex",
+      "status": "construction",
+      "visible": "Team building framed and roofed, walls going on; five sand courts being finished behind a retaining wall along Fulton Street",
+      "ground": 62.0,
+      "mat": "brick",
+      "wall": "#4d4a47",
+      "trim": "#c08a55",
+      "roof": "flat",
+      "roofColor": "#d3b28a",
+      "parts": [
+        {
+          "what": "one-floor team building, dark brick",
+          "outline": [[-122.265591, 37.868235], [-122.265779, 37.868211], [-122.265716, 37.868054], [-122.265679, 37.868037], [-122.265553, 37.868054]],
+          "min": 0,
+          "height": 5.4,
+          "floors": 1,
+          "approx": true
+        },
+        {
+          "what": "flat timber roof, wide overhang towards the courts",
+          "outline": [[-122.265572, 37.868279], [-122.265825, 37.868246], [-122.265738, 37.868036], [-122.265686, 37.868019], [-122.265523, 37.86804]],
+          "min": 5.4,
+          "height": 6.2,
+          "open": true,
+          "approx": true,
+          "mat": "wood",
+          "wall": "#c08a55"
+        }
+      ],
+      "site": {
+        "outline": [[-122.26577, 37.869394], [-122.265482, 37.868001], [-122.265566, 37.86799], [-122.265652, 37.86799], [-122.265715, 37.868008], [-122.265785, 37.868064], [-122.265817, 37.868176], [-122.26607, 37.868701], [-122.266082, 37.868745], [-122.266085, 37.868796], [-122.266079, 37.868843], [-122.266062, 37.86889], [-122.266008, 37.868984]],
+        "fence": "chainlink",
+        "surface": "sand",
+        "what": "courts lie north of the building: 77 by 22 m of sand beside the stadium wall"
+      },
+      "confidence": "medium",
+      "sources": [
+        "https://capitalstrategies.berkeley.edu/sites/default/files/cal_beach_volleyball_complex_project_final_is-mnd_with_sign_1.pdf",
+        "https://capitalstrategies.berkeley.edu/beach-volleyball",
+        "https://www.berkeleyside.org/2026/09/29/uc-berkeley-construction-map"
+      ],
+      "note": "Seen in August 2026, then \"due to be completed soon\"; the team moves in for the 2027 season. Building at most 23.5 ft high. Light poles 50 to 70 ft, eight of them along the courts"
+    },
+    {
+      "id": "cal-softball-field",
+      "action": "replace",
+      "osm": ["w69020840", "w311951326"],
+      "name": "Cal Softball Field",
+      "was": "Levine-Fricke Softball Field",
+      "status": "construction",
+      "visible": "New concrete stand and team building along the west and south sides of a rebuilt field; the old field, stands and part of the Witter car park are gone",
+      "ground": 148.9,
+      "mat": "concrete",
+      "wall": "#bdbab3",
+      "trim": "#2d4f93",
+      "roof": "flat",
+      "roofColor": "#a9adb0",
+      "parts": [
+        {
+          "what": "team rooms under the concourse, first-base side",
+          "outline": [[-122.247979, 37.871754], [-122.247879, 37.871793], [-122.247678, 37.871504], [-122.247769, 37.871463]],
+          "min": 0,
+          "height": 6.1,
+          "floors": 1,
+          "approx": true
+        },
+        {
+          "what": "batting cages and rooms behind home plate, press box above",
+          "outline": [[-122.247858, 37.871429], [-122.247701, 37.87148], [-122.247589, 37.871341], [-122.247725, 37.871275], [-122.247781, 37.871326]],
+          "min": 0,
+          "height": 6.1,
+          "floors": 1,
+          "approx": true
+        }
+      ],
+      "site": {
+        "outline": [[-122.248193, 37.871783], [-122.248056, 37.871872], [-122.247713, 37.871978], [-122.247462, 37.872075], [-122.247213, 37.872011], [-122.247077, 37.871938], [-122.246887, 37.87163], [-122.24715, 37.871496], [-122.247549, 37.871337], [-122.247732, 37.871257], [-122.247878, 37.87142], [-122.24799, 37.871637]],
+        "fence": "screened",
+        "surface": "dirt",
+        "approx": true,
+        "what": "from the March 2026 satellite picture"
+      },
+      "confidence": "medium",
+      "sources": [
+        "https://capitalstrategies.berkeley.edu/softball",
+        "https://calbears.com/news/2025/4/2/cal-to-break-ground-on-renovated-softball-facility.aspx",
+        "https://regents.universityofcalifornia.edu/regmeet/sept24/f7.pdf",
+        "https://www.berkeleyside.org/2026/09/29/uc-berkeley-construction-map"
+      ],
+      "note": "Two-level precast building, 30,500 sq ft, concourse 20 ft up and press box to 35 ft, artificial turf, 1,511 seats, ready for the 2027 season. How far the turf and seats had got in December 2026 is not established, so it is kept as a fenced site"
+    },
+    {
+      "id": "ace-berkeley",
+      "action": "replace",
+      "osm": ["w28595724"],
+      "name": "Ace Berkeley",
+      "status": "complete",
+      "built": "2024",
+      "ground": 60.6,
+      "mat": "brick",
+      "wall": "#4f5358",
+      "trim": "#8d9296",
+      "roof": "flat",
+      "roofColor": "#c9c7c1",
+      "parts": [
+        {
+          "what": "seven lower floors, dark charcoal brick",
+          "outline": [[-122.26833, 37.872992], [-122.267908, 37.873044], [-122.267852, 37.872686], [-122.268001, 37.872665], [-122.268289, 37.872628]],
+          "min": 0,
+          "height": 21.8,
+          "floors": 7
+        },
+        {
+          "outline": [[-122.26831, 37.872979], [-122.268272, 37.872645], [-122.268004, 37.872679], [-122.267872, 37.872698], [-122.267923, 37.873028]],
+          "height": 36.6,
+          "approx": true,
+          "what": "five upper floors, white panels, set back from the street",
+          "min": 21.8,
+          "floors": 5,
+          "mat": "modern",
+          "wall": "#e4e4e1",
+          "trim": "#c9763a"
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://sfyimby.com/2024/05/construction-wrapping-up-for-1951-shattuck-avenue-downtown-berkeley.html",
+        "https://scb.com/project/1951-shattuck/"
+      ],
+      "note": "1951 Shattuck Avenue, 12 floors, 120 ft (36.6 m), SCB. The set-back of the upper floors is read off photos"
+    },
+    {
+      "id": "hub-bancroft",
+      "action": "replace",
+      "osm": ["w1278116898"],
+      "name": "Hub Bancroft",
+      "status": "complete",
+      "built": "2024",
+      "ground": 86.0,
+      "mat": "brick",
+      "wall": "#c9bda8",
+      "trim": "#5a3028",
+      "roof": "flat",
+      "roofColor": "#c9c7c1",
+      "parts": [
+        {
+          "what": "eight floors, pale brick with dark red-brown window bays, thin overhanging dark red eave",
+          "outline": [[-122.257351, 37.868864], [-122.256998, 37.868908], [-122.256928, 37.868556], [-122.257003, 37.868546], [-122.257279, 37.868512], [-122.257299, 37.868609]],
+          "min": 0,
+          "height": 26.0,
+          "floors": 8
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://sfyimby.com/2023/03/construction-tops-out-for-2590-bancroft-way-in-southside-berkeley.html",
+        "https://pmainc.com/project/hub-bancroft"
+      ],
+      "note": "2590 Bancroft Way, eight floors, Trachtenberg Architects. No published height found: 26 m is an estimate from the floor count"
+    },
+    {
+      "id": "the-edge",
+      "action": "replace",
+      "osm": ["w431330575"],
+      "name": "The Edge",
+      "status": "complete",
+      "built": "2025",
+      "ground": 80.1,
+      "mat": "modern",
+      "wall": "#e2e1dd",
+      "trim": "#7f8b8f",
+      "roof": "flat",
+      "roofColor": "#c9c7c1",
+      "parts": [
+        {
+          "what": "eight floors, white panels and pale grey ribbed metal",
+          "outline": [[-122.259745, 37.868232], [-122.25981, 37.868537], [-122.259735, 37.868547], [-122.259643, 37.868568], [-122.259576, 37.868254]],
+          "min": 0,
+          "height": 29.0,
+          "floors": 8
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://studiokda.com/?p=6338",
+        "https://sfyimby.com/?p=29240"
+      ],
+      "note": "2480 Bancroft Way, eight floors, 95 ft (29 m), Studio KDA"
+    },
+    {
+      "id": "logan-park-phase-two",
+      "action": "replace",
+      "osm": ["w1569892561"],
+      "name": "Identity Logan Park",
+      "status": "complete",
+      "built": "2023",
+      "ground": 53.6,
+      "mat": "modern",
+      "wall": "#dcdad5",
+      "trim": "#6d4b3a",
+      "roof": "flat",
+      "roofColor": "#c9c7c1",
+      "parts": [
+        {
+          "what": "eight floors, white, dark grey and brown panels",
+          "outline": [[-122.26827, 37.866196], [-122.268252, 37.866095], [-122.268133, 37.866109], [-122.268104, 37.865946], [-122.268159, 37.86594], [-122.268136, 37.865811], [-122.267862, 37.865842], [-122.26793, 37.866225], [-122.267934, 37.866245], [-122.268099, 37.866226], [-122.268097, 37.866215]],
+          "min": 0,
+          "height": 25.6,
+          "floors": 8
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://sfyimby.com/2022/10/phase-two-tops-out-for-identity-logan-park-in-downtown-berkeley.html"
+      ],
+      "note": "2370 Shattuck Avenue, second phase, eight floors, 84 ft (25.6 m)"
+    },
+    {
+      "id": "the-lair",
+      "action": "replace",
+      "osm": ["w43046803"],
+      "name": "The Lair",
+      "status": "complete",
+      "built": "2024",
+      "ground": 52.9,
+      "mat": "brick",
+      "wall": "#b5a183",
+      "trim": "#4a4340",
+      "roof": "flat",
+      "roofColor": "#c9c7c1",
+      "parts": [
+        {
+          "what": "seven lower floors, tan brick masses with dark recesses",
+          "outline": [[-122.268128, 37.864881], [-122.268175, 37.865096], [-122.268118, 37.865104], [-122.267794, 37.865148], [-122.267775, 37.864961], [-122.267785, 37.864939], [-122.2678, 37.864929], [-122.267823, 37.864924]],
+          "min": 0,
+          "height": 23.2,
+          "floors": 7
+        },
+        {
+          "outline": [[-122.268111, 37.8649], [-122.267827, 37.864939], [-122.26781, 37.864944], [-122.267803, 37.864949], [-122.267796, 37.864963], [-122.267813, 37.865129], [-122.268114, 37.865088], [-122.268151, 37.865083]],
+          "height": 26.5,
+          "approx": true,
+          "what": "top floor, dark, set back",
+          "min": 23.2,
+          "floors": 1,
+          "mat": "stucco",
+          "wall": "#5a5350",
+          "trim": "#3a3634"
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://sfyimby.com/2023/05/construction-underway-for-2440-shattuck-avenue-in-downtown-berkeley.html"
+      ],
+      "note": "2440 Shattuck Avenue at Haste, eight floors, 87 ft (26.5 m), Johnson Lyman Architects. Top floor is set back"
+    },
+    {
+      "id": "the-berkeley-place",
+      "action": "replace",
+      "osm": ["w1024373207"],
+      "name": "The Berkeley Place",
+      "status": "complete",
+      "built": "2023",
+      "ground": 58.1,
+      "mat": "stucco",
+      "wall": "#85775f",
+      "trim": "#3d2e27",
+      "roof": "flat",
+      "roofColor": "#79746b",
+      "parts": [
+        {
+          "what": "seven floors, brown plaster with dark bay windows and a cornice",
+          "outline": [[-122.269262, 37.872481], [-122.269109, 37.8725], [-122.269049, 37.872212], [-122.269202, 37.872192]],
+          "min": 0,
+          "height": 22.9,
+          "floors": 7
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://sfyimby.com/2022/05/2067-university-avenue-tops-out-again-in-downtown-berkeley.html"
+      ],
+      "note": "2067 University Avenue, seven floors, 75 ft (22.9 m), Trachtenberg Architects. The lidar caught only the concrete podium left after the fire of November 2020"
+    },
+    {
+      "id": "panoramic-northside",
+      "action": "replace",
+      "osm": ["w1524105376"],
+      "name": "Panoramic Northside",
+      "status": "complete",
+      "built": "2026",
+      "ground": 68.2,
+      "mat": "stucco",
+      "wall": "#e3e2df",
+      "trim": "#8a5a3e",
+      "roof": "flat",
+      "roofColor": "#c9c7c1",
+      "parts": [
+        {
+          "what": "seven floors, white and grey stucco with red-brown wood-look panels",
+          "outline": [[-122.269258, 37.875555], [-122.269207, 37.87527], [-122.268926, 37.875301], [-122.268966, 37.875591]],
+          "min": 0,
+          "height": 24.1,
+          "floors": 7
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://sfyimby.com/2026/03/housing-nearly-complete-at-1752-shattuck-avenue-north-berkeley.html"
+      ],
+      "note": "1752 Shattuck Avenue, seven floors, 79 ft (24.1 m); nearly finished in March 2026"
+    },
+    {
+      "id": "kittredge-2176",
+      "action": "replace",
+      "osm": ["r21240821"],
+      "name": "2176 Kittredge",
+      "status": "complete",
+      "built": "2024",
+      "ground": 59.6,
+      "mat": "modern",
+      "wall": "#e6e5e2",
+      "trim": "#b98e3c",
+      "roof": "flat",
+      "roofColor": "#c9c7c1",
+      "parts": [
+        {
+          "what": "seven floors, white panels with gold panels between the windows, rounded corner at Fulton Street",
+          "outline": [[-122.266708, 37.868203], [-122.266786, 37.868559], [-122.266371, 37.868608], [-122.26634, 37.868585], [-122.266237, 37.868371], [-122.266196, 37.868266], [-122.266216, 37.868264], [-122.266541, 37.868223], [-122.266469, 37.867864], [-122.266639, 37.867844], [-122.266676, 37.868025]],
+          "min": 0,
+          "height": 25.9,
+          "floors": 7
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://sfyimby.com/2023/03/progress-for-2176-kittredge-street-in-downtown-berkeley.html"
+      ],
+      "note": "2176 Kittredge Street, seven floors, 85 ft (25.9 m), Kava Massih Architects"
+    },
+    {
+      "id": "the-valiant",
+      "action": "replace",
+      "osm": ["w1377735982", "w431330558", "w431330589"],
+      "name": "The Valiant",
+      "status": "complete",
+      "built": "2026",
+      "ground": 82.5,
+      "mat": "modern",
+      "wall": "#8b857a",
+      "trim": "#b5624a",
+      "roof": "flat",
+      "roofColor": "#cfcdc8",
+      "parts": [
+        {
+          "what": "seven floors under a roof terrace, grey-brown ribbed metal; orange-brown frame round the balconies in the middle of the street front",
+          "outline": [[-122.257311, 37.867945], [-122.257015, 37.867972], [-122.256964, 37.867655], [-122.257238, 37.867609], [-122.25726, 37.867739], [-122.257175, 37.867749], [-122.257186, 37.867807], [-122.257286, 37.867797]],
+          "min": 0,
+          "height": 23.2,
+          "floors": 7,
+          "approx": true
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://studiokda.com/project/the-valiance/",
+        "https://sfyimby.com/?p=47456"
+      ],
+      "note": "2538 Durant Avenue, opened August 2026, 88 ft (26.8 m) to the top of the frame and the steel slats over the roof terrace, Studio KDA: its photos show seven floors below the terrace, which the press counts as the eighth. The two houses it replaced are still in the OSM copy. Outline traced from the March 2026 satellite picture"
+    },
+    {
+      "id": "arthaus-dwight",
+      "action": "replace",
+      "osm": ["w396512526", "w396512524"],
+      "name": "ArtHaus Dwight",
+      "status": "complete",
+      "built": "2026",
+      "ground": 55.3,
+      "mat": "stucco",
+      "wall": "#dfe3e6",
+      "trim": "#4c7f90",
+      "roof": "flat",
+      "roofColor": "#d5d4d0",
+      "parts": [
+        {
+          "what": "rear block behind the two old houses, six floors",
+          "outline": [[-122.266585, 37.864537], [-122.266487, 37.864549], [-122.266484, 37.864534], [-122.266406, 37.864544], [-122.266391, 37.864474], [-122.266347, 37.864479], [-122.266361, 37.86455], [-122.266205, 37.864569], [-122.266191, 37.864499], [-122.266146, 37.864504], [-122.26616, 37.864575], [-122.266083, 37.864584], [-122.266084, 37.864592], [-122.266005, 37.864602], [-122.265981, 37.86448], [-122.265995, 37.864478], [-122.265987, 37.864442], [-122.266059, 37.864433], [-122.266067, 37.864472], [-122.266462, 37.864423], [-122.266459, 37.864408], [-122.266461, 37.864382], [-122.266536, 37.864373], [-122.266557, 37.864395]],
+          "min": 0,
+          "height": 21.6,
+          "floors": 6,
+          "approx": true
+        },
+        {
+          "what": "west wing to Dwight Way, six floors",
+          "outline": [[-122.266391, 37.864432], [-122.266286, 37.864445], [-122.266282, 37.864423], [-122.266274, 37.864283], [-122.266277, 37.864235], [-122.266378, 37.864219], [-122.26638, 37.86427]],
+          "min": 0,
+          "height": 21.6,
+          "floors": 6,
+          "approx": true,
+          "wall": "#e6e7e6",
+          "trim": "#3d6474"
+        },
+        {
+          "what": "east wing to Dwight Way, six floors",
+          "outline": [[-122.266225, 37.864453], [-122.266103, 37.864468], [-122.266083, 37.864369], [-122.266099, 37.864367], [-122.266077, 37.864256], [-122.266183, 37.864243]],
+          "min": 0,
+          "height": 21.6,
+          "floors": 6,
+          "approx": true,
+          "wall": "#7fa3b0",
+          "trim": "#e6e7e6"
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://sfyimby.com/2026/01/construction-topped-out-for-2127-dwight-way-downtown-berkeley.html"
+      ],
+      "note": "2127 Dwight Way, opened June 2026, six floors, 71 ft (21.6 m). The fourplexes on either side (OSM w396512522 and w396512525) stay. OSM still draws the two buildings it replaced"
+    },
+    {
+      "id": "unity-hall",
+      "action": "replace",
+      "osm": ["w1131557896"],
+      "name": "Unity Hall, First Congregational Church of Berkeley",
+      "status": "complete",
+      "built": "2025",
+      "ground": 71.8,
+      "mat": "stucco",
+      "wall": "#ddd6c9",
+      "trim": "#5a4f47",
+      "roof": "hipped",
+      "roofColor": "#6a5f57",
+      "parts": [
+        {
+          "what": "two floors, cream plaster, dark brown window frames, shallow pitched roof with solar panels on the Channing side",
+          "outline": [[-122.261291, 37.866886], [-122.261257, 37.866714], [-122.261576, 37.86667], [-122.261606, 37.866845]],
+          "min": 0,
+          "height": 11.5,
+          "floors": 2,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.siegelstrain.com/project/first-congregational-church-of-berkeley/"
+      ],
+      "note": "Channing Way at Dana Street, 9,700 sq ft, completed 2025, in place of Pilgrim Hall, burnt in 2016. The terrace on its west side has a round tan labyrinth about 9 m across in grey paving, centred near (-331, 595) in world metres. Outline and height are estimates from satellite pictures and the architects’ view"
+    },
+    {
+      "id": "arthaus-ellsworth",
+      "action": "replace",
+      "osm": ["w1500943794"],
+      "name": "ArtHaus Ellsworth",
+      "status": "construction",
+      "visible": "Seven-floor frame at full height in March 2026, wrapped in red sheathing; two old shop fronts kept along Bancroft Way",
+      "ground": 66.7,
+      "mat": "generic",
+      "wall": "#a0574a",
+      "trim": "#d9d7d2",
+      "roof": "flat",
+      "roofColor": "#b9b4aa",
+      "parts": [
+        {
+          "what": "seven floors, sheathing and openings without glass or cladding",
+          "outline": [[-122.26406, 37.867573], [-122.263726, 37.867616], [-122.263666, 37.867624], [-122.263764, 37.868079], [-122.26416, 37.868029], [-122.264154, 37.868002], [-122.264152, 37.867989], [-122.264113, 37.867816]],
+          "min": 0,
+          "height": 25.9,
+          "floors": 7,
+          "approx": true
+        }
+      ],
+      "site": {
+        "outline": [[-122.264079, 37.867552], [-122.263666, 37.867606], [-122.263764, 37.868086], [-122.264183, 37.868031]],
+        "fence": "screened",
+        "surface": "dirt",
+        "what": "fenced to the kerb"
+      },
+      "confidence": "low",
+      "sources": [
+        "https://sfyimby.com/2025/10/demolition-underway-for-2300-ellsworth-street-in-southside-berkeley.html"
+      ],
+      "note": "2300 Ellsworth Street, seven floors, 85 ft (25.9 m), opens summer 2027. The March 2026 satellite picture is the newest evidence; by December cladding has probably started, which nobody has reported. The court open to the south is left out"
+    },
+    {
+      "id": "ellsworth-2372",
+      "action": "replace",
+      "osm": ["w672832557"],
+      "name": null,
+      "status": "construction",
+      "visible": "First of seven floors cast in late November 2026, dark blue fence screens",
+      "site": {
+        "outline": [[-122.263743, 37.866361], [-122.263809, 37.866707], [-122.263544, 37.866742], [-122.263473, 37.866396]],
+        "fence": "screened",
+        "surface": "dirt",
+        "screen": "#27364f"
+      },
+      "confidence": "high",
+      "sources": [
+        "https://sfyimby.com/2026/11/construction-underway-at-2372-ellsworth-street-southside-berkeley.html"
+      ],
+      "note": "2372 Ellsworth Street, demolition August 2026, seven floors planned",
+      "parts": [
+        {
+          "what": "ground floor columns and the slab over them, bare concrete",
+          "outline": [[-122.263719, 37.866387], [-122.263505, 37.866414], [-122.263567, 37.866716], [-122.263777, 37.866688]],
+          "min": 0,
+          "height": 4.4,
+          "floors": 1,
+          "approx": true
+        }
+      ],
+      "ground": 65.3,
+      "mat": "concrete",
+      "wall": "#a8a39a",
+      "trim": "#a8a39a",
+      "roof": "flat",
+      "roofColor": "#a8a39a"
+    },
+    {
+      "id": "kittredge-2138",
+      "action": "add",
+      "osm": ["w1548736385"],
+      "name": null,
+      "status": "construction",
+      "visible": "Concrete of the first floor going up, 20 November 2026",
+      "site": {
+        "outline": [[-122.267053, 37.868162], [-122.266899, 37.868182], [-122.266975, 37.868566], [-122.267127, 37.868547]],
+        "fence": "screened",
+        "surface": "concrete"
+      },
+      "confidence": "high",
+      "sources": [
+        "https://sfyimby.com/2026/11/construction-underway-at-2138-kittredge-street-downtown-berkeley.html"
+      ],
+      "note": "2138 Kittredge Street, site of the Fitzpatrick House"
+    },
+    {
+      "id": "haste-2442",
+      "action": "replace",
+      "osm": ["w431330582"],
+      "name": null,
+      "status": "construction",
+      "visible": "Concrete columns and the first slab standing, green fence screens, 1 December 2026",
+      "site": {
+        "outline": [[-122.259185, 37.865841], [-122.259054, 37.86586], [-122.259, 37.865533], [-122.259131, 37.865511]],
+        "fence": "screened",
+        "surface": "dirt",
+        "approx": true,
+        "screen": "#3f6b4a"
+      },
+      "confidence": "high",
+      "sources": [
+        "https://sfyimby.com/2026/12/concrete-rising-for-2442-haste-street-southside-berkeley.html"
+      ],
+      "note": "2442 Haste Street. The house of 1904 that OSM draws here is gone; eight floors, 85 ft planned",
+      "parts": [
+        {
+          "what": "first slab on columns with starter bars",
+          "outline": [[-122.259162, 37.865814], [-122.259064, 37.865827], [-122.259018, 37.865552], [-122.259116, 37.865536]],
+          "min": 0,
+          "height": 4.4,
+          "floors": 1,
+          "approx": true
+        }
+      ],
+      "ground": 72.8,
+      "mat": "concrete",
+      "wall": "#a8a39a",
+      "trim": "#a8a39a",
+      "roof": "flat",
+      "roofColor": "#a8a39a"
+    },
+    {
+      "id": "berkeley-plaza",
+      "action": "add",
+      "osm": ["w1310995732"],
+      "name": null,
+      "status": "construction",
+      "visible": "Cleared lot with parked cars in March 2026",
+      "site": {
+        "outline": [[-122.268402, 37.868501], [-122.268467, 37.868852], [-122.268809, 37.868807], [-122.268819, 37.868859], [-122.268834, 37.868858], [-122.268903, 37.869177], [-122.269234, 37.869137], [-122.269085, 37.868409]],
+        "fence": "screened",
+        "surface": "gravel"
+      },
+      "confidence": "low",
+      "sources": [
+        "https://www.langan.com/portfolio/berkeley-plaza"
+      ],
+      "note": "2065 Kittredge Street, behind the kept Shattuck Avenue fronts: the cinemas are gone, eight floors planned, no start found"
+    },
+    {
+      "id": "collaboration-commons",
+      "action": "add",
+      "osm": [],
+      "name": "Collaboration Commons",
+      "status": "construction",
+      "visible": "Closed in: metal roof, exterior metal panels, glass and louvres are going on in November 2026. Fenced site on the slope",
+      "ground": 239.0,
+      "mat": "modern",
+      "wall": "#b9bcbb",
+      "trim": "#6f7a80",
+      "roof": "flat",
+      "roofColor": "#d3d4d2",
+      "parts": [
+        {
+          "what": "upper floor, curved along the slope",
+          "outline": [[-122.251133, 37.876107], [-122.250886, 37.876005], [-122.250844, 37.876042], [-122.250691, 37.875966], [-122.250586, 37.875871], [-122.25054, 37.87574], [-122.250471, 37.875515], [-122.25072, 37.875436], [-122.250708, 37.875455], [-122.250771, 37.875657], [-122.250824, 37.875714], [-122.250894, 37.875784], [-122.251248, 37.875923]],
+          "min": 5.0,
+          "height": 11.0,
+          "floors": 1,
+          "approx": true
+        },
+        {
+          "what": "lower floor and basement stepped into the slope",
+          "outline": [[-122.251133, 37.876107], [-122.250886, 37.876005], [-122.250844, 37.876042], [-122.250691, 37.875966], [-122.250586, 37.875871], [-122.25054, 37.87574], [-122.250471, 37.875515], [-122.250407, 37.875392], [-122.250669, 37.875286], [-122.25072, 37.875436], [-122.250708, 37.875455], [-122.250771, 37.875657], [-122.250824, 37.875714], [-122.250894, 37.875784], [-122.251248, 37.875923]],
+          "min": 0,
+          "height": 5.0,
+          "floors": 1,
+          "approx": true
+        }
+      ],
+      "site": {
+        "outline": [[-122.250931, 37.876428], [-122.250385, 37.876477], [-122.250161, 37.876423], [-122.250377, 37.876173], [-122.250403, 37.876069], [-122.250353, 37.875742], [-122.250305, 37.875374], [-122.250636, 37.875259], [-122.251239, 37.875916], [-122.251093, 37.876178], [-122.250956, 37.876271]],
+        "fence": "screened",
+        "surface": "dirt",
+        "approx": true,
+        "what": "building site round the new Building 180"
+      },
+      "confidence": "medium",
+      "sources": [
+        "https://ssm.lbl.gov/new-construction-projects/collaboration-commons",
+        "https://ssm.lbl.gov/new-construction-projects/collaboration-commons/ssm-overview",
+        "https://gcr.lbl.gov/community/environmental-documents/seismic-safety-modernization-projectwelcome-center",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Berkeley Lab Building 180, 47,743 sq ft on two storeys and a partial basement, opens spring 2027. It stands where the old cafeteria (Building 54, OSM w109193443) came down in August 2023. Outline traced from the March 2026 satellite picture; heights read from the picture and the terrain, colours not confirmed"
+    },
+    {
+      "id": "lab-hut-collaboration-commons",
+      "action": "remove",
+      "osm": ["w833401030"],
+      "name": null,
+      "was": "hut on the Collaboration Commons site",
+      "status": "demolished",
+      "confidence": "medium",
+      "sources": [
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Inside the fenced site; gone in the March 2026 satellite picture"
+    },
+    {
+      "id": "bioepic",
+      "action": "replace",
+      "osm": ["w1158562044"],
+      "name": "BioEPIC",
+      "status": "complete",
+      "built": "2025",
+      "ground": 218.5,
+      "mat": "modern",
+      "wall": "#4a4644",
+      "trim": "#8fa0a6",
+      "roof": "flat",
+      "roofColor": "#d9d9d6",
+      "parts": [
+        {
+          "what": "four floors, dark grey corrugated metal and glass",
+          "outline": [[-122.251657, 37.878071], [-122.250955, 37.878067], [-122.250957, 37.877882], [-122.251659, 37.877887]],
+          "min": 0,
+          "height": 19.5,
+          "floors": 4,
+          "approx": true
+        },
+        {
+          "what": "low windowless wing, dark metal",
+          "outline": [[-122.251414, 37.877833], [-122.250879, 37.877829], [-122.25088, 37.87771], [-122.251415, 37.877714]],
+          "min": 0,
+          "height": 6.5,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.clarkconstruction.com/news/clark-team-celebrates-garland-cutting-ceremony-berkeley-lab-and-doe-state-art-earth-science",
+        "https://gcr.lbl.gov/community/environmental-documents/bioepic",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Berkeley Lab Building 91, four floors, 71,000 sq ft. OSM only has the building site. Outline traced from satellite pictures; heights are estimates from the floor count and the lean of the roof"
+    },
+    {
+      "id": "lab-building-7",
+      "action": "replace",
+      "osm": ["w277859313"],
+      "name": null,
+      "was": "Building 7",
+      "status": "complete",
+      "built": "2025",
+      "ground": 270.9,
+      "mat": "generic",
+      "wall": "#e3dfd2",
+      "trim": "#d2cdbf",
+      "roof": "gabled",
+      "roofColor": "#ece8dc",
+      "parts": [
+        {
+          "what": "cream fabric storage hall on an aluminium frame, main part",
+          "outline": [[-122.248324, 37.876368], [-122.248101, 37.876384], [-122.248054, 37.876163], [-122.248178, 37.876154], [-122.248198, 37.876223], [-122.248301, 37.876214]],
+          "min": 0,
+          "height": 8.0,
+          "approx": true,
+          "roof": "flat"
+        },
+        {
+          "what": "cream fabric storage hall, north part",
+          "outline": [[-122.248348, 37.876471], [-122.248175, 37.876489], [-122.248163, 37.876381], [-122.248324, 37.876368]],
+          "min": 0,
+          "height": 8.0,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.energy.gov/nepa/articles/cx-024910-building-7-tensile-structure-lb-cx-22-01",
+        "https://www.energy.gov/sites/default/files/2021-12/CX-024910.pdf",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Storage tent of about 5,300 sq ft where Old Town Building 7 was torn down in 2021. Standing in the June 2025 satellite picture; the height is an estimate"
+    },
+    {
+      "id": "lab-site-access-foundation",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "was": "building site beside the Site Access Office",
+      "status": "construction",
+      "visible": "Grid of concrete foundation beams in a fenced cut beside the road in March 2026; nothing newer found",
+      "site": {
+        "outline": [[-122.253411, 37.877024], [-122.253345, 37.877065], [-122.253228, 37.87707], [-122.253137, 37.877017], [-122.253113, 37.876852], [-122.253037, 37.876593], [-122.253024, 37.87651], [-122.253077, 37.876419], [-122.253183, 37.876447], [-122.253352, 37.876592], [-122.253453, 37.876699], [-122.253471, 37.876802], [-122.253461, 37.876936]],
+        "fence": "plain",
+        "surface": "dirt",
+        "approx": true,
+        "what": "foundation beams, dug ground"
+      },
+      "ground": 206.0,
+      "mat": "concrete",
+      "wall": "#b9b1a4",
+      "trim": "#b9b1a4",
+      "roof": "flat",
+      "roofColor": "#b9b1a4",
+      "parts": [
+        {
+          "what": "foundation beams, bare concrete",
+          "outline": [[-122.253366, 37.876905], [-122.253189, 37.876919], [-122.253161, 37.876604], [-122.253349, 37.876636]],
+          "min": 0,
+          "height": 0.9,
+          "approx": true
+        }
+      ],
+      "confidence": "low",
+      "sources": [
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Which project this is could not be established"
+    },
+    {
+      "id": "lab-old-town",
+      "action": "remove",
+      "osm": ["w277859318", "w277859321"],
+      "name": null,
+      "was": "Buildings 4 and 14",
+      "status": "demolished",
+      "confidence": "high",
+      "sources": [
+        "https://www.energy.gov/sites/default/files/2022-01/LBNL.pdf",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "The last of the 1940s Old Town laboratories, torn down by the end of 2021; bare ground in the 2022 aerial and in 2026"
+    },
+    {
+      "id": "lab-gone",
+      "action": "remove",
+      "osm": ["w470796171", "w470796358", "w470796515", "w826209279", "w473602990"],
+      "name": null,
+      "was": "Building 56 and small structures round the Lab",
+      "status": "demolished",
+      "confidence": "medium",
+      "sources": [
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Nothing stands on these outlines in the 2021 lidar, the 2022 aerial or the 2026 satellite picture: car park or open ground"
+    },
+    {
+      "id": "lab-building-50e",
+      "action": "replace",
+      "osm": ["w109193446"],
+      "name": "50E",
+      "status": "complete",
+      "ground": 215.0,
+      "mat": "concrete",
+      "wall": "#cfc6b4",
+      "trim": "#8e8b84",
+      "roof": "flat",
+      "roofColor": "#c3ccd4",
+      "parts": [
+        {
+          "what": "lower block with a flat roof between 50A and 50B",
+          "outline": [[-122.252949, 37.877035], [-122.252653, 37.877054], [-122.252585, 37.876759], [-122.252782, 37.876699], [-122.2529, 37.876705]],
+          "min": 0,
+          "height": 7.0,
+          "floors": 2,
+          "approx": true
+        },
+        {
+          "what": "upper step against the slope",
+          "outline": [[-122.252653, 37.877054], [-122.252471, 37.877058], [-122.252472, 37.877024], [-122.252602, 37.877013], [-122.252562, 37.876796], [-122.252585, 37.876759]],
+          "min": 0,
+          "height": 13.0,
+          "approx": true
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://www.openstreetmap.org/way/109193446"
+      ],
+      "note": "Roof at 222.0 m and 228 m in the 2021 lidar. The terrain model rises through this building, so the measuring step dropped it"
+    },
+    {
+      "id": "lab-small-1",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 283.5,
+      "mat": "generic",
+      "wall": "#c9c5ba",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#dedcd6",
+      "parts": [
+        {
+          "what": "Lab building with a white roof, machinery at the west end",
+          "outline": [[-122.246957, 37.875795], [-122.246855, 37.87579], [-122.24672, 37.875778], [-122.246703, 37.875725], [-122.246712, 37.87568], [-122.246868, 37.875696], [-122.246958, 37.875703]],
+          "min": 0,
+          "height": 6.7,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Not in OSM. Outline and roof height from the 2021 lidar; still there in the March 2026 satellite picture. Colours estimated from above"
+    },
+    {
+      "id": "lab-small-2",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 270.0,
+      "mat": "generic",
+      "wall": "#c4bfb2",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#c2bfb8",
+      "parts": [
+        {
+          "what": "Lab building",
+          "outline": [[-122.245205, 37.876435], [-122.245032, 37.876505], [-122.244956, 37.876375], [-122.245128, 37.876302]],
+          "min": 0,
+          "height": 9.1,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Not in OSM. Outline and roof height from the 2021 lidar; still there in the March 2026 satellite picture. Colours estimated from above"
+    },
+    {
+      "id": "lab-small-3",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 269.9,
+      "mat": "generic",
+      "wall": "#c9c5ba",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#dedcd6",
+      "parts": [
+        {
+          "what": "Lab building with a white roof",
+          "outline": [[-122.243278, 37.87653], [-122.243022, 37.876615], [-122.242999, 37.87651], [-122.243261, 37.876464]],
+          "min": 0,
+          "height": 5.1,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Not in OSM. Outline and roof height from the 2021 lidar; still there in the March 2026 satellite picture. Colours estimated from above"
+    },
+    {
+      "id": "lab-small-4",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 269.9,
+      "mat": "generic",
+      "wall": "#c4bfb2",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#bdb9b0",
+      "parts": [
+        {
+          "what": "Lab shed",
+          "outline": [[-122.24933, 37.875373], [-122.249156, 37.87541], [-122.249141, 37.875351], [-122.249307, 37.875302]],
+          "min": 0,
+          "height": 4.6,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Not in OSM. Outline and roof height from the 2021 lidar; still there in the March 2026 satellite picture. Colours estimated from above"
+    },
+    {
+      "id": "lab-small-5",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 270.0,
+      "mat": "generic",
+      "wall": "#c4bfb2",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#bdb9b0",
+      "parts": [
+        {
+          "what": "Lab shed",
+          "outline": [[-122.243368, 37.876882], [-122.243289, 37.8769], [-122.243237, 37.876795], [-122.243314, 37.876772]],
+          "min": 0,
+          "height": 4.3,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Not in OSM. Outline and roof height from the 2021 lidar; still there in the March 2026 satellite picture. Colours estimated from above"
+    },
+    {
+      "id": "lab-small-6",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 299.5,
+      "mat": "generic",
+      "wall": "#c4bfb2",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#bdb9b0",
+      "parts": [
+        {
+          "what": "Lab building",
+          "outline": [[-122.245341, 37.877589], [-122.245188, 37.877568], [-122.245192, 37.877503], [-122.245236, 37.877505], [-122.245241, 37.877398], [-122.245309, 37.877398], [-122.245303, 37.877511], [-122.245344, 37.877513]],
+          "min": 0,
+          "height": 5.4,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Not in OSM. Outline and roof height from the 2021 lidar; still there in the March 2026 satellite picture. Colours estimated from above"
+    },
+    {
+      "id": "lab-small-7",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 174.0,
+      "mat": "concrete",
+      "wall": "#b8b3a7",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#b5b2ab",
+      "parts": [
+        {
+          "what": "plant building beside Building 90",
+          "outline": [[-122.254718, 37.876678], [-122.254596, 37.876691], [-122.254529, 37.876487], [-122.254637, 37.876463]],
+          "min": 0,
+          "height": 5.2,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Not in OSM. Outline and roof height from the 2021 lidar; still there in the March 2026 satellite picture. Colours estimated from above"
+    },
+    {
+      "id": "city-small-1",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 94.3,
+      "mat": "generic",
+      "wall": "#8a7a68",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#a8a39a",
+      "parts": [
+        {
+          "what": "carport",
+          "outline": [[-122.254954, 37.868808], [-122.254684, 37.868831], [-122.254679, 37.868749], [-122.254955, 37.868722]],
+          "min": 0,
+          "height": 2.7,
+          "approx": true,
+          "open": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Not in OSM. Outline and roof height from the 2021 lidar; still there in the March 2026 satellite picture. Colours estimated from above"
+    },
+    {
+      "id": "city-small-2",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 72.0,
+      "mat": "generic",
+      "wall": "#8a7a68",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#a8a39a",
+      "parts": [
+        {
+          "what": "carport",
+          "outline": [[-122.268263, 37.876029], [-122.268201, 37.876026], [-122.268192, 37.875833], [-122.268256, 37.875829]],
+          "min": 0,
+          "height": 2.8,
+          "approx": true,
+          "open": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Not in OSM. Outline and roof height from the 2021 lidar; still there in the March 2026 satellite picture. Colours estimated from above"
+    },
+    {
+      "id": "city-small-3",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 79.4,
+      "mat": "generic",
+      "wall": "#b7ab98",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#a8a39a",
+      "parts": [
+        {
+          "what": "shed",
+          "outline": [[-122.258168, 37.867442], [-122.258029, 37.867457], [-122.258024, 37.867401], [-122.258163, 37.867388]],
+          "min": 0,
+          "height": 3.0,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Not in OSM. Outline and roof height from the 2021 lidar; still there in the March 2026 satellite picture. Colours estimated from above"
+    },
+    {
+      "id": "city-small-4",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 65.8,
+      "mat": "generic",
+      "wall": "#b7ab98",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#a8a39a",
+      "parts": [
+        {
+          "what": "hut by the tennis courts",
+          "outline": [[-122.265485, 37.869729], [-122.265407, 37.869736], [-122.265393, 37.869651], [-122.265474, 37.869641]],
+          "min": 0,
+          "height": 3.4,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Not in OSM. Outline and roof height from the 2021 lidar; still there in the March 2026 satellite picture. Colours estimated from above"
+    },
+    {
+      "id": "small-w42904839",
+      "action": "replace",
+      "osm": ["w42904839"],
+      "name": null,
+      "status": "complete",
+      "ground": 47.9,
+      "mat": "wood",
+      "wall": "#c8bda8",
+      "trim": "#8b8680",
+      "roof": "gabled",
+      "roofColor": "#7d7368",
+      "parts": [
+        {
+          "what": "house",
+          "outline": [[-122.270138, 37.86415], [-122.269977, 37.864167], [-122.269966, 37.864096], [-122.270126, 37.864079]],
+          "min": 0,
+          "height": 8.0,
+          "floors": 2
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/42904839"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w396383956",
+      "action": "replace",
+      "osm": ["w396383956"],
+      "name": null,
+      "status": "complete",
+      "ground": 49.8,
+      "mat": "stucco",
+      "wall": "#b7ab98",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "shed",
+          "outline": [[-122.269784, 37.86584], [-122.269787, 37.865873], [-122.269746, 37.865876], [-122.269742, 37.865844]],
+          "min": 0,
+          "height": 2.6
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/396383956"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w560275255",
+      "action": "replace",
+      "osm": ["w560275255"],
+      "name": null,
+      "status": "complete",
+      "ground": 72.1,
+      "mat": "stucco",
+      "wall": "#b7ab98",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "shed",
+          "outline": [[-122.269596, 37.877768], [-122.269595, 37.87776], [-122.269632, 37.877755], [-122.269641, 37.8778], [-122.269596, 37.877805], [-122.269589, 37.877769]],
+          "min": 0,
+          "height": 3.0
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/560275255"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w822312284",
+      "action": "replace",
+      "osm": ["w822312284"],
+      "name": null,
+      "status": "complete",
+      "ground": 60.7,
+      "mat": "stucco",
+      "wall": "#c2b8a5",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#9b958b",
+      "parts": [
+        {
+          "what": "garage",
+          "outline": [[-122.265274, 37.866494], [-122.265342, 37.866486], [-122.265325, 37.866404], [-122.265257, 37.866412]],
+          "min": 0,
+          "height": 2.9
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/822312284"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w826209132",
+      "action": "replace",
+      "osm": ["w826209132"],
+      "name": null,
+      "status": "complete",
+      "ground": 139.9,
+      "mat": "stucco",
+      "wall": "#b7ab98",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "garage",
+          "outline": [[-122.258122, 37.878645], [-122.258046, 37.878655], [-122.258036, 37.878609], [-122.258112, 37.878599]],
+          "min": 0,
+          "height": 3.3
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/826209132"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w826209411",
+      "action": "replace",
+      "osm": ["w826209411"],
+      "name": null,
+      "status": "complete",
+      "ground": 125.5,
+      "mat": "stucco",
+      "wall": "#b7ab98",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "garage",
+          "outline": [[-122.257469, 37.876719], [-122.257529, 37.87671], [-122.257552, 37.876806], [-122.257492, 37.876815]],
+          "min": 0,
+          "height": 3.2
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/826209411"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w826209139",
+      "action": "replace",
+      "osm": ["w826209139"],
+      "name": null,
+      "status": "complete",
+      "ground": 161.9,
+      "mat": "stucco",
+      "wall": "#b7ab98",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "garage",
+          "outline": [[-122.256584, 37.878702], [-122.256629, 37.878696], [-122.256642, 37.878751], [-122.256597, 37.878758]],
+          "min": 0,
+          "height": 2.5
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/826209139"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w826209137",
+      "action": "replace",
+      "osm": ["w826209137"],
+      "name": null,
+      "status": "complete",
+      "ground": 150.1,
+      "mat": "stucco",
+      "wall": "#b7ab98",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "garage",
+          "outline": [[-122.256575, 37.877979], [-122.256623, 37.877974], [-122.256632, 37.878024], [-122.256585, 37.878029]],
+          "min": 0,
+          "height": 3.3
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/826209137"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w470796356",
+      "action": "replace",
+      "osm": ["w470796356"],
+      "name": null,
+      "status": "complete",
+      "ground": 179.2,
+      "mat": "wood",
+      "wall": "#b9a88e",
+      "trim": "#8b8680",
+      "roof": "hipped",
+      "roofColor": "#6f675d",
+      "parts": [
+        {
+          "what": "house",
+          "outline": [[-122.255925, 37.878998], [-122.255849, 37.878964], [-122.255842, 37.878973], [-122.255822, 37.878964], [-122.255838, 37.878942], [-122.255795, 37.878922], [-122.255846, 37.878852], [-122.255921, 37.878886], [-122.255913, 37.878896], [-122.255978, 37.878926]],
+          "min": 0,
+          "height": 7.0,
+          "floors": 2
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/470796356"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473222141",
+      "action": "replace",
+      "osm": ["w473222141"],
+      "name": null,
+      "status": "complete",
+      "ground": 85.2,
+      "mat": "stucco",
+      "wall": "#c2b8a5",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "back building",
+          "outline": [[-122.254698, 37.864037], [-122.254583, 37.864043], [-122.254578, 37.863982], [-122.254692, 37.863976]],
+          "min": 0,
+          "height": 5.9,
+          "floors": 2
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473222141"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473222155",
+      "action": "replace",
+      "osm": ["w473222155"],
+      "name": null,
+      "status": "complete",
+      "ground": 85.4,
+      "mat": "stucco",
+      "wall": "#b7ab98",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "shed",
+          "outline": [[-122.254271, 37.863694], [-122.254222, 37.863695], [-122.254221, 37.863658], [-122.25427, 37.863657]],
+          "min": 0,
+          "height": 2.4
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473222155"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473222181",
+      "action": "replace",
+      "osm": ["w473222181"],
+      "name": null,
+      "status": "complete",
+      "ground": 91.3,
+      "mat": "stucco",
+      "wall": "#b7ab98",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "shed",
+          "outline": [[-122.253072, 37.864321], [-122.25304, 37.864321], [-122.25304, 37.864292], [-122.253072, 37.864292]],
+          "min": 0,
+          "height": 2.5
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473222181"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w1174895731",
+      "action": "replace",
+      "osm": ["w1174895731"],
+      "name": null,
+      "status": "complete",
+      "ground": 91.5,
+      "mat": "stucco",
+      "wall": "#b7ab98",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "shed",
+          "outline": [[-122.253022, 37.864319], [-122.252949, 37.864321], [-122.252948, 37.864295], [-122.253021, 37.864293]],
+          "min": 0,
+          "height": 2.7
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/1174895731"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w833401028",
+      "action": "replace",
+      "osm": ["w833401028"],
+      "name": null,
+      "status": "complete",
+      "ground": 184.4,
+      "mat": "stucco",
+      "wall": "#c9c5ba",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#b5b2ab",
+      "parts": [
+        {
+          "what": "gate house",
+          "outline": [[-122.25304, 37.875282], [-122.253022, 37.875291], [-122.253053, 37.875332], [-122.253072, 37.875323]],
+          "min": 0,
+          "height": 3.0
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/833401028"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473598513",
+      "action": "replace",
+      "osm": ["w473598513"],
+      "name": null,
+      "status": "complete",
+      "ground": 156.8,
+      "mat": "stucco",
+      "wall": "#b7a78e",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "house on the slope",
+          "outline": [[-122.248412, 37.870556], [-122.248338, 37.870595], [-122.248307, 37.870556], [-122.24838, 37.870518]],
+          "min": 0,
+          "height": 4.5,
+          "floors": 1
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473598513"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473598452",
+      "action": "replace",
+      "osm": ["w473598452"],
+      "name": null,
+      "status": "complete",
+      "ground": 151.4,
+      "mat": "stucco",
+      "wall": "#b7a78e",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "back building",
+          "outline": [[-122.247831, 37.867771], [-122.247743, 37.8678], [-122.247716, 37.867748], [-122.247795, 37.867722], [-122.247803, 37.867737], [-122.247812, 37.867735]],
+          "min": 0,
+          "height": 6.4,
+          "floors": 2
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473598452"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473603069",
+      "action": "replace",
+      "osm": ["w473603069"],
+      "name": null,
+      "status": "complete",
+      "ground": 225.2,
+      "mat": "stucco",
+      "wall": "#b7a78e",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#6f675d",
+      "parts": [
+        {
+          "what": "house on the slope",
+          "outline": [[-122.243995, 37.868484], [-122.244106, 37.868548], [-122.244039, 37.86862], [-122.243928, 37.868556]],
+          "min": 0,
+          "height": 4.2,
+          "floors": 1
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473603069"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473602972",
+      "action": "replace",
+      "osm": ["w473602972"],
+      "name": null,
+      "status": "complete",
+      "ground": 265.5,
+      "mat": "stucco",
+      "wall": "#b7a78e",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "garage",
+          "outline": [[-122.243807, 37.869243], [-122.243775, 37.869295], [-122.243661, 37.869253], [-122.243693, 37.8692]],
+          "min": 0,
+          "height": 3.1
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473602972"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473603141",
+      "action": "replace",
+      "osm": ["w473603141"],
+      "name": null,
+      "status": "complete",
+      "ground": 242.4,
+      "mat": "stucco",
+      "wall": "#b7a78e",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "garage",
+          "outline": [[-122.243764, 37.866791], [-122.243744, 37.866829], [-122.243686, 37.866809], [-122.243706, 37.866771]],
+          "min": 0,
+          "height": 3.2
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473603141"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473603082",
+      "action": "replace",
+      "osm": ["w473603082"],
+      "name": null,
+      "status": "complete",
+      "ground": 235.1,
+      "mat": "wood",
+      "wall": "#c2b196",
+      "trim": "#8b8680",
+      "roof": "hipped",
+      "roofColor": "#6f675d",
+      "parts": [
+        {
+          "what": "house",
+          "outline": [[-122.243799, 37.867233], [-122.243755, 37.867333], [-122.243587, 37.867327], [-122.243587, 37.867333], [-122.243504, 37.867332], [-122.243532, 37.867269], [-122.243558, 37.867269], [-122.24356, 37.867242], [-122.24357, 37.867242], [-122.243576, 37.86717]],
+          "min": 0,
+          "height": 7.9,
+          "floors": 2
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473603082"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473602974",
+      "action": "replace",
+      "osm": ["w473602974"],
+      "name": null,
+      "status": "complete",
+      "ground": 293.3,
+      "mat": "stucco",
+      "wall": "#b7a78e",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "house on the slope",
+          "outline": [[-122.242562, 37.869519], [-122.24249, 37.869517], [-122.242492, 37.869468], [-122.242564, 37.86947]],
+          "min": 0,
+          "height": 8.8,
+          "floors": 3
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473602974"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473603131",
+      "action": "replace",
+      "osm": ["w473603131"],
+      "name": null,
+      "status": "complete",
+      "ground": 247.2,
+      "mat": "stucco",
+      "wall": "#b7a78e",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#8e877c",
+      "parts": [
+        {
+          "what": "garage on the slope",
+          "outline": [[-122.242352, 37.868316], [-122.242316, 37.868298], [-122.242337, 37.868271], [-122.242344, 37.868229], [-122.242385, 37.868239], [-122.242409, 37.868238], [-122.242399, 37.868293], [-122.242372, 37.86829]],
+          "min": 0,
+          "height": 2.2
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473603131"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w834050572",
+      "action": "replace",
+      "osm": ["w834050572"],
+      "name": null,
+      "status": "complete",
+      "ground": 279.4,
+      "mat": "stucco",
+      "wall": "#a9a69c",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#a5a39c",
+      "parts": [
+        {
+          "what": "plant enclosure",
+          "outline": [[-122.244092, 37.877096], [-122.243898, 37.877158], [-122.243869, 37.877101], [-122.244063, 37.877039]],
+          "min": 0,
+          "height": 2.7
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/834050572"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473602311",
+      "action": "replace",
+      "osm": ["w473602311"],
+      "name": null,
+      "status": "complete",
+      "ground": 242.8,
+      "mat": "stucco",
+      "wall": "#a9a69c",
+      "trim": "#8b8680",
+      "roof": "flat",
+      "roofColor": "#a5a39c",
+      "parts": [
+        {
+          "what": "plant enclosure",
+          "outline": [[-122.243016, 37.87558], [-122.242925, 37.87559], [-122.242907, 37.87549], [-122.242998, 37.87548]],
+          "min": 0,
+          "height": 3.2
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/473602311"
+      ],
+      "note": "Dropped by the measuring step because little of the outline stands clear of the terrain model. Roof height from the 2021 lidar, colours estimated from above"
+    },
+    {
+      "id": "small-w473598549",
+      "action": "replace",
+      "osm": ["w473598549"],
+      "name": null,
+      "status": "complete",
+      "ground": 156.7,
+      "mat": "wood",
+      "wall": "#b7a78e",
+      "trim": "#8b8680",
+      "roof": "hipped",
+      "roofColor": "#6f675d",
+      "parts": [
+        {
+          "what": "house under trees",
+          "outline": [[-122.248635, 37.870467], [-122.248579, 37.870514], [-122.24842, 37.870393], [-122.248476, 37.870347]],
+          "min": 0,
+          "height": 7.0,
+          "floors": 2
+        }
+      ],
+      "confidence": "low",
+      "sources": [
+        "https://www.openstreetmap.org/way/473598549"
+      ],
+      "note": "Hidden by tree crowns in the lidar and the pictures: two floors are a guess"
+    },
+    {
+      "id": "small-w1347174636",
+      "action": "replace",
+      "osm": ["w1347174636"],
+      "name": null,
+      "status": "complete",
+      "ground": 173.0,
+      "mat": "wood",
+      "wall": "#b7a78e",
+      "trim": "#8b8680",
+      "roof": "hipped",
+      "roofColor": "#6f675d",
+      "parts": [
+        {
+          "what": "house under trees",
+          "outline": [[-122.256046, 37.878377], [-122.256015, 37.878214], [-122.255981, 37.878218], [-122.255968, 37.878147], [-122.255914, 37.878154], [-122.25596, 37.878388]],
+          "min": 0,
+          "height": 7.0,
+          "floors": 2
+        }
+      ],
+      "confidence": "low",
+      "sources": [
+        "https://www.openstreetmap.org/way/1347174636"
+      ],
+      "note": "Hidden by tree crowns in the lidar and the pictures: two floors are a guess"
+    },
+    {
+      "id": "small-w473602999",
+      "action": "replace",
+      "osm": ["w473602999"],
+      "name": null,
+      "status": "complete",
+      "ground": 221.8,
+      "mat": "wood",
+      "wall": "#b7a78e",
+      "trim": "#8b8680",
+      "roof": "hipped",
+      "roofColor": "#6f675d",
+      "parts": [
+        {
+          "what": "house under trees",
+          "outline": [[-122.243419, 37.867908], [-122.243578, 37.867939], [-122.243532, 37.868031], [-122.243373, 37.868001]],
+          "min": 0,
+          "height": 7.0,
+          "floors": 2
+        }
+      ],
+      "confidence": "low",
+      "sources": [
+        "https://www.openstreetmap.org/way/473602999"
+      ],
+      "note": "Hidden by tree crowns in the lidar and the pictures: two floors are a guess"
+    },
+    {
+      "id": "kala-bagai-2027",
+      "action": "replace",
+      "osm": ["w418454544"],
+      "name": "2023 Shattuck",
+      "status": "complete",
+      "ground": 59.1,
+      "mat": "modern",
+      "wall": "#7d5f49",
+      "trim": "#3f3a37",
+      "roof": "flat",
+      "roofColor": "#c9c7c1",
+      "parts": [
+        {
+          "what": "seven floors, composite wood panels from light to dark brown",
+          "outline": [[-122.267373, 37.871758], [-122.267622, 37.871727], [-122.267608, 37.871595], [-122.267348, 37.871626]],
+          "min": 0,
+          "height": 22.6,
+          "floors": 7
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://sfyimby.com/?p=1807",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "2023 Shattuck Avenue (2025 to 2027 Kala Bagai Way), seven floors, 74 ft (22.6 m), 48 studios, Trachtenberg Architects. Standing in the June 2025 satellite picture; the year it opened was not confirmed"
+    },
+    {
+      "id": "dwight-2012",
+      "action": "replace",
+      "osm": ["w823941367"],
+      "name": null,
+      "status": "complete",
+      "ground": 48.9,
+      "mat": "stucco",
+      "wall": "#c9bfae",
+      "trim": "#5d5750",
+      "roof": "flat",
+      "roofColor": "#c2b294",
+      "parts": [
+        {
+          "what": "new house, pale walls",
+          "outline": [[-122.269022, 37.863643], [-122.269028, 37.863674], [-122.268941, 37.863683], [-122.268936, 37.863651], [-122.268931, 37.863652], [-122.26892, 37.863584], [-122.268928, 37.863583], [-122.268923, 37.863554], [-122.268934, 37.863553], [-122.26893, 37.863529], [-122.268977, 37.863524], [-122.268985, 37.863574], [-122.269019, 37.863571], [-122.269031, 37.863642]],
+          "min": 0,
+          "height": 9.0,
+          "floors": 3
+        }
+      ],
+      "confidence": "low",
+      "sources": [
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/823941367"
+      ],
+      "note": "2012 Dwight Way: nothing on the plot in 2021 and 2022, a house in June 2025 and March 2026. Floors, height and colours are estimates"
+    },
+    {
+      "id": "bancroft-2028",
+      "action": "replace",
+      "osm": ["w320796669"],
+      "name": null,
+      "was": "2028 Bancroft Way",
+      "status": "complete",
+      "ground": 52.4,
+      "mat": "stucco",
+      "wall": "#dedbd3",
+      "trim": "#5f6468",
+      "roof": "flat",
+      "roofColor": "#d9d8d4",
+      "parts": [
+        {
+          "what": "six floors, pale walls, machinery on a white roof",
+          "outline": [[-122.269021, 37.867368], [-122.26885, 37.867383], [-122.268783, 37.867035], [-122.268942, 37.867019]],
+          "min": 0,
+          "height": 19.5,
+          "floors": 6,
+          "approx": true
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://studiokda.com/project/bancroft/",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer",
+        "https://www.openstreetmap.org/way/320796669"
+      ],
+      "note": "New apartment building at 2028 Bancroft Way: timber frame in the May 2022 aerial, finished in June 2025. The architect's photos show the six floors; the height is an estimate from shadows and the lean of the roof; OSM has only the house it replaced"
+    },
+    {
+      "id": "college-2555",
+      "action": "replace",
+      "osm": ["w473222193", "w473222195", "w473222197"],
+      "name": "2555 College",
+      "status": "complete",
+      "ground": 88.2,
+      "mat": "wood",
+      "wall": "#a3602e",
+      "trim": "#4a4c4f",
+      "roof": "flat",
+      "roofColor": "#dcdbd7",
+      "parts": [
+        {
+          "what": "four floors, warm wood panels with dark metal between the windows",
+          "outline": [[-122.253662, 37.864231], [-122.253558, 37.864233], [-122.253543, 37.864098], [-122.253562, 37.864097], [-122.253553, 37.864034], [-122.253642, 37.864014]],
+          "min": 0,
+          "height": 14.4,
+          "floors": 4,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://berkeleyca.gov/sites/default/files/documents/2023-04-27_ZAB_Item%202_2555%20College_Combined%20Staff%20Report%20and%20Attachments.pdf",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "2555 College Avenue at Parker Street, four floors, 47 ft 3 in (14.4 m) to the parapet, 11 units, Trachtenberg Architects. Colours from the approved material board; standing in the June 2025 satellite picture"
+    },
+    {
+      "id": "oxford-1773",
+      "action": "replace",
+      "osm": ["w124123320"],
+      "name": null,
+      "was": "1773 Oxford Street",
+      "status": "complete",
+      "ground": 75.5,
+      "mat": "stucco",
+      "wall": "#e3e2de",
+      "trim": "#4b4f52",
+      "roof": "flat",
+      "roofColor": "#dcdbd7",
+      "parts": [
+        {
+          "what": "five floors, white plaster with dark window bays, wood at the corner entrance",
+          "outline": [[-122.266406, 37.875626], [-122.266261, 37.875637], [-122.26626, 37.875626], [-122.266226, 37.875628], [-122.266227, 37.87564], [-122.266075, 37.875651], [-122.266061, 37.875534], [-122.266205, 37.875523], [-122.266208, 37.875545], [-122.266243, 37.875542], [-122.266241, 37.87552], [-122.266391, 37.875508]],
+          "min": 0,
+          "height": 18.5,
+          "floors": 5
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://berkeleyca.gov/sites/default/files/documents/_2023-01-12_%20ZAB_Item%204_with%20attachments_1773%20Oxford.pdf",
+        "https://www.openstreetmap.org/way/124123320",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Five floors, 60 ft 9 in (18.5 m) on average, 24 units, Yes Duffy Architects. It replaced the four-floor building the lidar shows; OSM has the new one, the colours are those of the approved drawings"
+    },
+    {
+      "id": "telegraph-2587",
+      "action": "replace",
+      "osm": ["w819914669"],
+      "name": "2587 Telegraph",
+      "status": "complete",
+      "built": "2026",
+      "ground": 70.6,
+      "mat": "modern",
+      "wall": "#8c8a86",
+      "trim": "#4a4744",
+      "roof": "flat",
+      "roofColor": "#e2e1de",
+      "parts": [
+        {
+          "what": "eight floors, metal panels and dark plaster, masonry and wood screens at street level",
+          "outline": [[-122.258432, 37.86409], [-122.258194, 37.864108], [-122.258156, 37.863727], [-122.258104, 37.863728], [-122.258092, 37.863591], [-122.258422, 37.863569], [-122.258425, 37.863621], [-122.258454, 37.863618], [-122.258468, 37.86379], [-122.258442, 37.863791], [-122.258449, 37.8639], [-122.25842, 37.863902]],
+          "min": 0,
+          "height": 25.9,
+          "floors": 8,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://sfyimby.com/2025/07/construction-tops-out-at-2587-telegraph-avenue-southside-berkeley.html",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Eight floors, 85 ft (25.9 m), 52 units, KTGY. Topped out in July 2025, white roof on in March 2026, completion was expected in summer 2026 and has not been confirmed. The lidar shows the row of shops it replaced"
+    },
+    {
+      "id": "dwight-3003-pool-house",
+      "action": "replace",
+      "osm": ["w473598582"],
+      "name": null,
+      "was": "3003 Dwight Way, pool house",
+      "status": "complete",
+      "ground": 175.5,
+      "mat": "stucco",
+      "wall": "#d8cfbf",
+      "trim": "#6a5544",
+      "roof": "hipped",
+      "roofColor": "#7d7066",
+      "parts": [
+        {
+          "what": "two-floor pool house with a low hipped roof",
+          "outline": [[-122.246118, 37.8664], [-122.246026, 37.8664], [-122.246018, 37.866276], [-122.246101, 37.866266]],
+          "min": 0,
+          "height": 7.3,
+          "floors": 2,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://berkeleyca.gov/sites/default/files/documents/2022-10-13_ZAB_Item%202_3003%20Dwight.pdf",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "24 ft (7.3 m) on average. Beside it a pool (x 1028 to 1032, z 613 to 632 in world metres), and up the slope four rows of solar panels that are not modelled"
+    },
+    {
+      "id": "dwight-2216",
+      "action": "alter",
+      "osm": ["w819915541"],
+      "name": null,
+      "was": "2216 to 2220 Dwight Way",
+      "status": "complete",
+      "wall": "#a89c86",
+      "roofColor": "#4c4844",
+      "confidence": "medium",
+      "sources": [
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "Burnt-out shell: charred and without a roof in both the June 2025 and the March 2026 satellite pictures, white roof in 2022. No report of the fire was found, and nothing newer than March 2026"
+    },
+    {
+      "id": "spruce-back-building",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "was": "back building behind Oxford and Spruce streets near Virginia Street",
+      "status": "complete",
+      "ground": 82.2,
+      "mat": "stucco",
+      "wall": "#d5d0c5",
+      "trim": "#5d5750",
+      "roof": "flat",
+      "roofColor": "#cfcdc8",
+      "parts": [
+        {
+          "what": "two floors",
+          "outline": [[-122.266277, 37.877297], [-122.266191, 37.877303], [-122.266192, 37.877271], [-122.266163, 37.877274], [-122.266157, 37.87719], [-122.266188, 37.877188], [-122.266197, 37.877252], [-122.266266, 37.877247]],
+          "min": 0,
+          "height": 6.2,
+          "floors": 2,
+          "approx": true
+        }
+      ],
+      "confidence": "low",
+      "sources": [
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "New since the 2022 aerial; two floors and colours are estimates from above"
+    },
+    {
+      "id": "oxford-1803-back-building",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "was": "back building of 1803 Oxford Street",
+      "status": "complete",
+      "ground": 72.9,
+      "mat": "stucco",
+      "wall": "#d8d5cd",
+      "trim": "#55524d",
+      "roof": "flat",
+      "roofColor": "#ecebe6",
+      "parts": [
+        {
+          "what": "two floors",
+          "outline": [[-122.266054, 37.875129], [-122.265998, 37.875131], [-122.265985, 37.87504], [-122.266036, 37.875037]],
+          "min": 0,
+          "height": 6.4,
+          "floors": 2,
+          "approx": true
+        }
+      ],
+      "confidence": "low",
+      "sources": [
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "New since the 2022 aerial, white roof with a long light slot; height, floors and wall colours are estimates from above"
+    },
+    {
+      "id": "foothill-bridge",
+      "action": "add",
+      "osm": ["w38939404"],
+      "name": "La Loma Foothill Bridge",
+      "status": "complete",
+      "ground": 129.7,
+      "mat": "modern",
+      "wall": "#9fb0b3",
+      "trim": "#4f6a5c",
+      "roof": "flat",
+      "roofColor": "#6f8a78",
+      "parts": [
+        {
+          "what": "bridge over Hearst Avenue between the two halves of Foothill",
+          "outline": [[-122.256195, 37.875704], [-122.256152, 37.875493], [-122.256191, 37.875489], [-122.256234, 37.875699]],
+          "min": 5.8,
+          "height": 9.4,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/38939404",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Roof height from the 2021 lidar; the one-storey depth of 3.6 m is an estimate, no photo of it was found"
+    },
+    {
+      "id": "newton-bridge",
+      "action": "add",
+      "osm": ["w44075226"],
+      "name": "A. Richard Newton Bridge",
+      "status": "complete",
+      "ground": 104.5,
+      "mat": "modern",
+      "wall": "#a9b4b8",
+      "trim": "#8a8f92",
+      "roof": "flat",
+      "roofColor": "#b9b9b4",
+      "parts": [
+        {
+          "what": "bridge between Cory Hall and Sutardja Dai Hall",
+          "outline": [[-122.257883, 37.87478], [-122.258069, 37.874734], [-122.258078, 37.874757], [-122.257892, 37.874803]],
+          "min": 13.3,
+          "height": 16.9,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/44075226",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Roof height from the 2021 lidar; the one-storey depth of 3.6 m is an estimate, no photo of it was found"
+    },
+    {
+      "id": "campbell-physics-bridge",
+      "action": "add",
+      "osm": ["w430889497"],
+      "name": null,
+      "status": "complete",
+      "ground": 103.1,
+      "mat": "modern",
+      "wall": "#9fb0b3",
+      "trim": "#8a8f92",
+      "roof": "flat",
+      "roofColor": "#b9b9b4",
+      "parts": [
+        {
+          "what": "bridge of glass between Campbell Hall and Physics North",
+          "outline": [[-122.25695, 37.87284], [-122.256921, 37.872765], [-122.256962, 37.872756], [-122.256991, 37.872831]],
+          "min": 4.8,
+          "height": 8.4,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/430889497",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Roof height from the 2021 lidar; the one-storey depth of 3.6 m is an estimate, no photo of it was found"
+    },
+    {
+      "id": "birge-physics-east",
+      "action": "add",
+      "osm": ["w430889496"],
+      "name": null,
+      "status": "complete",
+      "ground": 98.7,
+      "mat": "concrete",
+      "wall": "#cfc8b8",
+      "trim": "#8a8f92",
+      "roof": "flat",
+      "roofColor": "#b9b9b4",
+      "parts": [
+        {
+          "what": "bridge between Birge Hall and the Physics Building, east",
+          "outline": [[-122.256958, 37.872306], [-122.25706, 37.872286], [-122.257072, 37.872325], [-122.25697, 37.872345]],
+          "min": 13.6,
+          "height": 17.2,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/430889496",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Roof height from the 2021 lidar; the one-storey depth of 3.6 m is an estimate, no photo of it was found"
+    },
+    {
+      "id": "birge-physics-west",
+      "action": "add",
+      "osm": ["w430889520"],
+      "name": null,
+      "status": "complete",
+      "ground": 98.4,
+      "mat": "concrete",
+      "wall": "#cfc8b8",
+      "trim": "#8a8f92",
+      "roof": "flat",
+      "roofColor": "#b9b9b4",
+      "parts": [
+        {
+          "what": "bridge between Birge Hall and the Physics Building, west",
+          "outline": [[-122.257272, 37.872468], [-122.25723, 37.872359], [-122.257279, 37.872347], [-122.257321, 37.872456]],
+          "min": 13.9,
+          "height": 17.5,
+          "approx": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/430889520",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Roof height from the 2021 lidar; the one-storey depth of 3.6 m is an estimate, no photo of it was found"
+    },
+    {
+      "id": "haas-link",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "status": "complete",
+      "ground": 109.5,
+      "mat": "stucco",
+      "wall": "#a9b3a6",
+      "trim": "#e0dccf",
+      "roof": "gabled",
+      "roofColor": "#7a8f88",
+      "parts": [
+        {
+          "what": "bridge roof and floors between Cheit Hall and the Student Services Building, over an open passage",
+          "outline": [[-122.254158, 37.871636], [-122.254109, 37.871686], [-122.253979, 37.871603], [-122.254049, 37.87154]],
+          "min": 5.5,
+          "height": 15.1,
+          "approx": true
+        }
+      ],
+      "confidence": "low",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Roof from the 2021 lidar (ridge 124.6 m, eaves about 121 m). That the passage below is open, and about 5 m high, is an estimate"
+    },
+    {
+      "id": "social-sciences-canopy",
+      "action": "replace",
+      "osm": ["w1034706054"],
+      "name": null,
+      "status": "complete",
+      "ground": 89.4,
+      "mat": "concrete",
+      "wall": "#cfcabd",
+      "trim": "#cfcabd",
+      "roof": "flat",
+      "roofColor": "#c9c7c1",
+      "parts": [
+        {
+          "what": "canopy over the north entrance of the Social Sciences Building",
+          "outline": [[-122.258027, 37.870371], [-122.258018, 37.870328], [-122.258046, 37.870325], [-122.258033, 37.870262], [-122.25803, 37.870243], [-122.258125, 37.870231], [-122.258128, 37.870247], [-122.258141, 37.870311], [-122.258172, 37.870307], [-122.258181, 37.870352]],
+          "min": 0,
+          "height": 6.5,
+          "open": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/1034706054",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Outline from OSM, roof height from the 2021 lidar"
+    },
+    {
+      "id": "hertz-arcade",
+      "action": "replace",
+      "osm": ["w312354278"],
+      "name": null,
+      "status": "complete",
+      "ground": 98.6,
+      "mat": "stucco",
+      "wall": "#d8cbb5",
+      "trim": "#d8cbb5",
+      "roof": "gabled",
+      "roofColor": "#b06a4c",
+      "parts": [
+        {
+          "what": "tiled arcade between Hertz Hall and Morrison Hall",
+          "outline": [[-122.256134, 37.870945], [-122.256029, 37.870959], [-122.255924, 37.870973], [-122.255917, 37.870935], [-122.25591, 37.870897], [-122.255989, 37.870887], [-122.25612, 37.870871], [-122.256128, 37.870912]],
+          "min": 0,
+          "height": 4.2,
+          "open": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/312354278",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Outline from OSM, roof height from the 2021 lidar"
+    },
+    {
+      "id": "campanile-canopy",
+      "action": "replace",
+      "osm": ["w1562322753"],
+      "name": null,
+      "status": "complete",
+      "ground": 98.6,
+      "mat": "granite",
+      "wall": "#cdc9c0",
+      "trim": "#cdc9c0",
+      "roof": "flat",
+      "roofColor": "#b9b9b4",
+      "parts": [
+        {
+          "what": "canopy over the entrance of Sather Tower",
+          "outline": [[-122.257821, 37.872113], [-122.257836, 37.872155], [-122.257894, 37.872142], [-122.257878, 37.8721]],
+          "min": 0,
+          "height": 2.9,
+          "open": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/1562322753",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Outline from OSM, roof height from the 2021 lidar"
+    },
+    {
+      "id": "bancroft-shelter",
+      "action": "replace",
+      "osm": ["w1037276017"],
+      "name": null,
+      "status": "complete",
+      "ground": 82.8,
+      "mat": "wood",
+      "wall": "#6f5646",
+      "trim": "#6f5646",
+      "roof": "hipped",
+      "roofColor": "#6f5646",
+      "parts": [
+        {
+          "what": "square shelter beside the Bancroft Way bus stops",
+          "outline": [[-122.258978, 37.868929], [-122.258962, 37.868864], [-122.258883, 37.868876], [-122.258899, 37.868941]],
+          "min": 0,
+          "height": 4.1,
+          "open": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/1037276017",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Outline from OSM, roof height from the 2021 lidar"
+    },
+    {
+      "id": "art-practice-walk",
+      "action": "replace",
+      "osm": ["w1080852429"],
+      "name": null,
+      "status": "complete",
+      "ground": 96.6,
+      "mat": "concrete",
+      "wall": "#cfcabd",
+      "trim": "#cfcabd",
+      "roof": "flat",
+      "roofColor": "#c9bda8",
+      "parts": [
+        {
+          "what": "covered walk along the east side of the Anthropology and Art Practice Building",
+          "outline": [[-122.255128, 37.86967], [-122.255099, 37.869673], [-122.255077, 37.869676], [-122.255076, 37.869676], [-122.25507, 37.86965], [-122.255023, 37.869416], [-122.255011, 37.869359], [-122.255063, 37.869353], [-122.255065, 37.869361], [-122.255085, 37.869457]],
+          "min": 0,
+          "height": 4.1,
+          "open": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/1080852429",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Outline from OSM, roof height from the 2021 lidar"
+    },
+    {
+      "id": "strada-canopy",
+      "action": "replace",
+      "osm": ["w1341427607"],
+      "name": null,
+      "status": "complete",
+      "ground": 96.4,
+      "mat": "generic",
+      "wall": "#cfcabd",
+      "trim": "#cfcabd",
+      "roof": "flat",
+      "roofColor": "#d5d2ca",
+      "parts": [
+        {
+          "what": "canopy over the cafe terrace",
+          "outline": [[-122.254789, 37.869004], [-122.254898, 37.86899], [-122.254893, 37.868967], [-122.254784, 37.868981]],
+          "min": 0,
+          "height": 3.8,
+          "open": true
+        }
+      ],
+      "confidence": "low",
+      "sources": [
+        "https://www.openstreetmap.org/way/1341427607",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Outline from OSM, roof height from the 2021 lidar"
+    },
+    {
+      "id": "bart-shelter-north",
+      "action": "replace",
+      "osm": ["w635531127"],
+      "name": null,
+      "status": "complete",
+      "ground": 56.6,
+      "mat": "modern",
+      "wall": "#8a8f92",
+      "trim": "#8a8f92",
+      "roof": "flat",
+      "roofColor": "#9aa5a8",
+      "parts": [
+        {
+          "what": "glass and steel shelter",
+          "outline": [[-122.268093, 37.869766], [-122.268128, 37.869764], [-122.268133, 37.869818], [-122.268099, 37.869821]],
+          "min": 0,
+          "height": 2.9,
+          "open": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/635531127",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Outline from OSM, roof height from the 2021 lidar"
+    },
+    {
+      "id": "bart-shelter-south",
+      "action": "replace",
+      "osm": ["w635531128"],
+      "name": null,
+      "status": "complete",
+      "ground": 56.4,
+      "mat": "modern",
+      "wall": "#8a8f92",
+      "trim": "#8a8f92",
+      "roof": "flat",
+      "roofColor": "#9aa5a8",
+      "parts": [
+        {
+          "what": "glass and steel shelter",
+          "outline": [[-122.268114, 37.869495], [-122.268149, 37.869493], [-122.268154, 37.869548], [-122.268119, 37.86955]],
+          "min": 0,
+          "height": 3.0,
+          "open": true
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://www.openstreetmap.org/way/635531128",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public"
+      ],
+      "note": "Outline from OSM, roof height from the 2021 lidar"
+    },
+    {
+      "id": "evans-yard",
+      "action": "add",
+      "osm": [],
+      "name": null,
+      "was": "lawn and planting west of Evans Hall",
+      "status": "construction",
+      "visible": "Fenced grey yard with parked vans, site offices, containers and stacked material, on what was a lawn",
+      "site": {
+        "outline": [[-122.258839, 37.873536], [-122.258733, 37.873586], [-122.258605, 37.873646], [-122.258515, 37.873656], [-122.258349, 37.873672], [-122.258311, 37.873599], [-122.258248, 37.873492], [-122.258242, 37.873436], [-122.258345, 37.873396], [-122.25834, 37.873295], [-122.258289, 37.873233], [-122.258252, 37.873142], [-122.258278, 37.873092], [-122.258502, 37.873042], [-122.258674, 37.873165], [-122.258711, 37.873287], [-122.258818, 37.873409], [-122.258836, 37.873501]],
+        "fence": "screened",
+        "surface": "asphalt",
+        "approx": true,
+        "what": "storage yard for the Heathcock Hall works, dark screens on the fence",
+        "screen": "#2f3431"
+      },
+      "confidence": "medium",
+      "sources": [
+        "https://capitalstrategies.berkeley.edu/sites/default/files/2021lrdpeir_addendum4-heathcockhall_appendices.pdf",
+        "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer"
+      ],
+      "note": "The environmental report names the ground west of Evans Hall as storage for the 34 months of building Heathcock Hall. Fence traced from the March 2026 satellite picture; also there in June 2025"
+    },
+    {
+      "id": "berkeley-way-apartments",
+      "action": "replace",
+      "osm": ["w1009175700"],
+      "name": "Berkeley Way Apartments",
+      "status": "complete",
+      "built": "2022",
+      "ground": 61.0,
+      "mat": "modern",
+      "wall": "#cfcac0",
+      "trim": "#8a4a35",
+      "roof": "flat",
+      "roofColor": "#d3d1cb",
+      "parts": [
+        {
+          "what": "six floors, pale grey boards with red-brown wood and dark red panels",
+          "outline": [[-122.270147, 37.872695], [-122.270105, 37.872486], [-122.269738, 37.872532], [-122.26973, 37.872491], [-122.269497, 37.87252], [-122.269505, 37.87256], [-122.269013, 37.87262], [-122.269055, 37.872833], [-122.269552, 37.872771], [-122.269547, 37.872745], [-122.269772, 37.872717], [-122.269777, 37.872741]],
+          "min": 0,
+          "height": 20.4,
+          "floors": 6
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://sfyimby.com/2022/05/construction-wrapping-up-at-2012-berkeley-way-downtown-berkeley.html",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://www.openstreetmap.org/way/1009175700"
+      ],
+      "note": "2012 Berkeley Way, six floors, Leddy Maytum Stacy Architects. The lidar caught it half built with a crane boom 44 m up, which the measuring step takes for part of the building. Roof from the lidar"
+    },
+    {
+      "id": "fk-shattuck-building",
+      "action": "replace",
+      "osm": ["w319944675"],
+      "name": "Francis Kittredge Shattuck Building",
+      "status": "complete",
+      "ground": 57.4,
+      "mat": "brick",
+      "wall": "#b46a6a",
+      "trim": "#3c4048",
+      "roof": "flat",
+      "roofColor": "#8f9090",
+      "parts": [
+        {
+          "what": "three floors of rose painted brick with dark slate window frames, and a dark attic floor with dormers",
+          "outline": [[-122.268469, 37.871073], [-122.268788, 37.871031], [-122.26872, 37.870673], [-122.268719, 37.870666], [-122.268413, 37.870702]],
+          "min": 0,
+          "height": 16.8,
+          "floors": 4
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://commons.wikimedia.org/wiki/File:Exit_B1_of_Downtown_Berkeley_station_20260723.jpg",
+        "https://commons.wikimedia.org/wiki/File:Addison_Street_headhouse_at_Downtown_Berkeley_station_(1),_January_2019.JPG",
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://www.openstreetmap.org/way/319944675"
+      ],
+      "note": "Unchanged old building. The crane that built The Artisan next door stands over it in the 2021 lidar, and the measuring step takes the boom (44 m) for part of it. Roof from the rest of the lidar"
+    },
+    {
+      "id": "acheson-walnut",
+      "action": "replace",
+      "osm": ["w1009175701"],
+      "name": "Acheson Commons Walnut Building",
+      "status": "complete",
+      "ground": 62.8,
+      "mat": "modern",
+      "wall": "#c5b9a5",
+      "trim": "#6b6661",
+      "roof": "flat",
+      "roofColor": "#b1b1b1",
+      "parts": [
+        {
+          "what": "six floors round a narrow light court on the west side",
+          "outline": [[-122.267426, 37.872742], [-122.267164, 37.872775], [-122.267077, 37.872785], [-122.267109, 37.872944], [-122.267188, 37.872934], [-122.267196, 37.872976], [-122.267114, 37.872986], [-122.267145, 37.87314], [-122.267497, 37.873096], [-122.267478, 37.872999], [-122.267421, 37.872999], [-122.267402, 37.872864], [-122.267451, 37.872864]],
+          "min": 0,
+          "height": 21.8,
+          "floors": 6
+        }
+      ],
+      "confidence": "medium",
+      "sources": [
+        "https://s3-us-west-2.amazonaws.com/usgs-lidar-public",
+        "https://www.openstreetmap.org/way/1009175701"
+      ],
+      "note": "A crane boom (46 m up) crosses its roof in the 2021 lidar and the measuring step takes it for part of the building. Roof from the rest of the lidar"
+    },
+    {
+      "id": "name-moffitt",
+      "action": "rename",
+      "osm": ["w24025027"],
+      "name": "Moffitt Library",
+      "status": "complete",
+      "confidence": "high",
+      "sources": [
+        "https://www.berkeley.edu/map/moffitt-library/"
+      ],
+      "note": "Name on the campus map",
+      "was": "Moffitt Undergraduate Library"
+    },
+    {
+      "id": "name-lower-hearst",
+      "action": "rename",
+      "osm": ["w28997603"],
+      "name": "Lower Hearst Parking Structure",
+      "status": "complete",
+      "confidence": "high",
+      "sources": [
+        "https://www.berkeley.edu/map/lower-hearst-parking-structure/"
+      ],
+      "note": "Name on the campus map",
+      "was": "Lower Hearst Structure"
+    },
+    {
+      "id": "name-chou",
+      "action": "rename",
+      "osm": ["w431329214"],
+      "name": "Chou Hall",
+      "status": "complete",
+      "confidence": "high",
+      "sources": [
+        "https://www.berkeley.edu/map/chou-hall/"
+      ],
+      "note": "Name on the campus map; North Academic Building was its name during construction",
+      "was": "Chou Hall (North Academic Building)"
+    },
+    {
+      "id": "name-starr",
+      "action": "rename",
+      "osm": ["w24024349"],
+      "name": "C. V. Starr East Asian Library",
+      "status": "complete",
+      "confidence": "high",
+      "sources": [
+        "https://www.berkeley.edu/map/starr-east-asian-library/",
+        "https://www.berkeley.edu/map/observatory-hill/"
+      ],
+      "note": "Punctuation",
+      "was": "C V Starr East Asian Library"
+    },
+    {
+      "id": "name-panoramic",
+      "action": "rename",
+      "osm": ["w819914664"],
+      "name": "Panoramic Berkeley",
+      "status": "complete",
+      "confidence": "high",
+      "sources": [
+        "https://housing.berkeley.edu/panoramic-berkeley"
+      ],
+      "note": "2539 Telegraph Avenue; OSM has a spelling mistake",
+      "was": "Panormic"
+    },
+    {
+      "id": "name-carriage-house",
+      "action": "rename",
+      "osm": ["w185773042"],
+      "name": "Carriage House",
+      "status": "complete",
+      "confidence": "high",
+      "sources": [
+        "https://www.openstreetmap.org/way/185773042"
+      ],
+      "note": "Spelling mistake in OSM",
+      "was": "Carraige House"
+    },
+    {
+      "id": "lawrence-hall",
+      "action": "add",
+      "osm": [
+        "w24026035"
+      ],
+      "name": "Lawrence Hall of Science",
+      "status": "complete",
+      "built": "1968",
+      "ground": 344.8,
+      "mat": "concrete",
+      "wall": "#b3a488",
+      "trim": "#94866c",
+      "roof": "flat",
+      "roofColor": "#c2b69d",
+      "parts": [
+        {
+          "what": "middle building with its canopy",
+          "outline": [[-122.2469147, 37.8786206], [-122.246875, 37.8786113], [-122.2467358, 37.8786591], [-122.246588, 37.8786582], [-122.2464497, 37.8786086], [-122.2464099, 37.8786174], [-122.2464286, 37.8786797], [-122.2464752, 37.8789053], [-122.2464765, 37.879], [-122.2465103, 37.8790272], [-122.2468059, 37.8790291], [-122.2468403, 37.8790023], [-122.2468435, 37.8789077], [-122.2468947, 37.8786827]],
+          "height": 5.5,
+          "floors": 1,
+          "roofColor": "#9c9c98"
+        },
+        {
+          "what": "east wing",
+          "outline": [[-122.2462544, 37.8789228], [-122.2463255, 37.8789756], [-122.2464471, 37.8789763], [-122.2465666, 37.8787446], [-122.2465107, 37.8786505], [-122.2464948, 37.8786504], [-122.2463515, 37.8786513]],
+          "height": 9,
+          "floors": 1,
+          "roofColor": "#c2b69d"
+        },
+        {
+          "what": "west wing",
+          "outline": [[-122.2470639, 37.878928], [-122.2469918, 37.8789798], [-122.2468701, 37.878979], [-122.2467554, 37.8787458], [-122.2468132, 37.8786524], [-122.2468291, 37.8786525], [-122.2469723, 37.8786552]],
+          "height": 9,
+          "floors": 1,
+          "roofColor": "#c2b69d"
+        },
+        {
+          "what": "lantern",
+          "outline": [[-122.246592, 37.8788249], [-122.2466287, 37.8787891], [-122.2466924, 37.8787895], [-122.2467284, 37.8788258], [-122.2467278, 37.8788799], [-122.2466911, 37.8789157], [-122.2466274, 37.8789153], [-122.2465914, 37.878879]],
+          "min": 5.4,
+          "height": 12.2,
+          "floors": 0,
+          "roofColor": "#c2b69d"
+        },
+        {
+          "what": "south edge of the lobby",
+          "outline": [[-122.2465103, 37.8790272], [-122.2465856, 37.8790025], [-122.2467311, 37.8790034], [-122.2468059, 37.8790291]],
+          "height": 7,
+          "floors": 1,
+          "roofColor": "#c2b69d"
+        }
+      ],
+      "confidence": "high",
+      "sources": [
+        "https://www.openstreetmap.org/way/24026035",
+        "https://en.wikipedia.org/wiki/Lawrence_Hall_of_Science",
+        "https://commons.wikimedia.org/wiki/Category:Lawrence_Hall_of_Science"
+      ],
+      "note": "Stood before 2021: added by hand because the middle of its OSM outline (museum, lobby and plaza) lies beyond the north edge of the map, where the bake drops a building whole. Outlines and heights are the lidar's, cut at the edge; src/landmarks/lawrence-hall draws the whole of it."
+    }
+  ]
+}

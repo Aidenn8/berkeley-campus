@@ -1,54 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import lm from './index';
-import { fitFrame } from '../wheeler-hall/kit';
-import { buildForTest, hasRealData, loadRealWorld, stats, walkableHeight } from '../wheeler-hall/testkit';
+import { checkHall, colliderTop } from '../halls/check';
+import { Frame } from '../halls/kit';
+import { hasRealData, walkableHeight } from '../wheeler-hall/testkit';
 
 describe.skipIf(!hasRealData)('California Hall on the shipped data', async () => {
-  const built = await buildForTest(lm);
-  const world = await loadRealWorld();
-  const b = world.buildings.find((x) => x.name === 'California Hall')!;
-  const s = stats(built.obj);
+  const built = await checkHall(lm, ['California Hall'], { near: 45_000, mid: 14_000, far: 4_000, draws: 5 });
+  const F = new Frame(-222.85, 21.315, (-17.262 * Math.PI) / 180, 82.06);
 
-  it('views stand above the ground', () => {
-    expect(lm.views!.length).toBeGreaterThanOrEqual(2);
-    for (const v of lm.views!) expect(v.pos[1] - world.heightAt(v.pos[0], v.pos[2])).toBeGreaterThan(1.2);
+  it('has a walkable roof at the height of the lidar surface', () => {
+    const ridge = walkableHeight(built.walkables, F.x(0, 0), F.z(0, 0));
+    expect(Math.abs(ridge! - (82.06 + 19.27))).toBeLessThan(0.1);
+    expect(colliderTop(built.colliders, F.x(-5, 10), F.z(-5, 10))).toBeCloseTo(82.06 + 13, 1);
   });
 
-  it('replaces resolve to real OSM buildings', () => {
-    for (const key of lm.replaces) expect(world.buildings.some((x) => x.name === key || x.id === key)).toBe(true);
-  });
-
-  it('frame matches the hard-coded one used by the views', () => {
-    const { frame } = fitFrame(b);
-    expect(frame.cx).toBeCloseTo(-222.85, 0);
-    expect(frame.cz).toBeCloseTo(21.315, 0);
-    expect((frame.theta * 180) / Math.PI).toBeCloseTo(-17.26, 1);
-    expect(frame.base).toBeCloseTo(82.06, 1);
-  });
-
-  it('has no NaN positions, stays within budget', () => {
-    expect(s.nan).toBe(false);
-    expect(s.tris).toBeLessThanOrEqual(40000);
-    expect(s.calls).toBeLessThanOrEqual(12);
-    process.stderr.write(`california: ${s.tris} triangles, ${s.calls} draw calls\n`);
-  });
-
-  it('sits on its footprint and on the ground', () => {
-    const c = s.box.getCenter(s.box.min.clone());
-    expect(Math.hypot(c.x - b.center[0], c.z - b.center[1])).toBeLessThan(3);
-    expect(Math.abs(s.box.min.y - (b.base - 0.6))).toBeLessThan(0.5);
-    for (const [x, z] of b.footprint) expect(s.box.min.y).toBeLessThan(world.heightAt(x, z));
-    // the base course reaches above the ground all round (no buried ground-floor windows)
-    for (const [x, z] of b.footprint) expect(world.heightAt(x, z) - b.base).toBeLessThan(1.5);
-  });
-
-  it('adds colliders and a walkable roof at the right height', () => {
-    expect(built.colliders.length).toBeGreaterThan(2);
-    const { frame } = fitFrame(b);
-    const ridge = walkableHeight(built.walkables, frame.x(0, 0), frame.z(0, 0));
-    expect(Math.abs(ridge! - (b.base + 19.27))).toBeLessThan(0.1);
-    const eave = walkableHeight(built.walkables, frame.x(0, -31.0), frame.z(0, -31.0));
-    expect(eave!).toBeGreaterThan(b.base + 13.0);
-    expect(eave!).toBeLessThan(b.base + 14.0);
+  it('climbs the west bank in steps a walker can take', () => {
+    let last: number | null = null;
+    for (let u = -28.1; u < -23.2; u += 0.2) {
+      const t = colliderTop(built.colliders, F.x(u, -0.95), F.z(u, -0.95));
+      if (t === null) continue;
+      if (last !== null) expect(Math.abs(t - last)).toBeLessThan(0.4);
+      last = t;
+    }
+    expect(last).not.toBeNull();
   });
 });

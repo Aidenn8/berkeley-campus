@@ -887,6 +887,8 @@ const creekBridges: Landmark = {
   name: 'Strawberry Creek bridges',
   // Bridges are not OSM buildings: nothing to replace.
   replaces: [],
+  // A bay tree grows through the Octagon Bridge; no other deck has a trunk on it.
+  decks: BRIDGES.filter((b) => b.kind !== 'octagon').map((b) => ({ a: b.a, b: b.b, half: b.w / 2 + 0.1 })),
   views,
   build,
 };

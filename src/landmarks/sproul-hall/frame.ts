@@ -31,13 +31,15 @@ export function rectPoly(u0: number, u1: number, v0: number, v1: number): [numbe
 }
 
 // ---- building plan (local metres), from the OSM footprint and the 2021 lidar surface ---------------------
-/** Centre block (hipped roof): west face, east face of the tall part, north and south ends. */
-export const CB = { u0: 3.4, u1: 25.0, v0: -26.5, v1: 26.0 };
-/** North and south wings, projecting west of the centre block. */
-export const NW = { u0: -6.8, u1: 32.6, v0: -42.3, v1: -26.5 };
-export const SW = { u0: -6.2, u1: 32.4, v0: 26.0, v1: 41.2 };
+/** Centre block: west face, east face (it rises straight out of the low range there), north and south ends. */
+export const CB = { u0: 3.3, u1: 23.3, v0: -26.2, v1: 25.4 };
+/** North and south wings, projecting west of the centre block, each with a courtyard side set back from it. */
+export const NW = { u0: -6.1, u1: 32.1, v0: -41.9, v1: -28.3 };
+export const SW = { u0: -6.1, u1: 32.1, v0: 27.5, v1: 41.1 };
 /** Lower flat-roofed range along the east side. */
-export const EL = { u0: 25.0, u1: 33.4, v0: -26.5, v1: 26.0 };
+export const EL = { u0: 23.3, u1: 33.1, v0: -26.4, v1: 26.6 };
+/** Attic storey set back behind the main cornice: plan and eave height (lidar: 104.6 at the tile edge). */
+export const ATTIC = { u0: 5.0, u1: 23.3, v0: -23.9, v1: 23.1, eave: 104.6 };
 /** Portico pavilion with four Ionic columns in antis. */
 export const PORTICO = { u0: 0.4, u1: 3.4, v0: -7.5, v1: 7.5 };
 

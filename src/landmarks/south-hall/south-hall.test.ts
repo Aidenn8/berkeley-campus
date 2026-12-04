@@ -47,11 +47,11 @@ describe.skipIf(!hasRealWorld())('South Hall on the shipped world', async () => 
 
 describe.skipIf(!hasRealWorld())('South Hall clears only the false trees on its porch', async () => {
   const world = await loadRealWorld();
-  it('each clearTrees circle holds a lidar tree right in front of the east porch', () => {
+  it('each clearTrees circle holds at most the one false tree before the east porch (newer bakes have none)', () => {
     for (const c of southHall.clearTrees ?? []) {
       let n = 0;
       for (let i = 0; i < world.trees.count; i++) if (Math.hypot(world.trees.x[i] - c.x, world.trees.z[i] - c.z) <= c.r) n++;
-      expect(n).toBe(1);
+      expect(n).toBeLessThanOrEqual(1);
     }
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAT, PART, ROOF, type Building, type MeshChunk, type Shop, type Shops } from '../data/types';
+import { MAT, PART, ROOF, type Building, type Facade, type MeshChunk, type Shop, type Shops } from '../data/types';
 import { decodeShops, type ShopsJson } from '../data/load';
 import {
   doorAt, frontLines, frontOnWall, frontPieces, frontUnits, kerbDistance, lettering, packRows, shopHolesFor, shopMask, shopOpen,
@@ -145,6 +145,22 @@ describe('fronts on walls', () => {
     for (let v = 4; v < 8; v++) expect([m[v * 3], m[v * 3 + 1], m[v * 3 + 2]]).toEqual([0, 0, 0]);
   });
 
+  it('masks walls that bring their own windows, on chunks whose normals are rounded', () => {
+    const wall = (a: [number, number], c: [number, number], n: [number, number], clear: boolean): Facade => ({ building: 0, a, c, n, clear, boxes: [], fine: [], quads: [], polys: [], signs: [] });
+    const shops2: Shops = { fronts: [], list: [], facades: [wall([0, 12], [20, 12], [0, 1], true), wall([0, 0], [20, 0], [0, -1], false)] };
+    const lines = frontLines(shops2, [b], flat);
+    expect(lines).toHaveLength(1); // only the cleared wall
+    expect(lines[0]).toMatchObject({ clear: true, front: -1 });
+    const position = new Float32Array([0, 10, 12, 20, 10, 12, 20, 22, 12, 0, 22, 12]);
+    const normal = new Float32Array(12).map((_, i) => (i % 3 === 2 ? 0.9921 : i % 3 === 0 ? 0.0157 : 0)); // as decoded from bytes
+    const uv = new Float32Array([100, 0, 120, 0, 120, 12, 100, 12]);
+    const m = shopMask({
+      min: [0, 10, 0], max: [20, 22, 12], position, normal, uv, mat: new Uint8Array(4), part: new Uint8Array(4).fill(PART.wall), bid: new Uint16Array(4), index: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    }, linesByBuilding(lines));
+    expect(m[2] / 50).toBeGreaterThan(400); // over any wall: told apart from a shop front's height
+    expect([m[0] / 50, m[1] / 50]).toEqual([expect.closeTo(100, 1), expect.closeTo(120, 1)]);
+  });
+
   it('lets building detail leave out ground-floor frames and doors there', () => {
     const run: WallRun = { bid: 0, x0: 0, z0: 12, dx: 1, dz: 0, nx: 0, nz: 1, yaw: 0, u0: 100, u1: 120, top: 12, level: true };
     const holes = shopHolesFor([run], [line]);
@@ -168,7 +184,7 @@ describe('fronts on walls', () => {
     const atlas = () => ({ uv: [0, 0, 0.1, 0.02] as [number, number, number, number], aspect: 5 });
     const input = (open: boolean, night: boolean): FrontInput => ({
       line, units: frontUnits(line.length, shops.list), wall: [0.7, 0.6, 0.5], base: 10, heightAt: flat, sidewalk: () => 5,
-      state: () => ({ open, night }), plain: { open, night }, text: atlas, nameKey: (s) => s.name, neonKey: (w) => w, full: true, seating: true,
+      state: () => ({ open, night }), night, text: atlas, nameKey: (s) => s.name, neonKey: (w) => w, full: true, seating: true,
     });
     const day = frontPieces(input(true, false));
     expect(day.signs.some((s) => s.mode === 0)).toBe(true);
@@ -197,6 +213,40 @@ describe('fronts on walls', () => {
   });
 });
 
+describe('fronts described from photos', () => {
+  const b = bld(0, [[0, 0], [0, 12], [20, 12], [20, 0]]);
+  const atlas = () => ({ uv: [0, 0, 0.1, 0.02] as [number, number, number, number], aspect: 5 });
+  const build = (shops: Shops) => {
+    const [line] = frontLines(shops, [b], () => 10), f = shops.fronts[0];
+    return frontPieces({
+      line, units: frontUnits(line.length, shops.list, f.units), wall: [0.7, 0.6, 0.5], base: 10, heightAt: () => 10, sidewalk: () => 5,
+      state: () => ({ open: true, night: false }), night: false, text: atlas, nameKey: (s) => s.name, neonKey: (w) => w, full: true, seating: false, style: f.style,
+    });
+  };
+  const front = (o: Partial<Shops['fronts'][0]> = {}): Shops['fronts'][0] => ({ building: 0, a: [0, 12], c: [20, 12], n: [0, 1], street: 'Telegraph Avenue', ...o });
+
+  it('keeps the units the data names: empty, lobby, quiet, plain wall', () => {
+    const known = [{ s0: 0, s1: 6, kind: 'empty' }, { s0: 12, s1: 20, kind: 'wall' }] as const;
+    const u = frontUnits(20, [shop({ s0: 6, s1: 12 })], [...known]);
+    expect(u.map((x) => [x.s0, x.s1, x.shop?.name ?? x.kind])).toEqual([[0, 6, 'empty'], [6, 12, 'Mezzo'], [12, 20, 'wall']]);
+    // nothing is built on a plain wall: the wall stays
+    const pc = build({ fronts: [front({ units: [...known] })], list: [shop({ s0: 6, s1: 12 })] });
+    for (const p of pc.panes) expect(p.x).toBeLessThan(12.1);
+    // only the shop has a name
+    expect(pc.signs.filter((s) => s.mode === 0 && s.yaw === pc.signs[0].yaw).every((s) => s.x > 6 && s.x < 12)).toBe(true);
+  });
+
+  it('builds the shop front the photos show: height, glass, colours, letters or no sign', () => {
+    const list = [shop({ s0: 0, s1: 20 })];
+    const plain = build({ fronts: [front()], list }), tall = build({ fronts: [front({ style: { h: 5, glaze: 4.2, letters: true } })], list });
+    const top = (pc: typeof plain) => Math.max(...pc.panes.map((p) => p.y + p.h));
+    expect(frontLines({ fronts: [front({ style: { h: 5 } })], list }, [b], () => 10)[0].top).toBeCloseTo(5);
+    expect(top(tall)).toBeGreaterThan(top(plain) + 0.5);
+    expect(tall.signs[0].mode).toBe(2);
+    expect(build({ fronts: [front({ style: { sign: false } })], list }).signs.filter((s) => s.mode !== 1)).toHaveLength(0);
+  });
+});
+
 describe('decodeShops', () => {
   it('maps fronts and drops ones on unknown buildings', () => {
     const j: ShopsJson = {
@@ -209,6 +259,17 @@ describe('decodeShops', () => {
     const s = decodeShops(j, 2);
     expect(s.fronts.length).toBe(1);
     expect(s.list).toEqual([{ name: 'Kept', cat: 'bar', front: 0, s0: 1, s1: 6, bg: 1, fg: 2, key: 4, brand: true, seats: true, awning: 9, hours: [[1, 2], null, null, null, null, null, null] }]);
+  });
+  it('reads units, styles and described walls', () => {
+    const s = decodeShops({
+      fronts: [{ b: 0, a: [0, 0], c: [10, 0], n: [0, 1], street: 'Y', units: [[0, 4, 1], [4, 10, 2]], style: { h: 4 } }], list: [],
+      facades: [{ b: 0, a: [0, 0], c: [10, 0], n: [0, 1], clear: 1, boxes: [1, 0, 2, 1, 0, 0.1, 0xff0000] }, { b: 9, a: [0, 0], c: [10, 0], n: [0, 1] }],
+    } as unknown as ShopsJson, 2);
+    expect(s.fronts[0].units!.map((u) => [u.s0, u.s1])).toEqual([[0, 4], [4, 10]]);
+    expect(new Set(s.fronts[0].units!.map((u) => u.kind)).size).toBe(2);
+    expect(s.fronts[0].style).toEqual({ h: 4 });
+    expect(s.facades).toHaveLength(1);
+    expect(s.facades![0]).toMatchObject({ building: 0, clear: true });
   });
 });
 

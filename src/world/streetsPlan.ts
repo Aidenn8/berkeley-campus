@@ -12,16 +12,19 @@
  * - Markings: centre and lane lines from roadMarkings(), stop bars and yield teeth from the approaches,
  *   crosswalks at the crossings (continental bars at signals, on major roads and mid-block, parallel lines
  *   elsewhere), manhole covers and kerb inlets.
- * - Signals: a mast arm on the far right of each signalised approach with one head per approach lane over the
- *   lanes it feeds, a pole-mounted head on the same pole, pedestrian heads at both ends of signalised crossings.
- * - Signs (World.details.signs) on posts, kept out of the carriageway; street-name blades along their streets.
- * - Fire hydrants at corners and wooden utility poles with wires along residential streets.
+ * - Signals: posts on the corner sidewalks, shared between the streets, with a head on the far right and the far left of
+ *   each signalised approach; long arms where the survey shows them; pedestrian heads at both ends of signalised crossings.
+ * - Signs (World.details.signs) on posts, kept out of the carriageway; street-name blades along their streets, on the signal
+ *   posts where there are signals.
+ * - Fire hydrants at corners, wooden poles with wires on the streets and sides where the survey shows wires.
+ * - Planted medians, their chains, and the side aisles with angled parking: streetsSides.ts.
  *
  * Coordinates: x east, z south. Yaw is three.js rotation.y; a face with yaw looks along (-sin yaw, -cos yaw).
  */
-import type { Details, RoadEdge, SignKind, Traffic, XZ } from '../data/types';
-import { cutLine, densify, hash01, lineLength, offsetLine, RANK, roadMarkings, type LaneGraph } from '../traffic/lanes';
+import type { Crossing, Details, RoadEdge, SignKind, Traffic, XZ } from '../data/types';
+import { crossLines, cutLine, densify, hash01, lineLength, offsetLine, RANK, roadMarkings, type LaneGraph } from '../traffic/lanes';
 import { planSignals, type SignalPlan } from '../traffic/signals';
+import { aisleKerb, bayLines, isleKerb, islandKerb, medianLookup, outerStreets, planChains, type ChainLink, type ChainPost, type OuterStreet } from './streetsSides';
 
 // ---------------------------------------------------------------------------------------------------------
 // Constants
@@ -38,6 +41,12 @@ export const WALK_RES = 2.6;
 /** Asphalt / paint lift above the ground (m). */
 export const ROAD_LIFT = 0.02;
 export const PAINT_LIFT = 0.03;
+/** Courses of brick or stone lie flush in their paving (a step would throw a shadow line). */
+const LAID_LIFT = 0.01;
+/** How far the main streets go on past the edge of the map (m). */
+const OUTER_DRAWN = 420;
+/** Half the width of a side aisle's lane (pipeline/bake/streetside.py). */
+const AISLE_HALF = 1.75;
 /** Curb ramp: flat width either side of the crosswalk line and flare length (m). */
 export const RAMP_HALF = 1.2;
 export const RAMP_FLARE = 0.9;
@@ -392,6 +401,82 @@ function kerbStations(_e: RoadEnd, s0: number, s1: number): number[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// Where the roadway is
+
+/**
+ * How far inside the nearest carriageway or junction a point lies (m; negative = that far from its kerb, at most 9).
+ * Driveways and other service roads don't count.
+ */
+export function roadDepth(t: Traffic, junctions: readonly JunctionShape[]): (x: number, z: number) => number {
+  const lines = new SegGrid(16), kerbs = new SegGrid(16), boxes = new SegGrid(32);
+  const first = new Set<number>(), last = new Set<number>(); // pieces at the ends of a street: it stops there with a straight edge
+  t.edges.forEach((e, ei) => {
+    if (e.kind === 'service') return;
+    for (let i = 1; i < e.points.length; i++) {
+      const id = lines.add(e.points[i - 1][0], e.points[i - 1][1], e.points[i][0], e.points[i][1], ei);
+      if (i === 1) first.add(id);
+      if (i === e.points.length - 1) last.add(id);
+    }
+  });
+  junctions.forEach((j, ni) => {
+    if (j.ring.length < 3 || !t.edges.some((e) => e.kind !== 'service' && (e.a === ni || e.b === ni))) return;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    j.ring.forEach(([x, z], i) => {
+      const q = j.ring[(i + 1) % j.ring.length];
+      kerbs.add(x, z, q[0], q[1], ni);
+      x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);
+    });
+    boxes.add(x0, z0, x1, z1, ni);
+  });
+  return (x, z) => {
+    let d = -9;
+    lines.near(x, z, 14, (id) => {
+      const q = lines.dist(id, x, z), hw = t.edges[lines.tag[id]].width / 2;
+      let past = 0;
+      if ((q.t === 0 && first.has(id)) || (q.t === 1 && last.has(id))) {
+        const vx = lines.bx[id] - lines.ax[id], vz = lines.bz[id] - lines.az[id], L = Math.hypot(vx, vz) || 1;
+        const s = ((x - lines.ax[id]) * vx + (z - lines.az[id]) * vz) / L;
+        past = Math.max(-s, s - L);
+      }
+      d = Math.max(d, past > 0.01 ? -Math.hypot(past, Math.max(0, Math.sqrt(Math.max(0, q.d * q.d - past * past)) - hw)) : hw - q.d);
+    });
+    const inside: number[] = [];
+    boxes.near(x, z, 0, (id) => {
+      if (x < boxes.ax[id] || x > boxes.bx[id] || z < boxes.az[id] || z > boxes.bz[id]) return;
+      if (pointInPoly(x, z, junctions[boxes.tag[id]].ring)) inside.push(boxes.tag[id]);
+    });
+    if (inside.length) {
+      for (const ni of inside) {
+        let m = Infinity;
+        const r = junctions[ni].ring;
+        for (let i = 0; i < r.length; i++) m = Math.min(m, segDist(x, z, r[i], r[(i + 1) % r.length]));
+        d = Math.max(d, m);
+      }
+    } else kerbs.near(x, z, 4, (id) => { d = Math.max(d, -kerbs.dist(id, x, z).d); });
+    return d;
+  };
+}
+
+/** The nearest point to (x, z), up to `reach` metres off, that is `ok`. */
+function nearestSpot(x: number, z: number, ok: (x: number, z: number) => boolean, reach: number): XZ | null {
+  if (ok(x, z)) return [x, z];
+  for (let r = 0.25; r <= reach; r += 0.25) {
+    const n = Math.max(12, Math.ceil(r * 16));
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (ok(px, pz)) return [px, pz];
+    }
+  }
+  return null;
+}
+
+function segDist(x: number, z: number, a: XZ, b: XZ): number {
+  const vx = b[0] - a[0], vz = b[1] - a[1], l2 = vx * vx + vz * vz;
+  const u = l2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * vx + (z - a[1]) * vz) / l2)) : 0;
+  return Math.hypot(x - a[0] - vx * u, z - a[1] - vz * u);
+}
+
+// ---------------------------------------------------------------------------------------------------------
 // Kerb runs
 
 export interface KerbRun {
@@ -416,9 +501,17 @@ export interface KerbRun {
   red: [number, number][];
   /** Kerb inlet openings (storm drains). */
   inlets: [number, number][];
+  /** Runs round a median or traffic island. */
+  isle?: boolean;
 }
 
 export interface Area { kind: 'campus' | 'downtown' | 'other' }
+
+/**
+ * Where the asphalt goes on past the side of the street, to a kerb the ground shows itself (pipeline/surfaces.json): the south-east of
+ * the circle at Springer Gateway (aerial; Wikimedia Commons photograph from that corner).
+ */
+const NO_KERB: XZ[][] = [[[-511, 16], [-486.2, 7.4], [-484, 12], [-490, 20], [-506, 28], [-513, 26]]];
 
 /** Campus core and downtown Berkeley (underground utilities, full-width concrete sidewalks). */
 export function areaAt(x: number, z: number): Area['kind'] {
@@ -426,6 +519,12 @@ export function areaAt(x: number, z: number): Area['kind'] {
   if (x < -690 && z > -420 && z < 720) return 'downtown';
   return 'other';
 }
+
+/**
+ * City blocks south of the campus: the streets have a sidewalk on both sides even where the map has no line for it (round People's
+ * Park, on Fulton and Ellsworth; aerial of May 2022).
+ */
+const southside = (x: number, z: number): boolean => x > -720 && x < 330 && z > 390 && z < 959;
 
 function makeRun(pts: XZ[], edge: number, side: 1 | -1 | 0, node: number, rank: number, parking: boolean, residential: boolean): KerbRun {
   const cum = cumLength(pts);
@@ -435,16 +534,61 @@ function makeRun(pts: XZ[], edge: number, side: 1 | -1 | 0, node: number, rank: 
   };
 }
 
+/** Puts a point into a run `at` metres along it, from which its kerb stands onwards (dir 1) or back (-1), to the next point that has one. */
+export function startKerb(run: KerbRun, at: number, dir: 1 | -1): void {
+  let k = run.cum.findIndex((s) => s > at - 0.2);
+  if (k < 0) k = run.cum.length - 1;
+  if (Math.abs(run.cum[k] - at) > 0.2) {
+    const q = sampleLine(run.pts, run.cum, at);
+    run.pts.splice(k, 0, [q.x, q.z]);
+    run.cum.splice(k, 0, at);
+    run.kerb = Uint8Array.from([...run.kerb.slice(0, k), 0, ...run.kerb.slice(k)]);
+    run.walk = Float32Array.from([...run.walk.slice(0, k), 0, ...run.walk.slice(k)]);
+  }
+  let e = k;
+  while (run.kerb[e + dir] === 0 && Math.abs(run.cum[e + dir] - at) < 9) e += dir;
+  for (let i = k; i !== e + dir; i += dir) {
+    run.kerb[i] = 1;
+    run.walk[i] = Math.max(0.35, run.walk[e + dir] ?? 0);
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Markings
 
 export type PaintKind = 'white' | 'yellow';
 
 /** A painted strip along a polyline (lines and dashes), or a filled polygon (bars, teeth, covers). */
-export interface PaintLine { kind: PaintKind; pts: XZ[]; width: number }
-export interface PaintPoly { kind: PaintKind | 'iron'; pts: XZ[]; /** Thin direction and half-width for anti-aliasing (0 = none). */ tx: number; tz: number; half: number }
+/**
+ * Strips from a flat list of straight pieces (x0, z0, x1, z1, width). Pieces that carry on from one another round a bend are drawn as
+ * one, so that a kerb or a brick course does not open up at its joints; at a sharp corner a new strip starts.
+ */
+export function strips(lines: ArrayLike<number>): { pts: XZ[]; width: number }[] {
+  const out: { pts: XZ[]; width: number }[] = [];
+  for (let i = 0; i + 4 < lines.length; i += 5) {
+    const a: XZ = [lines[i], lines[i + 1]], b: XZ = [lines[i + 2], lines[i + 3]], width = lines[i + 4];
+    const last = out[out.length - 1], n = last?.pts.length ?? 0;
+    if (last && last.width === width && n < 40) {
+      const [p, q] = [last.pts[n - 2], last.pts[n - 1]];
+      const ux = q[0] - p[0], uz = q[1] - p[1], vx = b[0] - a[0], vz = b[1] - a[1];
+      const along = (ux * vx + uz * vz) / (Math.hypot(ux, uz) * Math.hypot(vx, vz) || 1);
+      if (Math.hypot(a[0] - q[0], a[1] - q[1]) < 0.03 && along > 0.7) { last.pts.push(b); continue; }
+    }
+    out.push({ pts: [a, b], width });
+  }
+  return out;
+}
 
-export interface Crosswalk { crossing: number; style: 'continental' | 'lines'; x: number; z: number; dx: number; dz: number; hw: number; width: number }
+/** `laid`: a course of brick or stone in the paving, in this linear colour, instead of paint. `on`: the surface class under it (surface.ts) where that is not a street. */
+export interface PaintLine { kind: PaintKind; pts: XZ[]; width: number; laid?: [number, number, number]; on?: number }
+export interface PaintPoly { kind: PaintKind | 'iron' | 'brick' | 'concrete'; pts: XZ[]; /** Thin direction and half-width for anti-aliasing (0 = none). */ tx: number; tz: number; half: number }
+
+/** `ladder`: bars between two side lines. `brick`: a field of red brick between bands of pale concrete. */
+export type CrosswalkStyle = 'continental' | 'lines' | 'ladder' | 'brick' | 'none';
+/** `skew`: metres along the street per metre to the right of it; `half`: half its extent along the street (lanes.ts crossLines). */
+export interface Crosswalk { crossing: number; style: CrosswalkStyle; x: number; z: number; dx: number; dz: number; hw: number; width: number; skew: number; half: number }
+/** The point `u` to the right of the street on the middle line of a crosswalk and `v` along the street from there. */
+const onCrosswalk = (c: Pick<Crosswalk, 'x' | 'z' | 'dx' | 'dz' | 'skew'>, u: number, v = 0): XZ => [c.x - c.dz * u + c.dx * (v + u * c.skew), c.z + c.dx * u + c.dz * (v + u * c.skew)];
 
 // ---------------------------------------------------------------------------------------------------------
 // Signals
@@ -469,9 +613,12 @@ export interface SignalPole {
   y: number;
   z: number;
   height: number;
-  /** Mast arm: direction (unit, horizontal) and length (m), at `armY` above the base; null for a plain pole. */
-  arm: { dx: number; dz: number; length: number; y: number } | null;
+  /** Mast arms over the road and short brackets that carry a head: direction (unit, horizontal), length and height (m) above the base. */
+  arms: { dx: number; dz: number; length: number; y: number; mast: boolean }[];
 }
+
+/** A signal on a long arm, as the lidar survey shows it: foot of the arm x, z and its tip x, z. */
+export type SignalArm = readonly [number, number, number, number];
 
 // ---------------------------------------------------------------------------------------------------------
 // Signs and small props
@@ -483,18 +630,29 @@ export interface SignPlate {
   yaw: number;
   /** Height of the plate centre above the ground (m). */
   y: number;
+  /** Street-name blades: colour, and the side they stick out to when fixed to a pole by one end (+1 = local +x). */
+  tone?: BladeTone;
+  flag?: 1 | -1;
 }
+
+/**
+ * Street-name blades: brown in photographs of Center Street, Hearst Avenue, Warring Street, Dwight Way and Piedmont Avenue, blue
+ * along Telegraph Avenue, green on the long signal arms (Oxford Street at Addison Street).
+ */
+export type BladeTone = 'brown' | 'blue' | 'green';
+const bladeTone = (x: number, z: number): BladeTone => (x > -150 && x < -20 && z > 350 && z < 700 ? 'blue' : 'brown');
 
 export interface SignPost {
   x: number;
   y: number;
   z: number;
+  /** 0 = the plates hang on a signal post or arm, which is drawn already. */
   height: number;
   plates: SignPlate[];
 }
 
 export interface Hydrant { x: number; y: number; z: number; yaw: number }
-export interface UtilityPole { x: number; y: number; z: number; /** Crossarm direction (across the street). */ ax: number; az: number; transformer: boolean }
+export interface UtilityPole { x: number; y: number; z: number; /** Crossarm direction (across the street). */ ax: number; az: number; transformer: boolean; /** A second, longer row of crossarms. */ heavy?: boolean }
 export interface Wire { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; sag: number; radius: number }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -517,16 +675,30 @@ export interface StreetPlan {
   hydrants: Hydrant[];
   utility: UtilityPole[];
   wires: Wire[];
+  /** Low posts and chains round the planted medians. */
+  chains: { posts: ChainPost[]; links: ChainLink[] };
+  /** The main streets past the edge of the map, as far as the ground layer is drawn. */
+  outer: OuterStreet[];
   /** Bus-route edges (centre lines, full sidewalks). */
   busEdges: Set<number>;
+  drivesInGround?: boolean;
 }
 
 export interface StreetPlanOptions {
   heightAt(x: number, z: number): number;
   signs?: Details['signs'];
+  /** What the survey and the photographs say about the streets themselves. */
+  details?: Pick<Details, 'medians' | 'aisles' | 'wires' | 'arms'>;
   /** Signal plan (default: planSignals(traffic, graph)); only its structure is used (which crossings walk). */
   signalPlan?: SignalPlan;
+  /** The ground itself shows the drives (service ways) with their true edges: no asphalt of theirs is laid over it. */
+  drivesInGround?: boolean;
+  /** Marked bays of the car parks (x, z, yaw each): a sidewalk beside them is only as wide as they leave it. */
+  bays?: ArrayLike<number>;
 }
+
+/** Half a marked bay across and along, as the cars in it stand (m). */
+const BAY_HALF = [1, 2.4] as const;
 
 /** Two-way roads that get a double yellow centre line: arterials, bus routes and wide streets. */
 export function hasCentreLine(e: RoadEdge, bus: boolean): boolean {
@@ -535,7 +707,21 @@ export function hasCentreLine(e: RoadEdge, bus: boolean): boolean {
 }
 
 /** Continental (ladder) bars at signals, on major roads and mid-block; two parallel lines elsewhere. */
-export function crosswalkStyle(signal: boolean, kind: RoadEdge['kind'], nearJunction: boolean): 'continental' | 'lines' {
+/**
+ * Junctions whose crosswalks look their own way in photographs: red brick across Telegraph Avenue and its side streets at
+ * Bancroft Way, Durant Avenue, Channing Way and Haste Street (Dwight Way has painted bars), long ladders round the circle at
+ * Piedmont Avenue and Channing Way.
+ */
+const CROSSWALK_LOOKS: readonly { x: number; z: number; r: number; style: CrosswalkStyle }[] = [
+  { x: -116, z: 374, r: 24, style: 'brick' }, { x: -99, z: 472, r: 24, style: 'brick' },
+  { x: -83, z: 571, r: 24, style: 'brick' }, { x: -67, z: 671, r: 24, style: 'brick' },
+  { x: 526, z: 467, r: 48, style: 'ladder' },
+];
+
+export function crosswalkStyle(signal: boolean, kind: RoadEdge['kind'], nearJunction: boolean, x = Infinity, z = Infinity, paint?: Crossing['paint']): CrosswalkStyle {
+  const look = CROSSWALK_LOOKS.find((l) => Math.hypot(l.x - x, l.z - z) < l.r);
+  if (look) return look.style;
+  if (paint) return paint === 'bars' ? 'continental' : paint;
   return signal || kind === 'major' || !nearJunction ? 'continental' : 'lines';
 }
 
@@ -550,6 +736,7 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
   const ribbons = t.edges.map((_, ei) => {
     const A = edgeEnd(ei, true), B = edgeEnd(ei, false);
     const s0 = A.mouth, s1 = A.len - B.mouth;
+    if (opts.drivesInGround && t.edges[ei].kind === 'service') return null;
     return s1 - s0 > 0.3 ? { s0, s1 } : null;
   });
 
@@ -612,6 +799,8 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
   };
 
   // ---- kerb runs -------------------------------------------------------------------------------------------
+  const planted = medianLookup(opts.details?.medians);
+  const aisles = opts.details?.aisles ?? [];
   const runs: KerbRun[] = [];
   const edgeRun: [number, number][] = t.edges.map(() => [-1, -1]); // [right, left] run ids
   t.edges.forEach((e, ei) => {
@@ -640,11 +829,20 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
       const ox = -q.dz, oz = q.dx; // outward = right of travel
       const [x, z] = run.pts[i];
       if (walkAlong(x + ox * 2.0, z + oz * 2.0, q.dx, q.dz, 1.7) || walkAlong(x + ox * 3.4, z + oz * 3.4, q.dx, q.dz, 1.4)) has[i] = 1;
+      if (southside(x, z)) has[i] = 1;
       // Room before another carriageway or junction.
       let room = width + 0.3;
       for (const u of [1.0, 2.6]) {
         if (u > room) break;
         if (inRoad(x + ox * u, z + oz * u, run.edge, 0.2) >= 0 || inJunction(x + ox * u, z + oz * u) >= 0) { room = u - 0.5; break; }
+      }
+      if (planted(x + ox * 0.8, z + oz * 0.8)) { room = 0.35; median[i] = 1; has[i] = 0; } // grass, bark or brick up to the kerb
+      // The strip between the street and a side aisle: a kerb round the trees, or a narrow walk of concrete.
+      for (const a of aisles) {
+        for (let k = 1; k < a.line.length; k++) {
+          const strip = segDist(x, z, a.line[k - 1], a.line[k]) - AISLE_HALF;
+          if (strip < a.gap - AISLE_HALF + 0.6) { room = Math.min(room, strip > 1.2 ? 0.35 : Math.max(0.35, strip)); median[i] = 1; has[i] = 0; }
+        }
       }
       if (room < width) median[i] = 1;
       run.walk[i] = Math.max(0, Math.min(width, room));
@@ -653,12 +851,34 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
     fillGaps(has, 2);
     dropShort(has, 2);
     for (let i = 0; i < n; i++) {
-      run.kerb[i] = has[i] || run.parking || median[i] ? 1 : 0;
+      // Downtown the paving of a square goes up to the kerb (the BART plaza); side aisles need their way in and out.
+      const [x, z] = run.pts[i];
+      if (NO_KERB.some((ring) => pointInPoly(x, z, ring))) { run.kerb[i] = run.walk[i] = 0; continue; }
+      const square = areaAt(x, z) === 'downtown' && !aisles.some((a) => a.line.some((q, k) => k > 0 && segDist(x, z, a.line[k - 1], q) < 24));
+      run.kerb[i] = has[i] || run.parking || median[i] || square ? 1 : 0;
       if (!has[i]) run.walk[i] = run.kerb[i] ? Math.min(run.walk[i], median[i] ? run.walk[i] : 0.6) : 0;
       else if (run.walk[i] < 0.5) run.walk[i] = Math.max(run.walk[i], 0.35);
     }
   }
+  const bays = opts.bays ?? [];
+  if (bays.length) {
+    const sides = new SegGrid(16), cut = new Set<KerbRun>();
+    runs.forEach((run, ri) => { for (let i = 1; i < run.pts.length; i++) if (run.kerb[i - 1] || run.kerb[i]) sides.add(run.pts[i - 1][0], run.pts[i - 1][1], run.pts[i][0], run.pts[i][1], ri, i); });
+    for (let b = 0; b + 2 < bays.length; b += 3) for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const c = Math.cos(bays[b + 2]), n = Math.sin(bays[b + 2]), x = bays[b] + u * BAY_HALF[0] * c + v * BAY_HALF[1] * n, z = bays[b + 1] - u * BAY_HALF[0] * n + v * BAY_HALF[1] * c;
+      sides.near(x, z, WALK_FULL + 0.4, (id) => {
+        const run = runs[sides.tag[id]], k = sides.sub[id], { d } = sides.dist(id, x, z);
+        if ((sides.bx[id] - sides.ax[id]) * (z - sides.az[id]) - (sides.bz[id] - sides.az[id]) * (x - sides.ax[id]) < 0) return;
+        for (const i of [k - 1, k]) if (run.walk[i] > 1 && d < run.walk[i] + 0.4) { run.walk[i] = Math.max(1, d - 0.4); cut.add(run); }
+      });
+    }
+    // Little by little, not in steps.
+    for (const run of cut) for (const dir of [1, -1]) for (let i = dir === 1 ? 1 : run.pts.length - 2; i >= 0 && i < run.pts.length; i += dir) {
+      if (run.walk[i - dir] >= 1) run.walk[i] = Math.min(run.walk[i], run.walk[i - dir] + 0.08 * Math.abs(run.cum[i] - run.cum[i - dir]));
+    }
+  }
   // Corners: kerb and sidewalk where the kerbs on either side have them.
+  const joints: [KerbRun, KerbRun, KerbRun][] = []; // between two pieces of one street
   for (const j of junctions) {
     for (const c of j.corners) {
       const A = ends[c.right], B = ends[c.left];
@@ -686,7 +906,85 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
       }
       // Red kerb at corners of parking streets (no stopping at the corner).
       if (j.ends.length >= 3 && (A.parkRight || B.parkLeft)) run.red.push([0, run.cum[run.cum.length - 1]]);
+      if (j.ends.length === 2 && runA && runB) joints.push([run, runA, runB]);
       runs.push(run);
+    }
+  }
+
+  // Medians and traffic islands have one kerb all round them instead of the kerbs of the streets beside them. And there is none
+  // inside a junction, where roadways cover the ground on both sides, nor along a gap between roadways too narrow for an island.
+  const isles = (opts.details?.medians ?? []).filter((m) => m.isle);
+  const isleAt = medianLookup(isles, true);
+  const isleEdge = new SegGrid(16);
+  isles.forEach((m, k) => m.ring.forEach(([x, z], i) => { const q = m.ring[(i + 1) % m.ring.length]; isleEdge.add(x, z, q[0], q[1], k); }));
+  const beds = roadDepth(t, junctions);
+  // (The ground round the rounded tips of the islands is roadway too.)
+  const depth = (x: number, z: number): number => {
+    const d = beds(x, z);
+    if (d >= 0 || d < -2.5 || isleAt(x, z)) return d;
+    let near = 3;
+    isleEdge.near(x, z, 3, (id) => { near = Math.min(near, isleEdge.dist(id, x, z).d); });
+    return near < 3 ? Math.max(0.15, near) : d;
+  };
+  for (const run of runs) for (let i = 0; i < run.pts.length; i++) {
+    const q = sampleLine(run.pts, run.cum, run.cum[i]), [x, z] = run.pts[i];
+    const out = (u: number): XZ => [x - q.dz * u, z + q.dx * u];
+    if ([0.3, 0.6, 1, 1.5].some((u) => isleAt(...out(u))) || [0.5, 0.8, 1.1, 1.4, 1.7, 2].some((u) => depth(...out(u)) > 0.05)) run.kerb[i] = run.walk[i] = 0;
+  }
+  // Where a street goes on a little wider or narrower, its kerb jogs across.
+  for (const [c, a, b] of joints) {
+    const n = b.pts.length, l = c.cum[c.cum.length - 1];
+    if (l > 3 || a.pts.length < 3 || n < 3 || !a.kerb[1] || !b.kerb[n - 2]) continue;
+    const [p, q] = [b.pts[n - 1], a.pts[0]], end = sampleLine(b.pts, b.cum, b.cum[n - 1]);
+    if ((q[0] - p[0]) * end.dx + (q[1] - p[1]) * end.dz < -0.35 * l) continue; // the two overlap
+    a.kerb[0] = b.kerb[n - 1] = 1;
+    c.kerb.fill(1);
+    a.walk[0] ||= a.walk[1];
+    b.walk[n - 1] ||= b.walk[n - 2];
+    c.walk.forEach((w, i) => { c.walk[i] = w || 0.2; });
+  }
+  dropScraps(runs, 9);
+  for (const m of isles) {
+    const run = makeRun(densify(isleKerb(m.ring), 2), -1, 0, -1, RANK.major, false, false);
+    run.isle = true;
+    run.kerb.fill(1);
+    run.pts.forEach(([x, z], i) => {
+      // Concrete from kerb to kerb at the tips, else as wide as the kerb.
+      const q = sampleLine(run.pts, run.cum, run.cum[i]);
+      let gap = 0.4;
+      while (gap < 2.6 && pointInPoly(x - q.dz * gap, z + q.dx * gap, m.ring)) gap += 0.1;
+      run.walk[i] = gap < 2.6 ? Math.max(0.35, gap / 2 + 0.1) : 0.35;
+    });
+    runs.push(run);
+  }
+
+  // The kerb behind the bays of the side aisles.
+  for (const a of aisles) {
+    const run = makeRun(densify(aisleKerb(a), 4), -1, 0, -1, RANK.major, true, false);
+    run.kerb.fill(1);
+    run.walk.fill(WALK_FULL);
+    runs.push(run);
+    if (a.gap - AISLE_HALF < 0.7) continue;
+    const isle = makeRun(densify(islandKerb(a, AISLE_HALF), 4), -1, 0, -1, RANK.major, true, false);
+    isle.kerb.fill(1);
+    isle.walk.fill(0.3);
+    runs.push(isle);
+    // The kerb on the street's side begins and ends where this one comes round to it.
+    const mid = a.line.reduce<XZ>((m, q) => [m[0] + q[0] / a.line.length, m[1] + q[1] / a.line.length], [0, 0]);
+    for (const tip of [isle.pts[0], isle.pts[isle.pts.length - 1]]) {
+      let run: KerbRun | null = null, at = 0, best = 1.5;
+      for (const c of runs) {
+        if (c.edge < 0) continue;
+        for (let i = 1; i < c.pts.length; i++) {
+          const [p, q] = [c.pts[i - 1], c.pts[i]], d = segDist(tip[0], tip[1], p, q);
+          if (d >= best) continue;
+          best = d; run = c;
+          at = c.cum[i - 1] + Math.max(0, Math.min(c.cum[i] - c.cum[i - 1], ((tip[0] - p[0]) * (q[0] - p[0]) + (tip[1] - p[1]) * (q[1] - p[1])) / (c.cum[i] - c.cum[i - 1] || 1)));
+        }
+      }
+      if (!run) continue;
+      const q = sampleLine(run.pts, run.cum, at);
+      startKerb(run, at, q.dx * (mid[0] - q.x) + q.dz * (mid[1] - q.z) > 0 ? 1 : -1);
     }
   }
 
@@ -696,31 +994,39 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
 
   // ---- crosswalks and ramps --------------------------------------------------------------------------------
   const crosswalks: Crosswalk[] = [];
+  const crossed = crossLines(t);
   t.crossings.forEach((c, ci) => {
-    const e = t.edges[c.edge];
-    if (!e) return;
-    const A = edgeEnd(c.edge, true);
-    const q = sampleLine(A.line, A.cum, c.t * A.len);
+    const e = t.edges[c.edge], q = crossed[ci];
+    if (!e || q.same >= 0) return;
     const hw = e.width / 2;
     const nodeA = t.nodes[e.a], nodeB = t.nodes[e.b];
     const dA = Math.hypot(c.x - nodeA.x, c.z - nodeA.z), dB = Math.hypot(c.x - nodeB.x, c.z - nodeB.z);
     const near = (dA < 30 && nodeEnds[e.a].length >= 3) || (dB < 30 && nodeEnds[e.b].length >= 3);
-    if (e.kind !== 'service') crosswalks.push({ crossing: ci, style: crosswalkStyle(c.signal, e.kind, near), x: c.x, z: c.z, dx: q.dx, dz: q.dz, hw, width: c.width });
+    // (The mapped points lie on the mapped centre lines, up to 2 m from the measured ones.)
+    if (e.kind !== 'service') crosswalks.push({ crossing: ci, style: crosswalkStyle(c.signal, e.kind, near, q.x, q.z, c.paint), x: q.x, z: q.z, dx: q.dx, dz: q.dz, hw, width: c.width, skew: q.skew, half: q.half });
     // Ramps where the crosswalk meets each kerb.
     for (const side of [1, -1]) {
-      const nx = -q.dz * side, nz = q.dx * side;
-      const x0 = c.x + nx * Math.max(0, hw - 2.5), z0 = c.z + nz * Math.max(0, hw - 2.5);
-      const x1 = c.x + nx * (hw + 3), z1 = c.z + nz * (hw + 3);
+      const [x0, z0] = onCrosswalk(q, side * Math.max(0, hw - 2.5)), [x1, z1] = onCrosswalk(q, side * (hw + 3));
       let best = Infinity, bestRun = -1, bestS = 0;
       runGrid.near((x0 + x1) / 2, (z0 + z1) / 2, 6, (id) => {
         const hit = segSeg(x0, z0, x1, z1, runGrid.ax[id], runGrid.az[id], runGrid.bx[id], runGrid.bz[id]);
         if (!hit || hit[0] >= best) return;
         const r = runs[runGrid.tag[id]], k = runGrid.sub[id];
+        if (!r.kerb[k] && !r.kerb[k + 1]) return;
         best = hit[0]; bestRun = runGrid.tag[id]; bestS = r.cum[k] + (r.cum[k + 1] - r.cum[k]) * hit[1];
       });
       if (bestRun >= 0) runs[bestRun].ramps.push({ s: bestS, half: Math.min(RAMP_HALF, c.width / 2) });
     }
   });
+
+  // Driveways of the side aisles.
+  for (const a of aisles) for (let k = 1; k < a.way.length; k++) {
+    runGrid.near((a.way[k - 1][0] + a.way[k][0]) / 2, (a.way[k - 1][1] + a.way[k][1]) / 2, Math.hypot(a.way[k][0] - a.way[k - 1][0], a.way[k][1] - a.way[k - 1][1]) / 2 + 2, (id) => {
+      const r = runs[runGrid.tag[id]], i = runGrid.sub[id];
+      const hit = segSeg(a.way[k - 1][0], a.way[k - 1][1], a.way[k][0], a.way[k][1], runGrid.ax[id], runGrid.az[id], runGrid.bx[id], runGrid.bz[id]);
+      if (hit && r.edge >= 0) r.ramps.push({ s: r.cum[i] + (r.cum[i + 1] - r.cum[i]) * hit[1], half: AISLE_HALF });
+    });
+  }
 
   // ---- bus zones (red kerb) and inlets -----------------------------------------------------------------------
   t.busStops.forEach((b, bi) => {
@@ -766,6 +1072,11 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
       for (const d of dashes(m.points, DASH, GAP, hash01(m.edge, 5) * (DASH + GAP))) lines.push({ kind: 'white', pts: d, width: LINE_W });
     }
   }
+  const onWalk = (x: number, z: number, room: number, of: readonly Crosswalk[] = crosswalks) => of.some((c) => {
+    if (Math.abs(x - c.x) > 40 || Math.abs(z - c.z) > 40) return false;
+    const u = -(x - c.x) * c.dz + (z - c.z) * c.dx, v = (x - c.x) * c.dx + (z - c.z) * c.dz - u * c.skew;
+    return Math.abs(u) < c.hw && Math.abs(v) < c.half + room;
+  });
   // Stop bars and yield teeth across each controlled approach, from its stop line out to the kerb.
   for (const a of graph.approaches) {
     if (a.control !== 'signal' && a.control !== 'stop' && a.control !== 'yield') continue;
@@ -792,29 +1103,90 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
     } else {
       const v0 = 0.1, v1 = 0.1 + STOP_W;
       const p = (u: number, v: number): XZ => [cx + rx * u - a.dx * v, cz + rz * u - a.dz * v];
+      // (A link too short for its crosswalk has no room for a stop bar.)
+      if ([0.1, 0.5, 0.9].some((f) => onWalk(...p(left + (right - left) * f, v0), 0.2))) continue;
       polys.push({ kind: 'white', pts: [p(left, v0), p(right, v0), p(right, v1), p(left, v1)], tx: a.dx, tz: a.dz, half: STOP_W / 2 });
     }
   }
+  for (const a of aisles) for (const pts of bayLines(a)) lines.push({ kind: 'white', pts, width: LINE_W });
   // Crosswalk paint.
-  for (const cw of crosswalks) {
+  const kerbAcross = (a: XZ, b: XZ) => {
+    let hit = false;
+    runGrid.near((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(b[0] - a[0], b[1] - a[1]) / 2, (id) => {
+      hit ||= !!runs[runGrid.tag[id]].kerb[runGrid.sub[id]] && !!segSeg(a[0], a[1], b[0], b[1], runGrid.ax[id], runGrid.az[id], runGrid.bx[id], runGrid.bz[id]);
+    });
+    return hit;
+  };
+  // Where two meet at a corner, or two halves in the middle of the street, only one is painted.
+  const painted: Crosswalk[] = [];
+  const isPainted = (x: number, z: number) => onWalk(x, z, 0.2, painted);
+  const order = [...crosswalks].sort((a, b) => Number(a.style === 'lines') - Number(b.style === 'lines') || Math.abs(a.skew) - Math.abs(b.skew));
+  for (const cw of order) {
+    if (cw.style === 'none') continue;
     const ax = cw.dx, az = cw.dz, nx = -az, nz = ax;
-    const p = (u: number, v: number): XZ => [cw.x + nx * u + ax * v, cw.z + nz * u + az * v];
-    const half = cw.width / 2;
-    if (cw.style === 'continental') {
+    const p = (u: number, v: number): XZ => onCrosswalk(cw, u, v);
+    const half = cw.half;
+    if (cw.style === 'brick') {
+      const band = 0.3, u = cw.hw - 0.12;
+      polys.push({ kind: 'brick', pts: [p(-u, -half + band), p(u, -half + band), p(u, half - band), p(-u, half - band)], tx: nx, tz: nz, half: 0 });
+      for (const v of [-half, half - band]) polys.push({ kind: 'concrete', pts: [p(-u, v), p(u, v), p(u, v + band), p(-u, v + band)], tx: nx, tz: nz, half: 0 });
+      painted.push(cw);
+      continue;
+    }
+    if (cw.style === 'ladder') for (const v of [-half, half]) lines.push({ kind: 'white', pts: [p(-cw.hw + 0.3, v), p(cw.hw - 0.3, v)], width: 0.2 });
+    if (cw.style === 'continental' || cw.style === 'ladder') {
       const bar = 0.6, gap = 0.6;
       const span = 2 * cw.hw - 0.6;
       const n = Math.max(1, Math.floor((span + gap) / (bar + gap)));
       const used = n * bar + (n - 1) * gap;
       for (let k = 0; k < n; k++) {
         const u0 = -used / 2 + k * (bar + gap);
+        if ([-half, 0, half].some((v) => depth(...p(u0 + bar / 2, v)) < 0.1)) continue; // the nose of a median or a rounded corner
+        if ([0.1, bar - 0.1].some((u) => kerbAcross(p(u0 + u, -half), p(u0 + u, half)))) continue;
+        if ([-half, 0, half].some((v) => isPainted(...p(u0, v)) || isPainted(...p(u0 + bar, v)))) continue;
         polys.push({ kind: 'white', pts: [p(u0, -half), p(u0 + bar, -half), p(u0 + bar, half), p(u0, half)], tx: nx, tz: nz, half: bar / 2 });
       }
     } else {
       const w = 0.3;
       for (const v of [-half + w / 2, half - w / 2]) {
-        polys.push({ kind: 'white', pts: [p(-cw.hw + 0.2, v - w / 2), p(cw.hw - 0.2, v - w / 2), p(cw.hw - 0.2, v + w / 2), p(-cw.hw + 0.2, v + w / 2)], tx: ax, tz: az, half: w / 2 });
+        let u0 = -cw.hw + 0.2, u1 = cw.hw - 0.2;
+        while (u0 < 0 && isPainted(...p(u0, v))) u0 += 0.2;
+        while (u1 > 0 && isPainted(...p(u1, v))) u1 -= 0.2;
+        if (u1 - u0 > 1) polys.push({ kind: 'white', pts: [p(u0, v - w / 2), p(u1, v - w / 2), p(u1, v + w / 2), p(u0, v + w / 2)], tx: ax, tz: az, half: w / 2 });
       }
     }
+    painted.push(cw);
+  }
+  // Where the two halves of a crosswalk over a divided street meet in front of the median, the bars run on between them.
+  const gaps: [XZ, XZ, Crosswalk, Crosswalk][] = [];
+  crosswalks.forEach((c, i) => {
+    if (c.style !== 'continental' && c.style !== 'ladder') return;
+    for (const b of crosswalks.slice(i + 1)) {
+      if (b.style !== c.style || Math.hypot(b.x - c.x, b.z - c.z) > 34) continue;
+      const end = (w: Crosswalk, o: Crosswalk): XZ => onCrosswalk(w, (Math.sign(-w.dz * (o.x - w.x) + w.dx * (o.z - w.z)) || 1) * w.hw);
+      const p = end(c, b), q = end(b, c), l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const ux = (q[0] - p[0]) / l, uz = (q[1] - p[1]) / l;
+      if (l < 1.2 || l > 17 || [c, b].some((w) => Math.abs((ux * w.dx + uz * w.dz) - w.skew * (-ux * w.dz + uz * w.dx)) / Math.hypot(1, w.skew) > 0.4)) continue;
+      const steps = Array.from({ length: Math.ceil(l) + 1 }, (_, k) => k / Math.ceil(l));
+      if (steps.every((f) => depth(p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f) > 0.3) && !gaps.some((g) => Math.hypot(g[0][0] - p[0], g[0][1] - p[1]) + Math.hypot(g[1][0] - q[0], g[1][1] - q[1]) < 1)) gaps.push([p, q, c, b]);
+    }
+  });
+  for (const [p, q, c, b] of gaps) {
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.round((l - 0.6) / 1.2)), ux = (q[0] - p[0]) / l, uz = (q[1] - p[1]) / l;
+    const same = Math.sign(c.dx * b.dx + c.dz * b.dz) || 1;
+    if (c.style === 'ladder') for (const v of [-0.5, 0.5]) lines.push({ kind: 'white', pts: [[p[0] + c.dx * c.half * v * 2, p[1] + c.dz * c.half * v * 2], [q[0] + b.dx * same * b.half * v * 2, q[1] + b.dz * same * b.half * v * 2]], width: 0.2 });
+    for (let k = 0; k < n; k++) {
+      const f = (k + 0.5) / n, dx = c.dx + (b.dx * same - c.dx) * f, dz = c.dz + (b.dz * same - c.dz) * f, d = Math.hypot(dx, dz), h = (c.half + (b.half - c.half) * f) / d;
+      const at = (u: number, v: number): XZ => [p[0] + ux * (l * f + u) + dx * v * h, p[1] + uz * (l * f + u) + dz * v * h];
+      const bar = [at(-0.3, -1), at(0.3, -1), at(0.3, 1), at(-0.3, 1)];
+      if (bar.every((r) => depth(...r) > 0.1 && !isPainted(...r))) polys.push({ kind: 'white', pts: bar, tx: ux, tz: uz, half: 0.3 });
+    }
+  }
+  const outer = outerStreets(t, OUTER_DRAWN);
+  for (const o of outer) {
+    const strip = (off: number): XZ[] => [[o.a[0] - o.dz * off, o.a[1] + o.dx * off], [o.b[0] - o.dz * off, o.b[1] + o.dx * off]];
+    if (o.lanes.length === 1) for (const d of [-0.12, 0.12]) lines.push({ kind: 'yellow', pts: strip(o.lanes[0].off + d), width: LINE_W });
+    else for (const l of o.lanes) for (const d of dashes(strip(l.off), DASH, GAP)) lines.push({ kind: 'white', pts: d, width: LINE_W });
   }
   // Manhole covers in some lanes, kerb inlet grates in the gutter.
   for (let li = 0; li < graph.edgeLaneCount; li++) {
@@ -837,7 +1209,19 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
 
   // ---- signals ---------------------------------------------------------------------------------------------
   const sp = opts.signalPlan ?? planSignals(t, graph);
-  const { heads, poles } = planSignalHeads(t, graph, sp, ends, junctions, H);
+  // Behind a kerb: not on the asphalt between two carriageways, where a median ends before the junction. (True where no kerb is near.)
+  const behindKerb = (x: number, z: number) => {
+    let best = Infinity, ok = true, any = false;
+    runGrid.near(x, z, 12, (id) => {
+      const run = runs[runGrid.tag[id]], k = runGrid.sub[id], kerb = !!run.kerb[k] && !!run.kerb[k + 1], { d } = runGrid.dist(id, x, z);
+      if (d < 12 && kerb) any = true;
+      if (d >= best) return;
+      best = d;
+      ok = kerb && (runGrid.bx[id] - runGrid.ax[id]) * (z - runGrid.az[id]) - (runGrid.bz[id] - runGrid.az[id]) * (x - runGrid.ax[id]) > 0;
+    });
+    return ok || !any;
+  };
+  const { heads, poles } = planSignalHeads(t, graph, sp, ends, junctions, H, depth, opts.details?.arms, behindKerb);
 
   // ---- signs -------------------------------------------------------------------------------------------------
   const laneGrid = new SegGrid(16);
@@ -847,7 +1231,7 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
     laneGrid.near(x, z, 4, (id) => { if (!hit && laneGrid.dist(id, x, z).d < graph.lanes[laneGrid.tag[id]].width / 2 + 0.3) hit = true; });
     return hit;
   };
-  const posts = planSignPosts(t, opts.signs ?? [], H, inRoad, inJunction, junctions, inLane);
+  const posts = planSignPosts(t, opts.signs ?? [], H, inRoad, inJunction, junctions, inLane, poles, depth);
 
   // ---- hydrants and utility poles ------------------------------------------------------------------------------
   const hydrants: Hydrant[] = [];
@@ -872,7 +1256,7 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
       if (!run.walk[k] || nearRamp(run, s, 1.2)) continue;
       const q = sampleLine(run.pts, run.cum, s);
       const x = q.x - q.dz * 0.55, z = q.z + q.dx * 0.55;
-      if (!free(x, z, 1.5)) continue;
+      if (!free(x, z, 1.5) || depth(x, z) > -0.3) continue;
       taken.push([x, z]);
       hydrants.push({ x, y: H(x, z), z, yaw: yawFacing(q.dz, -q.dx) });
       run.red.push([s - 2, s + 2]);
@@ -881,15 +1265,33 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
   const utility: UtilityPole[] = [];
   const wires: Wire[] = [];
   const nameHash = (s: string) => { let h = 7; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x9e3779b1); return (h >>> 0) / 4294967296; };
+  /** Wires from pole to pole: power on the crossarms, telephone cables lower down. */
+  const span = (a: UtilityPole, b: UtilityPole) => {
+    const L = Math.hypot(b.x - a.x, b.z - a.z);
+    if (L >= 62) return;
+    const turned = a.ax * b.ax + a.az * b.az < 0 ? -1 : 1; // the arms of the two poles may point opposite ways
+    const string = (oa: number, ob: number, y: number, sag: number, radius: number) => wires.push({
+      x0: a.x + a.ax * oa, y0: a.y + y, z0: a.z + a.az * oa, x1: b.x + b.ax * ob, y1: b.y + y, z1: b.z + b.az * ob, sag: L * sag, radius,
+    });
+    for (const o of [-0.75, 0, 0.75]) string(o, o * turned, 10.35, 0.011, 0.011);
+    if (a.heavy && b.heavy) for (const o of [-0.95, -0.35, 0.35, 0.95]) string(o, o * turned, 9.15, 0.011, 0.014);
+    for (const [y, sag] of [[7.3, 0.02], [6.8, 0.024]] as const) string(-0.12, -0.12 * turned, y, sag, 0.02);
+  };
+  const measured = opts.details?.wires;
+  const lineEnds: { pole: UtilityPole; name: string; edge: number; /** Away from the edge. */ dx: number; dz: number }[] = [];
   t.edges.forEach((e, ei) => {
-    if (e.kind !== 'road' || busEdges.has(ei)) return;
+    if (e.kind === 'service') return;
     const A = edgeEnd(ei, true);
-    const mid = sampleLine(A.line, A.cum, A.len / 2);
-    if (areaAt(mid.x, mid.z) !== 'other') return;
-    // One side per street, the same along its length: the north-west side or the south-east side, by name.
-    const rightNW = mid.dz - mid.dx > 0; // right of a → b is (-dz, dx); north-west is (-1, -1)
-    const nw = nameHash(e.name ?? `e${ei}`) < 0.5;
-    const pick: 1 | -1 = rightNW === nw ? 1 : -1;
+    let pick: number;
+    if (measured) pick = measured[ei] ?? 0;
+    else {
+      // No survey: one side per street, the same along its length: the north-west side or the south-east side, by name.
+      const mid = sampleLine(A.line, A.cum, A.len / 2);
+      if (e.kind !== 'road' || busEdges.has(ei) || areaAt(mid.x, mid.z) !== 'other') return;
+      const rightNW = mid.dz - mid.dx > 0; // right of a → b is (-dz, dx); north-west is (-1, -1)
+      pick = rightNW === (nameHash(e.name ?? `e${ei}`) < 0.5) ? 1 : -1;
+    }
+    if (!pick) return;
     const ri = edgeRun[ei][pick === 1 ? 0 : 1];
     if (ri < 0) return;
     const run = runs[ri];
@@ -903,28 +1305,42 @@ export function planStreets(t: Traffic, graph: LaneGraph, opts: StreetPlanOption
       if (nearRamp(run, s, 0.8)) s += 3.5;
       const q = sampleLine(run.pts, run.cum, s);
       const i = Math.min(run.pts.length - 1, Math.round((s / L) * (run.pts.length - 1)));
-      if (!run.kerb[i]) { prev = null; continue; }
+      if (!measured && !run.kerb[i]) { prev = null; continue; }
       const x = q.x - q.dz * 0.45, z = q.z + q.dx * 0.45;
-      if (!free(x, z, 1.2)) { prev = null; continue; }
+      if (!free(x, z, 1.2) || depth(x, z) > -0.3) { if (!measured) prev = null; continue; }
       taken.push([x, z]);
-      const pole: UtilityPole = { x, y: H(x, z), z, ax: -q.dz, az: q.dx, transformer: hash01(ei, k, 6) < 0.22 };
+      // Durant Avenue's poles carry two rows of crossarms (2021 survey: two lines of wires side by side the whole way).
+      const pole: UtilityPole = { x, y: H(x, z), z, ax: -q.dz, az: q.dx, transformer: hash01(ei, k, 6) < 0.22, heavy: !!measured && e.name === 'Durant Avenue' };
       utility.push(pole);
-      if (prev) {
-        const span = Math.hypot(pole.x - prev.x, pole.z - prev.z);
-        if (span < 60) {
-          for (const o of [-0.75, 0, 0.75]) {
-            wires.push({ x0: prev.x + prev.ax * o, y0: prev.y + 10.35, z0: prev.z + prev.az * o, x1: pole.x + pole.ax * o, y1: pole.y + 10.35, z1: pole.z + pole.az * o, sag: span * 0.011, radius: 0.011 });
-          }
-          for (const [hy, sg] of [[7.3, 0.02], [6.8, 0.024]] as const) {
-            wires.push({ x0: prev.x - prev.ax * 0.12, y0: prev.y + hy, z0: prev.z - prev.az * 0.12, x1: pole.x - pole.ax * 0.12, y1: pole.y + hy, z1: pole.z - pole.az * 0.12, sag: span * sg, radius: 0.02 });
-          }
-        }
-      }
+      if (prev) span(prev, pole);
+      else lineEnds.push({ pole, name: e.name ?? '', edge: ei, dx: -q.dx, dz: -q.dz });
       prev = pole;
+      if (k === n) lineEnds.push({ pole, name: e.name ?? '', edge: ei, dx: q.dx, dz: q.dz });
     }
   });
+  // The line goes on over the side streets.
+  if (measured) {
+    const joined = new Set<(typeof lineEnds)[number]>();
+    for (const a of lineEnds) {
+      if (joined.has(a) || !a.name) continue;
+      let best: (typeof lineEnds)[number] | null = null, bd = 62;
+      for (const b of lineEnds) {
+        if (b.edge === a.edge || b.name !== a.name || joined.has(b) || a.dx * b.dx + a.dz * b.dz > -0.7) continue;
+        const d = Math.hypot(b.pole.x - a.pole.x, b.pole.z - a.pole.z);
+        if (d < bd && (b.pole.x - a.pole.x) * a.dx + (b.pole.z - a.pole.z) * a.dz > d * 0.7) { best = b; bd = d; }
+      }
+      if (best) { span(a.pole, best.pole); joined.add(a); joined.add(best); }
+    }
+  }
+  const walked = new SegGrid(16);
+  crosswalks.forEach((c, i) => { const r = c.hw + 12; walked.add(...onCrosswalk(c, -r), ...onCrosswalk(c, r), i); });
+  const chains = planChains(opts.details?.medians, H, (x, z) => {
+    let hit = false;
+    walked.near(x, z, 4, (id) => { if (walked.dist(id, x, z).d < crosswalks[walked.tag[id]].width / 2 + 0.3) hit = true; });
+    return hit;
+  });
 
-  return { traffic: t, graph, ends, junctions, ribbons, runs, lines, polys, crosswalks, heads, poles, posts, hydrants, utility, wires, busEdges };
+  return { traffic: t, graph, ends, junctions, ribbons, runs, lines, polys, crosswalks, heads, poles, posts, hydrants, utility, wires, chains, outer, busEdges, drivesInGround: opts.drivesInGround };
 }
 
 function circle(x: number, z: number, r: number, n: number): XZ[] {
@@ -951,6 +1367,37 @@ function dropShort(a: Uint8Array, minLen: number): void {
     if (j - i < minLen) for (let k = i; k < j; k++) a[k] = 0;
     i = j;
   }
+}
+
+/** Takes away kerbs that are shorter than `least` metres, counted over all runs that meet end to end. */
+function dropScraps(runs: KerbRun[], least: number): void {
+  const parts: { run: KerbRun; i: number; j: number; len: number; up: number }[] = [];
+  for (const run of runs) {
+    for (let i = 0; i < run.kerb.length; i++) {
+      if (!run.kerb[i]) continue;
+      let j = i;
+      while (j + 1 < run.kerb.length && run.kerb[j + 1]) j++;
+      parts.push({ run, i, j, len: run.cum[j] - run.cum[i], up: parts.length });
+      i = j;
+    }
+  }
+  const root = (k: number): number => (parts[k].up === k ? k : (parts[k].up = root(parts[k].up)));
+  const ends = new Map<string, [number, number, number][]>();
+  parts.forEach((p, k) => {
+    for (const e of [p.i, p.j]) {
+      const [x, z] = p.run.pts[e];
+      for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) {
+        for (const [a, b, o] of ends.get(`${Math.floor(x) + u},${Math.floor(z) + v}`) ?? []) {
+          if (Math.hypot(a - x, b - z) > 0.4 || root(o) === root(k)) continue;
+          parts[root(o)].len += parts[root(k)].len;
+          parts[root(k)].up = root(o);
+        }
+      }
+      const cell = `${Math.floor(x)},${Math.floor(z)}`;
+      ends.set(cell, [...(ends.get(cell) ?? []), [x, z, k]]);
+    }
+  });
+  parts.forEach((p, k) => { if (parts[root(k)].len < least) for (let i = p.i; i <= p.j; i++) p.run.kerb[i] = p.run.walk[i] = 0; });
 }
 
 /** Dashes of length `dash` every dash + gap along a polyline, starting `phase` metres into the pattern. */
@@ -998,106 +1445,157 @@ export function straightExit(g: LaneGraph, approach: number): number[] | null {
   return null;
 }
 
-/** Heads and poles for every signalised approach and walk-controlled crossing. */
-export function planSignalHeads(t: Traffic, g: LaneGraph, sp: SignalPlan, ends: RoadEnd[], junctions: JunctionShape[], H: (x: number, z: number) => number): { heads: SignalHead[]; poles: SignalPole[] } {
+/** Posts stand this far outside the kerb (m, to the middle of the post). */
+export const POST_OUT = 0.65;
+/** Heights above the sidewalk (m): mast arm, head under it, head on a post, walk head. */
+const MAST_Y = 6.3, HEAD_Y = 5.35, POLE_HEAD_Y = 3.65, PED_Y = 2.45;
+
+/** Short brackets hold the heads away from the posts south of campus (photographs of Telegraph at Durant and at Channing). */
+const bracketLength = (x: number, z: number) => (x > -340 && z > 360 ? 1.1 : 0.5);
+
+/**
+ * Heads and poles for every signalised approach and walk-controlled crossing. Posts stand on the sidewalk at the corners
+ * (`depth`: see roadDepth) and beside the crosswalks, not on them, and are shared. Nearly all of the city's signals hang
+ * on such posts: one head on the far right corner, one on the far left. A long arm reaches over the road only where the
+ * survey shows one (`arms`).
+ */
+export function planSignalHeads(
+  t: Traffic, g: LaneGraph, sp: SignalPlan, ends: RoadEnd[], junctions: JunctionShape[], H: (x: number, z: number) => number,
+  depth: (x: number, z: number) => number = roadDepth(t, junctions), arms: readonly SignalArm[] = [],
+  behindKerb: (x: number, z: number) => boolean = () => true,
+): { heads: SignalHead[]; poles: SignalPole[] } {
   const heads: SignalHead[] = [];
   const poles: SignalPole[] = [];
-  const tmp = { x: 0, z: 0, dx: 0, dz: 0 };
   const lanePt = (id: number, s: number) => {
     const l = g.lanes[id];
-    let acc = 0;
-    for (let k = 1; k < l.pts.length / 2; k++) {
-      const x0 = l.pts[k * 2 - 2], z0 = l.pts[k * 2 - 1], x1 = l.pts[k * 2], z1 = l.pts[k * 2 + 1];
-      const seg = Math.hypot(x1 - x0, z1 - z0);
-      if (seg <= 0) continue;
-      if (s <= acc + seg || k === l.pts.length / 2 - 1) {
-        const u = Math.max(0, Math.min(1, (s - acc) / seg));
-        tmp.x = x0 + (x1 - x0) * u; tmp.z = z0 + (z1 - z0) * u; tmp.dx = (x1 - x0) / seg; tmp.dz = (z1 - z0) / seg;
-        return tmp;
-      }
-      acc += seg;
+    const pts = Array.from({ length: l.pts.length / 2 }, (_, k): XZ => [l.pts[k * 2], l.pts[k * 2 + 1]]);
+    return sampleLine(pts, cumLength(pts), s);
+  };
+  // Where people step onto the crosswalks.
+  const landings = new SegGrid(16);
+  const mids = crossLines(t);
+  t.crossings.forEach((c, ci) => {
+    const r = ends[c.edge * 2].hw + 2.5;
+    if (t.edges[c.edge].kind !== 'service') landings.add(...onCrosswalk(mids[ci], -r), ...onCrosswalk(mids[ci], r), ci);
+  });
+  const clear = (x: number, z: number) => {
+    if (depth(x, z) > -POST_OUT || !behindKerb(x, z)) return false;
+    let ok = true;
+    landings.near(x, z, 4, (id) => { if (landings.dist(id, x, z).d < t.crossings[landings.tag[id]].width / 2 + 0.15) ok = false; });
+    return ok;
+  };
+  /** The nearest place for a post. */
+  const sidewalk = (x: number, z: number, reach = 9) => nearestSpot(x, z, clear, reach);
+  /** A post at (x, z), or one standing close by on the same corner. */
+  const postAt = (x: number, z: number, height: number, share: number): SignalPole => {
+    let best: SignalPole | null = null, bd = share;
+    for (const p of poles) {
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d >= bd) continue;
+      let across = false;
+      for (let u = 0.2; u < 0.9; u += 0.2) if (depth(x + (p.x - x) * u, z + (p.z - z) * u) > 0.2) across = true;
+      if (!across) { best = p; bd = d; }
     }
-    tmp.x = l.pts[0]; tmp.z = l.pts[1]; tmp.dx = 1; tmp.dz = 0;
-    return tmp;
+    if (!best) poles.push((best = { x, y: H(x, z), z, height, arms: [] }));
+    best.height = Math.max(best.height, height);
+    return best;
   };
-  const addPole = (x: number, z: number, height: number, arm: SignalPole['arm']): SignalPole => {
-    const p: SignalPole = { x, y: H(x, z), z, height, arm };
-    poles.push(p);
-    return p;
-  };
-  // Pole-mounted vehicle heads sit above the pedestrian heads that may share their pole.
-  const MAST_Y = 6.3, HEAD_Y = 5.35, POLE_HEAD_Y = 3.65, PED_Y = 2.45;
-  for (const id of signalApproaches(g, sp)) {
+  const approaches = signalApproaches(g, sp).map((id) => {
     const a = g.approaches[id];
-    const fyaw = yawFacing(-a.dx, -a.dz);
-    const nHeads = Math.max(1, Math.min(3, a.lanes.length));
     const exit = straightExit(g, id);
-    if (exit) {
-      const l0 = g.lanes[exit[0]];
-      const p0 = { ...lanePt(exit[0], Math.min(1.5, l0.length * 0.3)) };
-      // The kerb right of the exit lanes.
-      const e = t.edges[l0.edge];
-      const lay = g.layouts[l0.edge];
-      const laneOff = l0.dir === 1 ? lay.ab[0] : -lay.ba[0];
-      const toKerb = e.width / 2 - laneOff + 0.8;
-      const rx = -p0.dz, rz = p0.dx;
-      const px = p0.x + rx * toKerb, pz = p0.z + rz * toKerb;
-      // Heads over the exit lanes, one per approach lane (rightmost first), lined up across the approach.
-      const spots: XZ[] = [];
-      for (let k = 0; k < nHeads; k++) {
-        if (k < exit.length) {
-          const q = lanePt(exit[k], Math.min(1.5, g.lanes[exit[k]].length * 0.3));
-          spots.push([q.x, q.z]);
-        } else {
-          const [lx, lz] = spots[spots.length - 1];
-          spots.push([lx - rx * l0.width, lz - rz * l0.width]);
+    const at = exit ? lanePt(exit[0], Math.min(1.5, g.lanes[exit[0]].length * 0.3)) : null;
+    return { id, a, exit, at };
+  });
+  // Each long arm carries the lights of the approach that looks at it, over the lanes it drives into.
+  const armOf = new Map<number, SignalArm>();
+  const pairs = arms.flatMap((m) => approaches.flatMap((q) => {
+    if (!q.at) return [];
+    const L = Math.hypot(m[2] - m[0], m[3] - m[1]), across = ((m[2] - m[0]) * q.a.dx + (m[3] - m[1]) * q.a.dz) / L;
+    const d = Math.hypot(m[2] - q.at.x, m[3] - q.at.z);
+    const ahead = (m[2] - q.a.x) * q.a.dx + (m[3] - q.a.z) * q.a.dz;
+    return Math.abs(across) < 0.45 && d < 11 && ahead > 5 ? [{ m, q, d }] : [];
+  })).sort((p, q) => p.d - q.d);
+  for (const { m, q } of pairs) if (!armOf.has(q.id) && ![...armOf.values()].includes(m)) armOf.set(q.id, m);
+
+  for (const { id, a, exit, at } of approaches) {
+    const yaw = yawFacing(-a.dx, -a.dz);
+    const head = (x: number, y: number, z: number) => heads.push({ kind: 'vehicle', x, y, z, yaw, node: a.node, approach: id, edge: a.edge, crossing: -1 });
+    /** A head on a post, held out on a bracket towards the lanes: side 1 = the post is on the right of the road. */
+    const onPost = (p: SignalPole, side: 1 | -1) => {
+      const reach = side === 1 ? bracketLength(p.x, p.z) : 0.5;
+      const bx = a.dz * side, bz = -a.dx * side;
+      p.arms.push({ dx: bx, dz: bz, length: reach, y: POLE_HEAD_Y + 0.62, mast: false });
+      head(p.x + bx * reach, p.y + POLE_HEAD_Y, p.z + bz * reach);
+    };
+    const spots: { x: number; z: number; side: 1 | -1 }[] = [];
+    if (exit && at) {
+      const l0 = g.lanes[exit[0]], e = t.edges[l0.edge], lay = g.layouts[l0.edge];
+      const off = l0.dir === 1 ? lay.ab[0] : -lay.ba[0]; // of the lane, right of the centre line
+      for (const side of [1, -1] as const) {
+        const u = side * (e.width / 2 + POST_OUT + 0.05) - off;
+        spots.push({ x: at.x - at.dz * u, z: at.z + at.dx * u, side });
+      }
+      const m = armOf.get(id);
+      if (m) {
+        const L = Math.hypot(m[2] - m[0], m[3] - m[1]), ux = (m[2] - m[0]) / L, uz = (m[3] - m[1]) / L;
+        // The survey loses the foot of the arm: follow it back to the sidewalk.
+        let foot: XZ | null = null;
+        for (let s = -0.5; s <= 6 && !foot; s += 0.25) if (clear(m[0] - ux * s, m[1] - uz * s)) foot = [m[0] - ux * s, m[1] - uz * s];
+        foot ??= sidewalk(m[0], m[1], 5);
+        if (foot) {
+          const p = postAt(foot[0], foot[1], MAST_Y + 0.4, 2.5);
+          const dx = m[2] - p.x, dz = m[3] - p.z, len = Math.hypot(dx, dz);
+          p.arms.push({ dx: dx / len, dz: dz / len, length: len, y: MAST_Y, mast: true });
+          for (const s of len > 5.5 ? [len - 0.3, len - 3.3] : [len - 0.3]) head(p.x + (dx / len) * s, p.y + HEAD_Y, p.z + (dz / len) * s);
+          const right = (p.x - at.x) * -at.dz + (p.z - at.z) * at.dx > 0 ? 1 : -1;
+          onPost(p, right);
+          spots.splice(right === 1 ? 0 : 1, 1);
         }
       }
-      const far = spots[spots.length - 1];
-      const dx = far[0] - px, dz = far[1] - pz, len = Math.hypot(dx, dz) || 1;
-      const pole = addPole(px, pz, MAST_Y + 0.4, { dx: dx / len, dz: dz / len, length: len + 0.7, y: MAST_Y });
-      for (const [x, z] of spots) heads.push({ kind: 'vehicle', x, y: pole.y + HEAD_Y, z, yaw: fyaw, node: a.node, approach: id, edge: a.edge, crossing: -1 });
-      heads.push({ kind: 'vehicle', x: px - a.dx * 0.3, y: pole.y + POLE_HEAD_Y, z: pz - a.dz * 0.3, yaw: fyaw, node: a.node, approach: id, edge: a.edge, crossing: -1 });
     } else {
-      // No straight-on exit (the stem of a T): poles on the far side of the junction, left and right.
-      const j = junctions[a.node];
-      let tFar = 0;
-      const reach = 60;
-      const x1 = a.x + a.dx * reach, z1 = a.z + a.dz * reach;
-      for (let i = 0; i < j.ring.length; i++) {
-        const p = j.ring[i], q = j.ring[(i + 1) % j.ring.length];
-        const hit = segSeg(a.x, a.z, x1, z1, p[0], p[1], q[0], q[1]);
-        if (hit) tFar = Math.max(tFar, hit[0] * reach);
+      // No straight-on exit (the stem of a T): posts on the far side of the junction, right and left.
+      let far = 0;
+      const ring = junctions[a.node].ring;
+      for (let i = 0; i < ring.length; i++) {
+        const p = ring[i], q = ring[(i + 1) % ring.length];
+        const hit = segSeg(a.x, a.z, a.x + a.dx * 60, a.z + a.dz * 60, p[0], p[1], q[0], q[1]);
+        if (hit) far = Math.max(far, hit[0] * 60);
       }
-      if (tFar <= 0) tFar = 2 * Math.hypot(t.nodes[a.node].x - a.x, t.nodes[a.node].z - a.z) + 2;
-      const rx = -a.dz, rz = a.dx;
-      const half = Math.hypot(a.right[0] - a.left[0], a.right[1] - a.left[1]) / 2;
-      for (const side of [1, -1]) {
-        const x = a.x + a.dx * (tFar + 0.9) + rx * side * (half + 0.6), z = a.z + a.dz * (tFar + 0.9) + rz * side * (half + 0.6);
-        const pole = addPole(x, z, POLE_HEAD_Y + 0.9, null);
-        heads.push({ kind: 'vehicle', x: x - a.dx * 0.3, y: pole.y + POLE_HEAD_Y, z: z - a.dz * 0.3, yaw: fyaw, node: a.node, approach: id, edge: a.edge, crossing: -1 });
+      if (far <= 0) far = 2 * Math.hypot(t.nodes[a.node].x - a.x, t.nodes[a.node].z - a.z) + 2;
+      const half = Math.hypot(a.right[0] - a.left[0], a.right[1] - a.left[1]) / 2 + 0.6;
+      for (const side of [1, -1] as const) {
+        spots.push({ x: a.x + a.dx * (far + 0.9) - a.dz * side * half, z: a.z + a.dz * (far + 0.9) + a.dx * side * half, side });
       }
+    }
+    const used: SignalPole[] = [];
+    for (const s of spots) {
+      const q = sidewalk(s.x, s.z);
+      if (!q) continue;
+      const p = postAt(q[0], q[1], POLE_HEAD_Y + 0.85, 5);
+      if (used.includes(p)) continue;
+      used.push(p);
+      onPost(p, s.side);
+    }
+    if (!heads.some((h) => h.approach === id)) {
+      const q = sidewalk(a.right[0] - a.dz * 0.7, a.right[1] + a.dx * 0.7, 14); // at least one on the near corner
+      if (q) onPost(postAt(q[0], q[1], POLE_HEAD_Y + 0.85, 5), 1);
     }
   }
   // Pedestrian heads: both ends of each walk-controlled crossing, facing across the road.
   t.crossings.forEach((c, ci) => {
-    if (sp.crossingSignal[ci] < 0) return;
-    const e = t.edges[c.edge];
-    const A = ends[c.edge * 2];
-    const q = sampleLine(A.line, A.cum, c.t * A.len);
-    const hw = e.width / 2;
+    if (sp.crossingSignal[ci] < 0 || mids[ci].same >= 0) return;
+    const e = t.edges[c.edge], q = mids[ci], hw = e.width / 2;
     const na = t.nodes[e.a], nb = t.nodes[e.b];
     const towardB = Math.hypot(c.x - nb.x, c.z - nb.z) < Math.hypot(c.x - na.x, c.z - na.z) ? 1 : -1;
     for (const side of [1, -1]) {
       const nx = -q.dz * side, nz = q.dx * side;
-      let x = c.x + nx * (hw + 0.8) + q.dx * towardB * (c.width / 2 + 0.45);
-      let z = c.z + nz * (hw + 0.8) + q.dz * towardB * (c.width / 2 + 0.45);
-      // Share a signal pole close by.
-      let host: SignalPole | null = null;
-      for (const p of poles) if (Math.hypot(p.x - x, p.z - z) < 2.2) { host = p; break; }
-      if (host) { x = host.x; z = host.z; } else host = addPole(x, z, PED_Y + 0.45, null);
-      const y = host.y + PED_Y;
-      heads.push({ kind: 'ped', x: x - nx * 0.26, y, z: z - nz * 0.26, yaw: yawFacing(-nx, -nz), node: -1, approach: -1, edge: c.edge, crossing: ci });
+      const [x, z] = onCrosswalk(q, side * (hw + POST_OUT + 0.1), towardB * (q.half + 0.45));
+      // A crossing of one carriageway may end in the gap of the median: then the light stands on the far sidewalk.
+      let at = sidewalk(x, z, 3.5);
+      for (let d = 2; d <= 34 && !at; d += 1) at = sidewalk(x + nx * d, z + nz * d, 1.5);
+      at ??= sidewalk(x, z, 14) ?? [x, z];
+      const host = postAt(at[0], at[1], PED_Y + 0.45, 4.5);
+      heads.push({ kind: 'ped', x: host.x - nx * 0.26, y: host.y + PED_Y, z: host.z - nz * 0.26, yaw: yawFacing(-nx, -nz), node: -1, approach: -1, edge: c.edge, crossing: ci });
     }
   });
   return { heads, poles };
@@ -1129,6 +1627,7 @@ export function planSignPosts(
   inJunction: (x: number, z: number, skip?: number) => number,
   junctions: JunctionShape[],
   inLane: (x: number, z: number) => boolean = () => false,
+  poles: readonly SignalPole[] = [], depth: (x: number, z: number) => number = () => -9,
 ): SignPost[] {
   // Move signs that stand in a carriageway or junction out to the kerb.
   const placed = signs.map((s) => {
@@ -1169,10 +1668,24 @@ export function planSignPosts(
       }
       break;
     }
-    return { ...s, x, z };
-  }).filter((s) => !inLane(s.x, s.z)); // still in a travel lane (overlapping carriageways): left out
+    // (Pushed out of one road, it may stand in the next.)
+    const q = nearestSpot(x, z, (u, v) => depth(u, v) < -0.3, 6)
+      ?? nearestSpot(x, z, (u, v) => depth(u, v) < -0.1, 9); // the narrow strip between two carriageways
+    return { ...s, x: q ? q[0] : x, z: q ? q[1] : z };
+  }).filter((s) => depth(s.x, s.z) < 0 && !inLane(s.x, s.z)); // still in the roadway (overlapping carriageways): left out
   const byName = new Map<string, number[]>();
   t.edges.forEach((e, ei) => { if (e.name) { let l = byName.get(e.name); if (!l) byName.set(e.name, (l = [])); l.push(ei); } });
+  const named = new Set<SignalPole>();
+  const poleOn = (x: number, z: number): SignalPole | null => {
+    let best: SignalPole | null = null, bd = 11;
+    for (const p of poles) {
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d >= bd || p.height < POLE_HEAD_Y) continue;
+      if ([0.25, 0.5, 0.75].some((u) => depth(x + (p.x - x) * u, z + (p.z - z) * u) > 0.2)) continue; // another corner
+      best = p; bd = d;
+    }
+    return best;
+  };
   // Group signs standing within 1.2 m of each other onto one post.
   const used = new Uint8Array(placed.length);
   const posts: SignPost[] = [];
@@ -1199,7 +1712,23 @@ export function planSignPosts(
     }
     let top = y + 0.02;
     const blade = group.find((g) => g.kind === 'street-name');
-    if (blade) {
+    // At signals the names are fixed to the signal post on that corner, pointing away from the road.
+    const pole = blade ? poleOn(x, z) : null;
+    if (blade && pole) {
+      if (!named.has(pole)) {
+        named.add(pole);
+        const names = streetNames(blade.text);
+        posts.push({
+          x: pole.x, y: pole.y, z: pole.z, height: 0,
+          plates: names.map((name, k) => {
+            const dir = streetDir(t, name, x, z, byName) ?? [Math.cos(k * Math.PI / 2), Math.sin(k * Math.PI / 2)];
+            const inward = depth(pole.x + dir[0] * 1.5, pole.z + dir[1] * 1.5) > depth(pole.x - dir[0] * 1.5, pole.z - dir[1] * 1.5);
+            return { kind: 'street-name' as const, text: name, yaw: Math.atan2(-dir[1], dir[0]), y: 2.9 + k * (BLADE_H + 0.035), tone: bladeTone(x, z), flag: inward ? -1 as const : 1 as const };
+          }),
+        });
+      }
+      if (!plates.length) continue;
+    } else if (blade) {
       const names = streetNames(blade.text);
       let by = Math.max(y + 0.1, 2.75) + BLADE_H / 2;
       // The post stops at the lower blade's bracket, so it never runs through the names.
@@ -1207,11 +1736,26 @@ export function planSignPosts(
       names.forEach((name, k) => {
         const dir = streetDir(t, name, x, z, byName);
         const yaw = dir ? Math.atan2(-dir[1], dir[0]) : blade.yaw + (k ? Math.PI / 2 : 0) + Math.PI / 2;
-        plates.push({ kind: 'street-name', text: name, yaw, y: by });
+        plates.push({ kind: 'street-name', text: name, yaw, y: by, tone: bladeTone(x, z) });
         by += BLADE_H + 0.035;
       });
     }
     posts.push({ x, y: H(x, z), z, height: top, plates });
+  }
+  // Long arms carry the name of the street they reach along.
+  for (const p of poles) for (const a of p.arms) {
+    if (!a.mast) continue;
+    let best = 30, name = '';
+    for (const e of t.edges) {
+      if (!e.name || e.kind === 'service') continue;
+      for (let i = 1; i < e.points.length; i++) {
+        const [ax, az] = e.points[i - 1], [bx, bz] = e.points[i], l = Math.hypot(bx - ax, bz - az);
+        if (l < 0.5 || Math.abs(((bx - ax) * a.dx + (bz - az) * a.dz) / l) < 0.8) continue;
+        const d = segDist(p.x, p.z, e.points[i - 1], e.points[i]);
+        if (d < best) { best = d; name = e.name; }
+      }
+    }
+    if (name) posts.push({ x: p.x + a.dx * a.length * 0.35, y: p.y, z: p.z + a.dz * a.length * 0.35, height: 0, plates: [{ kind: 'street-name', text: name, yaw: Math.atan2(-a.dz, a.dx), y: a.y - 0.4, tone: 'green' }] });
   }
   return posts;
 }
@@ -1239,7 +1783,7 @@ export function streetDir(t: Traffic, name: string, x: number, z: number, byName
 // Ground meshes: asphalt, kerbs, sidewalks and paint, in square cells
 
 /** Surface classes (vertex attribute aSurf), used by the shader for wear, grain and joints. */
-export const SURF = { asphalt: 0, concrete: 1, paint: 2, kerb: 3, planter: 4, tactile: 5, iron: 6 } as const;
+export const SURF = { asphalt: 0, concrete: 1, paint: 2, kerb: 3, planter: 4, tactile: 5, iron: 6, laid: 7, pavers: 8, /** Paint on the surface class n - 32. */ paintOn: 32 } as const;
 
 /** Linear albedos. */
 export const COL = {
@@ -1254,10 +1798,11 @@ export const COL = {
   yellow: [0.72, 0.46, 0.035],
   tactile: [0.78, 0.55, 0.04],
   iron: [0.055, 0.052, 0.05],
+  brick: [0.29, 0.1, 0.072],
 } as const satisfies Record<string, readonly [number, number, number]>;
 
 /** Vertical depth tolerance (m) per layer: the shader pulls these surfaces toward the camera along the view ray. */
-export const BIAS = { road: 0.03, walk: 0.02, paint: 0.05, kerb: 0 } as const;
+export const BIAS = { road: 0.03, walk: 0.02, laid: 0.065, paint: 0.09, kerb: 0 } as const;
 /** aBias is stored as a byte of BIAS_MAX. */
 export const BIAS_MAX = 0.1;
 /** aThin.w (half-width) is stored as a signed byte of THIN_MAX. */
@@ -1315,7 +1860,15 @@ class Bucket {
 type V3 = readonly [number, number, number];
 
 /** A grid vertex; without `n` the normal comes from the grid's own neighbours (the mesh's true slope). */
-export interface GridVertex { x: number; y: number; z: number; n?: V3; c: V3; surf: number; tx?: number; tz?: number; side?: number; half?: number; bias: number }
+export interface GridVertex { x: number; y: number; z: number; n?: V3; c: V3; surf: number; tx?: number; tz?: number; side?: number; half?: number; /** Metres along the run, for the joints of a walk that turns. */ run?: number; bias: number }
+
+/** Joints of sidewalks, metres apart. */
+export const JOINT = 1.5;
+/** Metres along a walk as the two free bytes of aThin: panels from 1 on (side, as n / 127) and the share of the panel (half). */
+export function packRun(m: number): [side: number, half: number] {
+  const n = Math.max(0, Math.min(61, Math.floor(m / JOINT)));
+  return [(n + 1) / 127, Math.min(1, Math.max(0, m / JOINT - n)) * THIN_MAX];
+}
 
 export class GroundBuilder {
   readonly buckets = new Map<number, Bucket>();
@@ -1354,21 +1907,21 @@ export class GroundBuilder {
    * i), split into pieces of a few rows so each piece lands in the cell of its middle; triangles face up (or,
    * for vertical strips, to the left of travel when j increases upward).
    */
-  private scratch = new Float64Array(4096 * 16);
+  private scratch = new Float64Array(4096 * 17);
   private readonly gv: GridVertex = { x: 0, y: 0, z: 0, c: [0, 0, 0], surf: 0, bias: 0 };
   grid(rows: number, cols: number, at: (i: number, j: number, v: GridVertex) => void): void {
-    const STEP = 8, K = 16;
+    const STEP = 8, K = 17;
     const N = rows * cols;
     if (this.scratch.length < N * K) this.scratch = new Float64Array(N * K * 2);
     const S = this.scratch, v = this.gv;
     for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
-      v.n = undefined; v.tx = 0; v.tz = 0; v.side = 0; v.half = 0;
+      v.n = undefined; v.tx = 0; v.tz = 0; v.side = 0; v.half = 0; v.run = undefined;
       at(i, j, v);
       const o = (i * cols + j) * K;
       S[o] = v.x; S[o + 1] = v.y; S[o + 2] = v.z;
       if (v.n) { S[o + 3] = v.n[0]; S[o + 4] = v.n[1]; S[o + 5] = v.n[2]; S[o + 6] = 1; } else S[o + 6] = 0;
       S[o + 7] = v.c[0]; S[o + 8] = v.c[1]; S[o + 9] = v.c[2]; S[o + 10] = v.surf;
-      S[o + 11] = v.tx ?? 0; S[o + 12] = v.tz ?? 0; S[o + 13] = v.side ?? 0; S[o + 14] = v.half ?? 0; S[o + 15] = v.bias;
+      S[o + 11] = v.tx ?? 0; S[o + 12] = v.tz ?? 0; S[o + 13] = v.side ?? 0; S[o + 14] = v.half ?? 0; S[o + 15] = v.bias; S[o + 16] = v.run ?? NaN;
     }
     // Normals from the grid's own neighbours where none was given.
     for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
@@ -1390,8 +1943,10 @@ export class GroundBuilder {
       const m = (Math.floor((i0 + i1) / 2) * cols + Math.floor((cols - 1) / 2)) * K;
       const b = this.bucket(S[m], S[m + 2]);
       const base = b.n;
+      const from = Math.floor(S[i0 * cols * K + 16] / JOINT) * JOINT; // whole panels, so the joints go on in the next piece
       for (let i = i0; i <= i1; i++) for (let j = 0; j < cols; j++) {
         const o = (i * cols + j) * K;
+        if (from === from) [S[o + 13], S[o + 14]] = packRun(S[o + 16] - from);
         n3[0] = S[o + 3]; n3[1] = S[o + 4]; n3[2] = S[o + 5];
         c3[0] = S[o + 7]; c3[1] = S[o + 8]; c3[2] = S[o + 9];
         this.vert(b, S[o], S[o + 1], S[o + 2], n3, c3, S[o + 10], S[o + 11], S[o + 12], S[o + 13], S[o + 14], S[o + 15]);
@@ -1490,6 +2045,34 @@ export function walkHeight(H: (x: number, z: number) => number, s: Pick<Station,
   return Math.max(H(x, z) + 0.025, kerbTopAt(H, s) - 0.02 * u);
 }
 
+/** Where the kerbs and sidewalks of the plan lie over the ground (and a little beside them): nothing grows there. */
+export function walkCover(plan: Pick<StreetPlan, 'runs'>, beside = 0.2): (x: number, z: number) => boolean {
+  const grid = new SegGrid(16);
+  let most = 0;
+  plan.runs.forEach((run, r) => {
+    for (let i = 1; i < run.pts.length; i++) if (run.kerb[i - 1] && run.kerb[i]) {
+      grid.add(run.pts[i - 1][0], run.pts[i - 1][1], run.pts[i][0], run.pts[i][1], r, i);
+      most = Math.max(most, run.walk[i - 1], run.walk[i]);
+    }
+  });
+  return (x, z) => {
+    let hit = false;
+    grid.near(x, z, most + beside, (id) => {
+      if (hit) return;
+      const { d, t } = grid.dist(id, x, z), run = plan.runs[grid.tag[id]], i = grid.sub[id];
+      if (d > Math.max(KERB_TOP, run.walk[i - 1] + (run.walk[i] - run.walk[i - 1]) * t) + beside) return;
+      const vx = grid.bx[id] - grid.ax[id], vz = grid.bz[id] - grid.az[id], px = x - grid.ax[id], pz = z - grid.az[id];
+      // past the end of a piece only as far as the wedge of a bend reaches
+      const l = Math.hypot(vx, vz), s = (px * vx + pz * vz) / (l || 1);
+      if (Math.max(-s, s - l) > 0.35 * d) return;
+      const right = vx * pz - vz * px > 0; // the sidewalk is to the right of the run
+      // in front of houses a planter strip lies between kerb and sidewalk
+      if (right ? !(run.residential && run.walk[i] >= WALK_RES - 0.2 && d > KERB_TOP + beside && d < PLANTER_TO - beside) : d < beside) hit = true;
+    });
+    return hit;
+  };
+}
+
 /** Asphalt, junction areas, kerbs, sidewalks, ramps and paint for the whole plan, bucketed into cells. */
 export function buildGround(plan: StreetPlan, H: (x: number, z: number) => number, cell = 128): MeshData[] {
   const gb = new GroundBuilder(H, cell);
@@ -1512,9 +2095,31 @@ export function buildGround(plan: StreetPlan, H: (x: number, z: number) => numbe
     });
   });
 
+  // ---- main streets past the edge of the map: asphalt, sidewalks, and what lies between the carriageways ------
+  for (const o of plan.outer) {
+    const strips: { u0: number; u1: number; surf: number; c: V3; lift: number }[] = [
+      { u0: o.left - WALK_FULL, u1: o.left, surf: SURF.concrete, c: COL.concrete, lift: KERB_H }, { u0: o.right, u1: o.right + WALK_FULL, surf: SURF.concrete, c: COL.concrete, lift: KERB_H },
+      ...o.lanes.map((l) => ({ u0: l.off - l.width / 2, u1: l.off + l.width / 2, surf: SURF.asphalt, c: COL.asphalt, lift: ROAD_LIFT })),
+    ];
+    for (let k = 1; k < o.lanes.length; k++) {
+      const u0 = o.lanes[k - 1].off + o.lanes[k - 1].width / 2, u1 = o.lanes[k].off - o.lanes[k].width / 2;
+      if (u1 > u0 + 0.2) strips.push({ u0, u1, surf: SURF.planter, c: COL.planter, lift: KERB_H });
+    }
+    const n = Math.ceil(Math.hypot(o.b[0] - o.a[0], o.b[1] - o.a[1]) / 6);
+    for (const q of strips) {
+      const cols = Math.max(1, Math.ceil((q.u1 - q.u0) / 4));
+      gb.grid(n + 1, cols + 1, (i, j, v) => {
+        const u = q.u0 + ((q.u1 - q.u0) * j) / cols;
+        const x = o.a[0] + ((o.b[0] - o.a[0]) * i) / n - o.dz * u, z = o.a[1] + ((o.b[1] - o.a[1]) * i) / n + o.dx * u;
+        v.x = x; v.y = H(x, z) + q.lift; v.z = z; v.c = q.c; v.surf = q.surf; v.tx = o.dx; v.tz = o.dz; v.bias = BIAS.road;
+      });
+    }
+  }
+
   // ---- junction areas (polar fill from the node) -------------------------------------------------------
+  const street = new Set(t.edges.flatMap((e) => (e.kind === 'service' && plan.drivesInGround ? [] : [e.a, e.b])));
   for (const j of plan.junctions) {
-    if (j.ring.length < 3) continue;
+    if (j.ring.length < 3 || !street.has(j.node)) continue;
     const ring: XZ[] = [];
     for (let k = 0; k < j.ring.length; k++) {
       const p = j.ring[k], q = j.ring[(k + 1) % j.ring.length];
@@ -1547,24 +2152,39 @@ export function buildGround(plan: StreetPlan, H: (x: number, z: number) => numbe
   // ---- kerbs, sidewalks, ramps -------------------------------------------------------------------------
   for (const run of plan.runs) {
     const st = runStations(run);
+    const laid: { st: Station[]; rows: [number, number, number][][] }[] = [];
     let i0 = 0;
     while (i0 < st.length) {
       if (!st[i0].kerb) { i0++; continue; }
       let i1 = i0;
       while (i1 + 1 < st.length && st[i1 + 1].kerb) i1++;
-      if (i1 > i0) emitKerb(gb, H, run, st.slice(i0, i1 + 1));
+      if (i1 > i0) laid.push({ st: st.slice(i0, i1 + 1), rows: emitKerb(gb, H, run, st.slice(i0, i1 + 1)) });
       i0 = i1 + 1;
     }
+    /** The sidewalk as drawn, u metres out at s along the run. */
+    const drawn = (s: number, u: number): number => {
+      for (const { st: q, rows } of laid) {
+        const i = q.findIndex((v, k) => k > 0 && q[k - 1].s <= s && s <= v.s);
+        if (i < 0) continue;
+        const f = (s - q[i - 1].s) / (q[i].s - q[i - 1].s || 1);
+        const at = (k: number) => {
+          const row = rows[k], d = row.map((p) => Math.hypot(p[0] - q[k].x, p[2] - q[k].z)), j = u < d[1] ? 1 : 2;
+          return row[j - 1][1] + (row[j][1] - row[j - 1][1]) * Math.max(0, Math.min(1, (u - d[j - 1]) / (d[j] - d[j - 1] || 1)));
+        };
+        return at(i - 1) + (at(i) - at(i - 1)) * f;
+      }
+      return -Infinity;
+    };
     // Tactile warning pads on the ramps.
     for (const r of run.ramps) {
       const k = st.findIndex((s) => Math.abs(s.s - r.s) < r.half + 0.01);
-      if (k < 0 || !st[k].kerb) continue;
+      if (k < 0 || !st[k].kerb || st[k].walk < 0.9 || run.isle) continue; // none on an island or in the way into a side aisle
       const a = sampleLine(run.pts, run.cum, r.s - r.half + 0.12), c = sampleLine(run.pts, run.cum, r.s + r.half - 0.12);
       const b = gb.bucket(a.x, a.z);
       const ids: number[] = [];
-      for (const q of [a, c]) for (const u of [0.12, 0.8]) {
+      for (const [q, at] of [[a, r.s - r.half + 0.12], [c, r.s + r.half - 0.12]] as const) for (const u of [0.12, 0.8]) {
         const x = q.x - q.dz * u, z = q.z + q.dx * u;
-        ids.push(gb.vert(b, x, walkHeight(H, { ...q, ramp: 1 }, u) + 0.012, z, gb.normal(x, z), COL.tactile, SURF.tactile, q.dx, q.dz, 0, 0, BIAS.paint));
+        ids.push(gb.vert(b, x, Math.max(walkHeight(H, { ...q, ramp: 1 }, u), drawn(at, u)) + 0.012, z, gb.normal(x, z), COL.tactile, SURF.tactile, q.dx, q.dz, 0, 0, BIAS.paint));
       }
       gb.tri(b, ids[0], ids[1], ids[2]);
       gb.tri(b, ids[1], ids[3], ids[2]);
@@ -1573,25 +2193,29 @@ export function buildGround(plan: StreetPlan, H: (x: number, z: number) => numbe
 
   // ---- paint ---------------------------------------------------------------------------------------------
   for (const l of plan.lines) {
-    const pts = densify(l.pts, 4);
+    // Pulled as far toward the camera as paint, a broad course would stand in the depth like a kerb, with a kerb's shade beside
+    // it: it follows the ground more closely instead.
+    const broad = l.laid !== undefined && l.width > 0.25, cols = broad ? 3 : 2, bias = broad ? BIAS.road : BIAS.paint;
+    const pts = densify(l.pts, broad ? 0.75 : l.laid ? 1.5 : 4), lift = l.laid ? LAID_LIFT : PAINT_LIFT;
     if (pts.length < 2) continue;
-    const c = l.kind === 'yellow' ? COL.yellow : COL.white;
+    const c = l.laid ?? (l.kind === 'yellow' ? COL.yellow : COL.white), surf = l.laid ? SURF.laid : l.on ? SURF.paintOn + l.on : SURF.paint;
     const hwid = l.width / 2;
     const dirs = pts.map((_, i) => {
       const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
       const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz) || 1;
       return [-dz / len, dx / len] as const; // right of travel
     });
-    gb.grid(pts.length, 2, (i, j, v) => {
-      const side = j === 0 ? -1 : 1;
+    gb.grid(pts.length, cols, (i, j, v) => {
+      const side = (2 * j) / (cols - 1) - 1;
       const [nx, nz] = dirs[i];
       const x = pts[i][0] + nx * hwid * side, z = pts[i][1] + nz * hwid * side;
-      v.x = x; v.y = H(x, z) + PAINT_LIFT; v.z = z; v.c = c; v.surf = SURF.paint; v.tx = nx; v.tz = nz; v.side = side; v.half = hwid; v.bias = BIAS.paint;
+      v.x = x; v.y = H(x, z) + lift; v.z = z; v.c = c; v.surf = surf; v.tx = nx; v.tz = nz; v.side = side; v.half = hwid; v.bias = bias;
     });
   }
   for (const p of plan.polys) {
-    const c = p.kind === 'iron' ? COL.iron : p.kind === 'yellow' ? COL.yellow : COL.white;
-    const surf = p.kind === 'iron' ? SURF.iron : SURF.paint;
+    const laid = p.kind === 'brick' || p.kind === 'concrete';
+    const c = laid ? COL[p.kind as 'brick' | 'concrete'] : p.kind === 'iron' ? COL.iron : p.kind === 'yellow' ? COL.yellow : COL.white;
+    const surf = p.kind === 'brick' ? SURF.pavers : p.kind === 'concrete' ? SURF.concrete : p.kind === 'iron' ? SURF.iron : SURF.paint;
     let cx = 0, cz = 0;
     for (const q of p.pts) { cx += q[0]; cz += q[1]; }
     cx /= p.pts.length; cz /= p.pts.length;
@@ -1599,7 +2223,7 @@ export function buildGround(plan: StreetPlan, H: (x: number, z: number) => numbe
     const b = gb.bucket(cx, cz);
     const ids = pts.map(([x, z]) => {
       const side = p.half > 0 ? Math.sign((x - cx) * p.tx + (z - cz) * p.tz) : 0;
-      return gb.vert(b, x, H(x, z) + PAINT_LIFT, z, gb.normal(x, z), c, surf, p.tx, p.tz, side, p.half, BIAS.paint);
+      return gb.vert(b, x, H(x, z) + (laid ? (ROAD_LIFT + PAINT_LIFT) / 2 : PAINT_LIFT), z, gb.normal(x, z), c, surf, p.tx, p.tz, side, p.half, laid ? BIAS.laid : BIAS.paint);
     });
     for (const [i, j, k] of tris) {
       const [ax, az] = pts[i], [bx, bz] = pts[j], [qx, qz] = pts[k];
@@ -1610,12 +2234,26 @@ export function buildGround(plan: StreetPlan, H: (x: number, z: number) => numbe
   return gb.meshes();
 }
 
+/** Lifts the points of a surface (rows of [x, y, z]) where the ground bulges through between them, by 12 cm at most. */
+export function overGround(H: (x: number, z: number) => number, rows: [number, number, number][][], clear = 0.012): void {
+  for (let i = 1; i < rows.length; i++) for (let j = 1; j < rows[i].length; j++) {
+    const a = rows[i - 1][j - 1], b = rows[i - 1][j], c = rows[i][j - 1], d = rows[i][j];
+    let most = 0;
+    for (const [u, v] of [[0.5, 0.5], [0.5, 0], [0.5, 1], [0, 0.5], [1, 0.5], [0.25, 0.25], [0.75, 0.75], [0.25, 0.75], [0.75, 0.25]]) {
+      const ka = (1 - u) * (1 - v), kb = (1 - u) * v, kc = u * (1 - v), kd = u * v;
+      const y = a[1] * ka + b[1] * kb + c[1] * kc + d[1] * kd;
+      most = Math.max(most, H(a[0] * ka + b[0] * kb + c[0] * kc + d[0] * kd, a[2] * ka + b[2] * kb + c[2] * kc + d[2] * kd) + clear - y);
+    }
+    if (most > 0) for (const p of [a, b, c, d]) p[1] += Math.min(0.12, most);
+  }
+}
+
 /**
  * Kerb face, kerb top, planter strip (residential), sidewalk and a small outer bevel down to the ground, along
  * stations with a kerb. The sidewalk keeps at least the kerb top's height near the kerb and meets the lidar
- * ground (which already rises behind real kerbs) further out, so people walking it stay on the ground.
+ * ground (which already rises behind real kerbs) further out, so people walking it stay on the ground. Returns the rows of the sidewalk.
  */
-function emitKerb(gb: GroundBuilder, H: (x: number, z: number) => number, run: KerbRun, st: Station[]): void {
+function emitKerb(gb: GroundBuilder, H: (x: number, z: number) => number, run: KerbRun, st: Station[]): [number, number, number][][] {
   const res = run.residential;
   const out = (s: Station, u: number) => [s.x - s.dz * u, s.z + s.dx * u] as const;
   const kerbCol = (s: Station): V3 => (s.inlet ? COL.inlet : s.red ? COL.red : COL.kerb);
@@ -1627,32 +2265,35 @@ function emitKerb(gb: GroundBuilder, H: (x: number, z: number) => number, run: K
     const c = j === 0 ? shade(kerbCol(s), 0.85) : s.inlet ? COL.kerb : kerbCol(s);
     v.x = s.x; v.y = y; v.z = s.z; v.n = [s.dz, 0, -s.dx]; v.c = c; v.surf = SURF.kerb; v.tx = s.dx; v.tz = s.dz; v.bias = BIAS.kerb;
   });
-  // Kerb top.
+  // Where the planter strip (residential) ends and the sidewalk starts.
+  const planter = (s: Station) => (res && s.walk >= WALK_RES - 0.2 && s.ramp < 0.5 ? PLANTER_TO : KERB_TOP);
+  const walk = st.map((s) => {
+    const u0 = planter(s), u1 = Math.max(u0 + 0.05, s.walk);
+    return [0, 1, 2].map((j) => { const u = u0 + ((u1 - u0) * j) / 2, [x, z] = out(s, u); return [x, walkHeight(H, s, u), z] as [number, number, number]; });
+  });
+  overGround(H, walk);
+  // Kerb top, up to the edge of the sidewalk where that is lifted over the ground.
   gb.grid(st.length, 2, (i, j, v) => {
     const s = st[i];
     const u = j === 0 ? 0 : KERB_TOP;
     const [x, z] = out(s, u);
     const top = kerbTopAt(H, s);
-    const y = j === 0 ? top : Math.max(top - 0.004, walkHeight(H, s, u) - 0.002);
+    const y = j === 0 ? top : Math.max(top - 0.004, (planter(s) > u + 0.01 ? walkHeight(H, s, u) : walk[i][0][1]) - 0.002);
     v.x = x; v.y = y; v.z = z; v.n = UP; v.c = s.red ? COL.red : COL.kerb; v.surf = SURF.kerb; v.tx = s.dx; v.tz = s.dz; v.bias = BIAS.walk;
   });
-  // Planter strip (residential) and the sidewalk.
-  const planter = (s: Station) => (res && s.walk >= WALK_RES - 0.2 && s.ramp < 0.5 ? PLANTER_TO : KERB_TOP);
+  // Planter strip and sidewalk.
   if (res) {
     gb.grid(st.length, 2, (i, j, v) => {
       const s = st[i];
       const u = j === 0 ? KERB_TOP : planter(s);
       const [x, z] = out(s, u);
       const dip = planter(s) > KERB_TOP + 0.1 ? 0.03 : 0;
-      v.x = x; v.y = walkHeight(H, s, u) - dip; v.z = z; v.c = COL.planter; v.surf = SURF.planter; v.tx = s.dx; v.tz = s.dz; v.bias = BIAS.walk;
+      v.x = x; v.y = (j === 1 && planter(s) > KERB_TOP + 0.01 ? walk[i][0][1] : walkHeight(H, s, u)) - dip; v.z = z; v.c = COL.planter; v.surf = SURF.planter; v.tx = s.dx; v.tz = s.dz; v.bias = BIAS.walk;
     });
   }
   gb.grid(st.length, 3, (i, j, v) => {
-    const s = st[i];
-    const u0 = planter(s), u1 = Math.max(u0 + 0.05, s.walk);
-    const u = u0 + ((u1 - u0) * j) / 2;
-    const [x, z] = out(s, u);
-    v.x = x; v.y = walkHeight(H, s, u); v.z = z; v.c = COL.concrete; v.surf = SURF.concrete; v.tx = s.dx; v.tz = s.dz; v.bias = BIAS.walk;
+    const s = st[i], [x, y, z] = walk[i][j];
+    v.x = x; v.y = y; v.z = z; v.c = COL.concrete; v.surf = SURF.concrete; v.tx = s.dx; v.tz = s.dz; v.run = s.s; v.bias = BIAS.walk;
   });
   // Outer bevel down to the ground.
   gb.grid(st.length, 2, (i, j, v) => {
@@ -1660,10 +2301,12 @@ function emitKerb(gb: GroundBuilder, H: (x: number, z: number) => number, run: K
     const w = Math.max(KERB_TOP + 0.05, s.walk);
     const u = j === 0 ? w : w + 0.14;
     const [x, z] = out(s, u);
-    const y = j === 0 ? walkHeight(H, s, w) : H(x, z) - 0.05;
+    const y = j === 0 ? walk[i][2][1] : H(x, z) - 0.05;
     const ox = -s.dz, oz = s.dx;
-    v.x = x; v.y = y; v.z = z; v.n = [ox * 0.6, 0.8, oz * 0.6]; v.c = BEVEL; v.surf = SURF.concrete; v.tx = s.dx; v.tz = s.dz; v.bias = BIAS.walk;
+    v.x = x; v.y = y; v.z = z; v.n = [ox * 0.12, 0.99, oz * 0.12]; v.c = BEVEL; // (lit like the walk: a face turned from the sun drew a dark broken line where walk and paving meet)
+    v.surf = SURF.concrete; v.tx = s.dx; v.tz = s.dz; v.run = s.s; v.bias = BIAS.walk;
   });
+  return walk;
 }
 
 /**

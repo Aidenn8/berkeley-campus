@@ -81,6 +81,18 @@ def test_faces_merge_and_outward_normals():
     assert len(long) == 2
 
 
+def test_a_front_along_a_bend_is_several_faces():
+    # 80 m of wall whose middle stands 1.2 m out of the straight line: shops on that line would be inside the wall
+    south = [(0, 10.0), (20, 10.9), (40, 11.2), (60, 10.9), (80, 10.0)]
+    ring, _ = footprint_ccw_from_above(Polygon([(0, 0), (80, 0), *reversed(south)]))
+    fs = [f for f in faces(ring) if f["n"][1] > 0.9]
+    assert 2 <= len(fs) <= 4
+    for f in fs:
+        for p in south:
+            t, off = project(f, *p)
+            assert not -0.1 < t < f["length"] + 0.1 or abs(off) < 0.4
+
+
 def test_partition_splits_and_drops_crowded():
     items = [{"t": 3.0, "w": 6.0, "k": "a"}, {"t": 9.0, "w": 6.0, "k": "b"}, {"t": 9.2, "w": 6.0, "k": "c"}, {"t": 11.5, "w": 5.0, "k": "d"}]
     out = partition(items, 24.0)
@@ -156,3 +168,75 @@ def test_unnamed_fronts_on_commercial_streets(monkeypatch):
     assert [f["b"] for f in plain] == [1]
     assert rep["plainFronts"] == {"Durant Avenue": 1}
     assert all(s["f"] < len(data["fronts"]) and not data["fronts"][s["f"]].get("plain") for s in data["list"])
+
+
+EMPTY_PLAN = {"buildings": {}, "tenants": []}
+
+
+def street_block(**tags):
+    """A shop building 20 x 12 m north of Durant Avenue (z = 20), ten metres high."""
+    b = SimpleNamespace(index=0, id="w1", tags={"building": "retail"}, poly=Polygon([(0, 0), (20, 0), (20, 12), (0, 12)]), base=50.0, eave=60.0)
+    road = {"kind": "road", "line": LineString([(-50, 20), (80, 20)]), "name": "Durant Avenue", "hw": "residential", "width": 10.0}
+    return b, road
+
+
+def test_empty_shops_stay_empty():
+    b, road = street_block()
+    osm = mk_osm({1: (4.0, 6.0, {"amenity": "cafe", "name": "Mezzo"}), 2: (15.0, 6.0, {"disused:shop": "clothes", "name": "Gone Goods"})})
+    data, rep = bake_shops(osm, BOX, [b], [road], log=lambda m: None, plan=EMPTY_PLAN)
+    assert [s["name"] for s in data["list"]] == ["Mezzo"]  # no name on the empty one, and none made up
+    kinds = [u[2] for f in data["fronts"] for u in f.get("units", [])]
+    assert len(kinds) == 1 and rep["emptyUnits"] == 1
+
+
+def test_corrections_name_who_is_there_and_who_is_gone():
+    b, road = street_block()
+    tags = {"addr:street": "Durant Avenue"}
+    osm = mk_osm({1: (4.0, 6.0, {"amenity": "cafe", "name": "Old Cafe", "addr:housenumber": "2400", **tags}),
+                  2: (15.0, 6.0, {"shop": "books", "name": "Closed Books", "addr:housenumber": "2410", **tags})})
+    plan = {"buildings": {}, "tenants": [
+        {"st": "Durant Avenue", "no": 2400, "name": "New Cafe", "cat": "cafe", "was": "Old Cafe", "src": "x"},
+        {"st": "Durant Avenue", "no": 2410, "closed": "Closed Books", "src": "x"}]}
+    data, rep = bake_shops(osm, BOX, [b], [road], log=lambda m: None, plan=plan)
+    assert [s["name"] for s in data["list"]] == ["New Cafe"]
+    assert rep["emptyUnits"] >= 1
+
+
+def test_described_wall_brings_its_units_and_parts():
+    b, road = street_block()
+    osm = mk_osm({1: (4.0, 6.0, {"amenity": "cafe", "name": "Mezzo", "opening_hours": "Mo-Su 07:00-19:00"})})
+    face = {"clear": 1, "store": {"h": 4.5, "pier": "#ff0000"}, "units": [{"name": "Mezzo", "w": 8}, {"vacant": 1, "w": 6}, {"wall": 1, "w": 6}],
+            "parts": [{"k": "band", "y": "e-0.5", "h": 0.4, "o": 0.2, "c": "#ffffff"}]}
+    plan = {"buildings": {"w1": {"name": "Test block", "src": ["x"], "faces": {"Durant Avenue": face}}}, "tenants": []}
+    data, rep = bake_shops(osm, BOX, [b], [road], log=lambda m: None, plan=plan)
+    assert [s["name"] for s in data["list"]] == ["Mezzo"]
+    s = data["list"][0]
+    f = data["fronts"][s["f"]]
+    assert s["hours"][0] == [7.0, 19.0]  # the map's hours stay
+    assert s["s1"] - s["s0"] == 8 and f["style"]["h"] == 4.5 and f["style"]["pier"] == 0xFF0000
+    assert sorted(u[1] - u[0] for f in data["fronts"] for u in f.get("units", [])) == [6, 6]
+    assert len(data["facades"]) == 1 and data["facades"][0]["b"] == 0 and data["facades"][0]["clear"]
+    assert data["facades"][0]["n"][1] > 0.99
+    assert rep["sourced"]["Durant Avenue"][0] >= 14
+
+
+def test_described_wall_of_a_corner_lot():
+    """A wall whose middle is nearer to the other street is found when fronts.json names its street."""
+    b, road = street_block()
+    side = {"kind": "major", "line": LineString([(46, -60), (46, 60)]), "name": "Shattuck Avenue", "hw": "primary", "width": 24.0}
+    plan = {"buildings": {"w1": {"name": "Corner", "src": ["x"], "faces": {"Shattuck Avenue": {"parts": [{"k": "band", "y": 3, "h": 0.4, "c": "#ffffff"}]}}}}, "tenants": []}
+    data, _ = bake_shops(mk_osm({}), BOX, [b], [road, side], log=lambda m: None, plan=plan)
+    assert len(data["facades"]) == 1 and data["facades"][0]["n"][0] > 0.99
+
+
+def test_described_walls_no_street_runs_past():
+    """'|s' is the longest wall of a building that looks south, '|s2' the second longest: pieces only."""
+    b, road = street_block()
+    b.poly = Polygon([(0, 0), (40, 0), (40, 20), (30, 20), (30, 14), (0, 14)])
+    band = {"parts": [{"k": "band", "y": 3, "h": 0.4, "c": "#ffffff"}]}
+    plan = {"buildings": {"w1": {"name": "Yard", "src": ["x"], "faces": {"|s": band, "|s2": band, "|s3": band}}}, "tenants": []}
+    log = []
+    data, _ = bake_shops(mk_osm({}), BOX, [b], [road], log=log.append, plan=plan)
+    assert [round(abs(f["a"][0] - f["c"][0])) for f in data["facades"]] == [30, 10]
+    assert all(f["n"][1] > 0.99 for f in data["facades"]) and not data["list"]
+    assert any("has no wall |s3" in str(m) for m in log)

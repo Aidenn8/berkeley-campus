@@ -11,7 +11,7 @@ export interface WorldTier {
   treeFar: number;
   /** Lamps, benches, racks drawn within this distance (instances re-picked as the camera moves). */
   propFar: number;
-  /** Ground detail noise, facade relief and water ripples. */
+  /** Grain of the ground (its edges and joints are drawn on every tier), facade relief and water ripples. */
   detail: boolean;
   /** Rooftop units on big flat roofs. */
   rooftops: boolean;
@@ -30,9 +30,9 @@ export interface WorldTier {
 }
 
 export const WORLD_TIERS: Record<Quality, WorldTier> = {
-  low: { terrainLimits: [0, 90, 300, 900], treeClose: 0, treeNear: 70, treeFar: 900, propFar: 220, detail: false, rooftops: false, treeShadows: false, anisotropy: 4, suburbs: false, plantFar: 55, plantDensity: 0.45, smallPropFar: 30 },
-  medium: { terrainLimits: [70, 220, 600, 1400], treeClose: 32, treeNear: 160, treeFar: 1800, propFar: 450, detail: true, rooftops: true, treeShadows: true, anisotropy: 8, suburbs: true, plantFar: 100, plantDensity: 0.75, smallPropFar: 60 },
-  high: { terrainLimits: [100, 300, 850, 1900], treeClose: 48, treeNear: 230, treeFar: 3200, propFar: 800, detail: true, rooftops: true, treeShadows: true, anisotropy: 16, suburbs: true, plantFar: 140, plantDensity: 1, smallPropFar: 90 },
+  low: { terrainLimits: [45, 110, 300, 900], treeClose: 0, treeNear: 55, treeFar: 900, propFar: 220, detail: false, rooftops: false, treeShadows: false, anisotropy: 4, suburbs: false, plantFar: 55, plantDensity: 0.45, smallPropFar: 30 },
+  medium: { terrainLimits: [70, 220, 600, 1400], treeClose: 24, treeNear: 100, treeFar: 1800, propFar: 450, detail: true, rooftops: true, treeShadows: true, anisotropy: 8, suburbs: true, plantFar: 100, plantDensity: 0.75, smallPropFar: 60 },
+  high: { terrainLimits: [100, 300, 850, 1900], treeClose: 28, treeNear: 125, treeFar: 3200, propFar: 800, detail: true, rooftops: true, treeShadows: true, anisotropy: 16, suburbs: true, plantFar: 140, plantDensity: 1, smallPropFar: 90 },
 };
 
 /**

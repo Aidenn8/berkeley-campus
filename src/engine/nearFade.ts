@@ -1,7 +1,7 @@
 /**
- * Foliage near the camera dissolves instead of blocking the view: a screen-door (ordered dither) fade by
- * distance from the camera, injected into the tree and plant materials. The camera rig sets the range for its
- * mode (follow, photo, scripted title shots). No transparency, no sorting: fragments are just discarded.
+ * Foliage near the camera gives way instead of blocking the view, by distance from the camera: leaf cards shrink to
+ * nothing, solid parts are cut open. Injected into the tree and plant materials. The camera rig sets the range for its
+ * mode (follow, photo, scripted title shots). No transparency, no sorting, no pattern on the screen.
  */
 import * as THREE from 'three';
 
@@ -11,7 +11,7 @@ export const nearFadeUniform = { value: new THREE.Vector2(0.7, 1.9) };
 /** Ranges per camera mode, metres (gone, solid). */
 export const NEAR_FADE = {
   // Short bands: only what is right at the lens dissolves (a bush the follow camera backs into, a canopy a
-  // title shot grazes), and it goes fully within a metre, so the dither pattern is seldom on screen.
+  // title shot grazes), and it goes fully within a metre.
   follow: [0.7, 1.9],
   free: [0.5, 1.5],
   scripted: [1.0, 2.4],
@@ -59,49 +59,74 @@ export function occluderSolid(p: { x: number; y: number; z: number }, P: { x: nu
   return e * e * (3 - 2 * e);
 }
 
-/** 4x4 ordered-dither threshold (0..15/16) for a pixel, the same formula the shader uses. */
-export function bayer4(x: number, y: number): number {
-  const b2 = (ax: number, ay: number) => {
-    const fx = Math.floor(ax), fy = Math.floor(ay);
-    const v = fx / 2 + fy * fy * 0.75;
-    return v - Math.floor(v);
-  };
-  return b2(x * 0.5, y * 0.5) * 0.25 + b2(x, y);
-}
-
 const PARS = /* glsl */ `
 uniform vec2 uNearFade;
 uniform vec4 uOccluder;
-float nfBayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
-`;
-
-const FRAG = /* glsl */ `
-{
-  float nfK = smoothstep(uNearFade.x, uNearFade.y, length(vViewPosition));
-  if (uOccluder.w > 0.5 && NF_OCC_LEAF) {
-    vec3 nfP3 = -vViewPosition;
-    float nfLen = length(uOccluder.xyz);
-    float nfT = dot(nfP3, uOccluder.xyz) / (nfLen * nfLen);
-    if (nfT > 0.0 && nfT * nfLen < nfLen - ${OCC_KEEP.toFixed(2)}) {
-      float nfR = mix(${OCC_R0.toFixed(2)}, ${OCC_R1.toFixed(2)}, nfT);
-      nfK = min(nfK, smoothstep(nfR * 0.6, nfR * 1.3, length(nfP3 - uOccluder.xyz * nfT)));
+/** How solid foliage at view-space point p is: 0 gone, 1 solid. */
+float nfSolid(vec3 p) {
+  float k = smoothstep(uNearFade.x, uNearFade.y, length(p));
+  if (uOccluder.w > 0.5) {
+    float len = length(uOccluder.xyz), t = dot(p, uOccluder.xyz) / (len * len);
+    if (t > 0.0 && t * len < len - ${OCC_KEEP.toFixed(2)}) {
+      float r = mix(${OCC_R0.toFixed(2)}, ${OCC_R1.toFixed(2)}, t);
+      k = min(k, smoothstep(r * 0.6, r * 1.3, length(p - uOccluder.xyz * t)));
     }
   }
+  return k;
+}
+`;
+
+/**
+ * Leaf cards shrink into their middle, whole leaves at a time. (A screen-door pattern over them showed as dots, and the
+ * occlusion pass, which reads the depth behind the gaps, drew streaks and rings over the crown.)
+ */
+const VERT = /* glsl */ `
+#ifndef FAR_TREES
+if (aLeaf > 1.5) {
+  vec3 nfC = (modelViewMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
+  if (nfC.z > uOccluder.z - 2.0 || dot(nfC, nfC) < 16.0) {
+    float nfK = nfSolid(nfC);
+    if (nfK < 0.999) {
+      mvPosition.xyz = mix(nfC, mvPosition.xyz, nfK);
+      gl_Position = projectionMatrix * mvPosition;
+    }
+  }
+}
+#endif
+`;
+
+/**
+ * The other foliage (the dark middles of crowns, clipped hedges) opens along a soft, uneven line. Wood stays whole until it
+ * touches the lens: the camera keeps clear of trunks, and a trunk with holes in it looks broken.
+ */
+const FRAG = /* glsl */ `
+if (NF_WOOD) {
+  if (dot(vViewPosition, vViewPosition) < uNearFade.x * uNearFade.x * 0.25) discard;
+} else if (!(NF_LEAF > 1.5)) {
+  float nfK = nfSolid(-vViewPosition);
   if (nfK < 0.999) {
-    vec2 nfP = mod(gl_FragCoord.xy, 4.0);
-    float nfB = nfBayer2(0.5 * nfP) * 0.25 + nfBayer2(nfP);
-    if (nfK <= nfB) discard;
+    vec3 nfP = (transpose(mat3(viewMatrix)) * -vViewPosition + cameraPosition) * 2.6;
+    vec3 nfI = floor(nfP), nfF = fract(nfP);
+    nfF = nfF * nfF * (3.0 - 2.0 * nfF);
+    vec4 nfX = vec4(nfI.x, nfI.x + 1.0, nfI.x, nfI.x + 1.0), nfZ = vec4(nfI.z, nfI.z, nfI.z + 1.0, nfI.z + 1.0);
+    vec4 nfA = fract(sin(nfX * 12.71 + nfZ * 31.17 + nfI.y * 7.43) * 4375.85), nfB = fract(sin(nfX * 12.71 + nfZ * 31.17 + (nfI.y + 1.0) * 7.43) * 4375.85);
+    vec4 nfH = mix(nfA, nfB, nfF.y);
+    vec2 nfV = mix(nfH.xz, nfH.yw, nfF.x);
+    if (nfK <= 0.35 + 0.3 * mix(nfV.x, nfV.y, nfF.z)) discard;
   }
 }
 `;
 
-/** Adds the near fade to a MeshStandardMaterial shader in onBeforeCompile (needs vViewPosition). */
-export function injectNearFade(s: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }): void {
+/** Adds the near fade to a MeshStandardMaterial shader of instanced foliage in onBeforeCompile (aLeaf: above 1.5 a leaf card round `position`). */
+export function injectNearFade(s: { uniforms: Record<string, THREE.IUniform>; vertexShader: string; fragmentShader: string }): void {
   s.uniforms.uNearFade = nearFadeUniform;
   s.uniforms.uOccluder = occluderUniform;
-  // Trees draw trunks and leaves in one material: only leaves (vLeaf) dissolve for the player, trunks are solid.
-  const leaf = /varying float vLeaf;/.test(s.fragmentShader) ? '(vLeaf > 0.5)' : 'true';
+  // Trees draw trunks and leaves in one material.
+  const tree = /varying float vLeaf;/.test(s.fragmentShader);
+  s.vertexShader = s.vertexShader
+    .replace('#include <common>', `#include <common>\n${PARS}`)
+    .replace('#include <project_vertex>', `#include <project_vertex>\n${VERT}`);
   s.fragmentShader = s.fragmentShader
-    .replace('#include <common>', `#include <common>\n${PARS}\n#define NF_OCC_LEAF ${leaf}`)
+    .replace('#include <common>', `#include <common>\n${PARS}\n#define NF_LEAF ${tree ? 'vLeaf' : 'vLeafP'}\n#define NF_WOOD ${tree ? '(vLeaf < 0.5)' : 'false'}`)
     .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${FRAG}`);
 }

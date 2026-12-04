@@ -1,8 +1,9 @@
 /**
- * Eucalyptus Grove (west end of campus; Tasmanian blue gums planted in 1877, the tallest ~61 m). The lidar
- * canopy model sees the grove's closed canopy as one or two maxima, so the grove polygon is filled with blue
- * gums on a jittered grid (6–8 m apart, 45–62 m tall, tallest toward the middle), kept off paths, the creek
- * and the trees the data already has. The ground inside gets a leaf-litter mask for the terrain shader.
+ * Eucalyptus Grove (west end of campus; Tasmanian blue gums planted in 1877, the tallest ~61 m). Newer bakes have
+ * its gums one by one from the lidar, and nothing is added. Older ones saw the closed canopy as one or two trees: there
+ * the grove polygon is filled with blue gums on a jittered grid (6–8 m apart, 45–62 m tall, tallest toward the
+ * middle), kept off paths, the creek and the trees the data already has. The ground inside gets a leaf-litter mask
+ * for the terrain shader.
  */
 import type { World, XZ } from '../data/types';
 import { SPECIES } from '../data/types';
@@ -82,7 +83,13 @@ export function groveTrees(polygon: readonly XZ[], groundAt: (x: number, z: numb
   return out;
 }
 
-/** Blue gums for the grove polygon of `world`: off paths (1.2 m clear) and the creek, clear of the data's trees. */
+/** Share of the polygon the data's own gums have to cover (crowns, overlaps counted twice) for the grove to be there. */
+const HAS_GUMS = 0.5;
+
+/**
+ * Blue gums for the grove polygon of `world`: off paths (1.2 m clear) and the creek, clear of the data's trees. None when
+ * the data has the grove's own.
+ */
 export function fillGrove(world: Pick<World, 'paths' | 'creeks' | 'trees' | 'heightAt'>, polygon: readonly XZ[], opts?: GroveOptions): SuburbTree[] {
   if (polygon.length < 3) return [];
   const lines = [
@@ -94,10 +101,15 @@ export function fillGrove(world: Pick<World, 'paths' | 'creeks' | 'trees' | 'hei
   for (const [x, z] of polygon) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
   const t = world.trees;
   const existing: { x: number; z: number }[] = [];
+  let gums = 0, area = 0;
   for (let i = 0; i < t.count; i++) {
     const x = t.x[i], z = t.z[i];
-    if (x > minX - 10 && x < maxX + 10 && z > minZ - 10 && z < maxZ + 10) existing.push({ x, z });
+    if (!(x > minX - 10 && x < maxX + 10 && z > minZ - 10 && z < maxZ + 10)) continue;
+    existing.push({ x, z });
+    if (t.species[i] === SPECIES.eucalyptus && pointInPolygon(x, z, polygon)) gums += Math.PI * t.radius[i] ** 2;
   }
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) area += (polygon[j][0] * polygon[i][1] - polygon[i][0] * polygon[j][1]) / 2;
+  if (gums > HAS_GUMS * Math.abs(area)) return [];
   return groveTrees(polygon, (x, z) => world.heightAt(x, z), (x, z) => blocked(x, z, 0), existing, opts);
 }
 

@@ -3,16 +3,18 @@
  * material. The shader lays out windows per floor by material class (tall Beaux-Arts windows over a granite
  * base course with a cornice band, brick with lintels, concrete ribbon windows, stucco, glass curtain walls,
  * brown shingle), varies each building by a seed, draws clay tile courses or flat membrane on roofs, and
- * lights a share of windows at night by a per-window hash. Big flat roofs get a few rooftop units.
+ * lights a share of windows at night by a per-window hash. Roofs carry the plant the lidar saw on them.
  */
 import * as THREE from 'three';
 import { MAT, PART, ROOF, type Building, type MeshChunk, type World } from '../data/types';
 import { buildingSeed, floorHeight, splitShell } from './shellFilter';
 import { hash1, HAZE_FOG_FRAGMENT, HAZE_GLSL, linearRGB, NOISE_GLSL } from './glsl';
 import { noiseLatticeTexture, TEX_NOISE_SWAP_GLSL } from './noiseTex';
-import { facadeDepthGlsl, facadeStyleGlsl, wallRunRanges } from './buildingDetail';
+import { CLASSIC_SHARE, facadeDepthGlsl, facadeStyleGlsl, SILL_CLEAR, wallRunRanges } from './buildingDetail';
+import { facadeCode, LOOK_MULL_GLSL, LOOK_PARS_GLSL, LOOK_ROW_GLSL, LOOK_STYLE_GLSL, LOOK_WALL_GLSL, lookTable, ROOF_KIND_GLSL, type LookTable } from './looks';
 import type { SharedUniforms } from './uniforms';
-import { linesByBuilding, shopMask, type FrontLine } from './shopfronts';
+import { facadeReach, shopReach } from './facades';
+import { CLEAR_WALL, linesByBuilding, shopMask, type FrontLine } from './shopfronts';
 import type { HouseChunk, HousePlans } from './houses';
 
 export interface Buildings {
@@ -24,8 +26,8 @@ export interface Buildings {
   triangles: number;
   /** Style seed of a building (the facade shader's vInfo.w). */
   seed(bid: number): number;
-  /** Linear wall colour a building's shell is painted with. */
-  wallColor(bid: number): [number, number, number];
+  /** Linear wall colour a building's shell (or one zone of it) is painted with. */
+  wallColor(bid: number, zone?: number): [number, number, number];
   setDetail(on: boolean): void;
   dispose(): void;
 }
@@ -38,8 +40,8 @@ attribute vec4 aInfo;
 varying vec2 vFacade;
 varying vec4 vInfo;
 #ifdef FACADE_SEG
-attribute vec2 aSeg;
-varying vec2 vSeg;
+attribute vec3 aSeg;
+varying vec3 vSeg;
 #endif
 #ifdef FACADE_SHOP
 attribute vec3 aShop;
@@ -74,13 +76,16 @@ varying vec4 vInfo;
 varying vec3 vWPos;
 varying vec3 vWNormal;
 #ifdef FACADE_SEG
-varying vec2 vSeg;
+varying vec3 vSeg;
 #endif
 #ifdef FACADE_SHOP
+uniform float uFacadeReach;
+uniform float uShopReach;
 varying vec3 vShop;
 #endif
 ${NOISE_GLSL}
 ${TEX_NOISE_SWAP_GLSL}
+${LOOK_PARS_GLSL}
 float gWin = 0.0;
 float gLit = 0.0;
 float gTint = 0.0;
@@ -99,7 +104,10 @@ float band(float x, float a, float b, float aa) {
 const FACADE_FRAG = /* glsl */ `
 #include <color_fragment>
 {
+  // Material class, shell part and curated look (looks.ts facadeCode).
   float code = floor(vInfo.z + 0.5);
+  float look = floor(code / 32.0);
+  code -= look * 32.0;
   float part = floor(code / 8.0);
   float m = code - part * 8.0;
   float seed = vInfo.w;
@@ -112,34 +120,48 @@ const FACADE_FRAG = /* glsl */ `
     float bay = 3.4, ww = 0.42, wb = 0.30, wt = 0.80, plinth = 0.5, corn = 0.45, edge = 0.16;
     ${facadeStyleGlsl()}
     ${facadeDepthGlsl()}
-    bay *= 0.9 + 0.22 * fract(seed * 7.13);
+    ${LOOK_STYLE_GLSL}
+    if (look < 0.5) bay *= 0.9 + 0.22 * fract(seed * 7.13);
     float fu = u / bay, fv = v / fh;
     float cu = floor(fu), cv = floor(fv);
     float xu = fract(fu), yv = fract(fv);
+    float xu0 = xu, yv0 = yv, zoneX = 1.0;
     float aaU = fwidth(fu), aaV = fwidth(fv);
     float px = max(aaU * bay / 1.0, aaV * fh / 1.0); // metres per pixel
     float hw = ww * 0.5;
     float inX = band(xu, 0.5 - hw, 0.5 + hw, aaU);
-    float inY = band(yv, wb, wt, aaV);
     float zone = step(plinth + 0.15, cv * fh + wb * fh) * step(cv * fh + wt * fh, wh - corn - 0.05);
+    ${LOOK_ROW_GLSL}
+    float inY = band(yv, wb, wt, aaV);
 #ifdef FACADE_SEG
     // Windows stay inside their straight stretch of wall (with a margin for their frame), never round a corner.
-    if (vSeg.y > vSeg.x + 0.01) zone *= step(vSeg.x + edge, (cu + 0.5 - hw) * bay) * step((cu + 0.5 + hw) * bay, vSeg.y - edge);
+    if (vSeg.y > vSeg.x + 0.01) zoneX = step(vSeg.x + edge, (cu + 0.5 - hw) * bay) * step((cu + 0.5 + hw) * bay, vSeg.y - edge);
+    zone *= zoneX;
+    // Walls that stand on a lower roof (vSeg.z: where they start) keep the building's floors, from the first one clear of it.
+    float foot = max(vSeg.z, 0.0);
+    if (foot > 0.0) zone *= step(foot + ${SILL_CLEAR.toFixed(2)}, cv * fh + wb * fh);
+#else
+    float foot = 0.0;
 #endif
 #ifdef FACADE_SHOP
     // Shop fronts (shopfronts.ts): no painted windows over them; a simple storefront is painted for the distance.
-    float shopIn = 0.0;
+    // Walls that bring their own windows (facades.ts) carry ${CLEAR_WALL} on top of that: no painted ones at all, as far
+    // off as those are drawn.
+    float shopIn = 0.0, shopTop = vShop.z, own = 0.0, modelled = 0.0;
+    if (shopTop > ${(CLEAR_WALL - 50).toFixed(1)}) { shopTop -= ${CLEAR_WALL.toFixed(1)}; float eyeD = distance(cameraPosition.xz, vWPos.xz); own = step(eyeD, uFacadeReach); modelled = step(eyeD, uShopReach); }
     if (vShop.y > vShop.x + 0.1) {
       float cL = (cu + 0.5 - hw) * bay, cR = (cu + 0.5 + hw) * bay;
-      zone *= 1.0 - step(vShop.x - 0.15, cR) * step(cL, vShop.y + 0.15) * step(cv * fh + wb * fh, vShop.z + 0.15);
-      shopIn = step(vShop.x, u) * step(u, vShop.y) * step(v, vShop.z);
+      float shopCol = step(vShop.x - 0.15, cR) * step(cL, vShop.y + 0.15);
+      zone *= 1.0 - shopCol * max(own, step(cv * fh + wb * fh, shopTop + 0.15));
+      zoneX *= 1.0 - shopCol * max(own, step(v, shopTop + 0.15));
+      shopIn = step(vShop.x, u) * step(u, vShop.y) * step(v, shopTop) * (1.0 - modelled);
     }
 #endif
     float cellH = wHash12(vec2(cu, cv) + seed * 113.0);
     float blankCol = wHash12(vec2(cu, seed * 71.0));
-    float blank = (m > 2.5 && m < 3.5) || m > 4.5 ? step(0.84, blankCol) : 0.0;
+    float blank = look < 0.5 && ((m > 2.5 && m < 3.5) || m > 4.5) ? step(0.84, blankCol) : 0.0;
     float win = inX * inY * zone * (1.0 - blank);
-    float avg = ww * (wt - wb) * zone * (1.0 - 0.16 * step(2.5, m) * step(m, 3.5));
+    float avg = ww * (wt - wb) * zone * (1.0 - 0.16 * step(2.5, m) * step(m, 3.5) * step(look, 0.5));
     float fade = smoothstep(0.08, 0.22, px / bay);
     // Inset windows: the glass sits \`dep\` behind the wall face. Trace the eye ray to the glass plane: where it
     // lands outside the opening the eye sees a reveal (jamb, head soffit or sill) instead, lit by its own facing;
@@ -183,7 +205,9 @@ const FACADE_FRAG = /* glsl */ `
     }
     // Mullions and transoms (divided lights on older buildings), recess shadow at the head.
     float mull = 0.0;
-    if (m < 1.5 || m > 4.5) {
+    if (look > 0.5) {
+      ${LOOK_MULL_GLSL}
+    } else if (m < 1.5 || m > 4.5) {
       mull = max(1.0 - smoothstep(0.0, 0.035 + aaU, abs(xu - 0.5)), 1.0 - smoothstep(0.0, 0.03 + aaV, abs(yv - (wb + (wt - wb) * 0.68))));
     } else if (m > 3.5 && m < 4.5) {
       mull = 1.0 - smoothstep(0.0, 0.05 + aaU, min(xu, 1.0 - xu));
@@ -210,21 +234,25 @@ const FACADE_FRAG = /* glsl */ `
     // Wall: base course, cornice band with a shadow line beneath, floor lines on concrete, coursing.
     vec3 wall = diffuseColor.rgb;
     float baseC = 1.0 - smoothstep(plinth - 0.03, plinth + 0.03, v);
+    float cornice = smoothstep(wh - corn - 0.02, wh - corn + 0.02, v);
+    float under = band(v, wh - corn - 0.28, wh - corn, 0.02);
+    float fineFade = 1.0 - smoothstep(0.02, 0.06, px);
+    if (look > 0.5) {
+      ${LOOK_WALL_GLSL}
+    } else {
     wall *= mix(1.0, m < 0.5 ? 0.78 : 0.86, baseC);
     if (m < 0.5) {
       // Rusticated granite base: horizontal joints.
       float j = abs(fract(v / 0.42) - 0.5);
       wall *= 1.0 - 0.18 * baseC * (1.0 - smoothstep(0.38, 0.47, j)) * (1.0 - fade);
     }
-    float cornice = smoothstep(wh - corn - 0.02, wh - corn + 0.02, v);
-    float under = band(v, wh - corn - 0.28, wh - corn, 0.02);
     wall *= mix(1.0, 1.07, cornice) * mix(1.0, 0.72, under);
     if (m > 1.5 && m < 2.5) {
       float slab = band(yv, 0.0, 0.1, aaV);
       wall *= 1.0 - 0.1 * slab;
     }
-    float fineFade = 1.0 - smoothstep(0.02, 0.06, px);
-    if (((m > 2.5 && m < 3.5) || m > 5.5 || (m > 0.5 && m < 1.5)) && wh > 1.6 * fh) {
+    float moulded = 1.0 - step(${CLASSIC_SHARE.toFixed(2)}, fract(seed * 3.9));
+    if ((((m > 2.5 && m < 3.5 || m > 5.5) && moulded > 0.5) || (m > 0.5 && m < 1.5)) && wh > 1.6 * fh) {
       // String course at the first floor line, for the distance (near the camera building detail draws it, with
       // a real shadow under it).
       float aM = fwidth(v);
@@ -250,13 +278,14 @@ const FACADE_FRAG = /* glsl */ `
     } else if (m > 2.5 && m < 3.5) {
       // Painted trim round stucco windows.
       float trim = band(xu, 0.5 - hw - 0.05, 0.5 + hw + 0.05, aaU) * band(yv, wb - 0.05, wt + 0.05, aaV) * zone * (1.0 - blank);
-      wall = mix(wall, vec3(0.78, 0.76, 0.72), trim * (1.0 - fade) * 0.5 * step(0.5, fract(seed * 5.3)));
+      wall = mix(wall, vec3(0.78, 0.76, 0.72), trim * (1.0 - fade) * 0.5 * moulded * step(0.5, fract(seed * 5.3)));
+    }
     }
     // Weathering reads as age, not dirt: a soft darkening at the foot, a little lighter toward the sky, and
     // faint vertical washes (rain running down from the cornice) instead of blotches. Concrete and modern
     // glass-and-panel blocks get about half the amount of the old stone, brick and stucco.
     float aged = (m > 1.5 && m < 2.5) || (m > 3.5 && m < 4.5) ? 0.5 : 1.0;
-    wall *= (1.0 - 0.16 * aged * (1.0 - smoothstep(0.0, 1.6, v))) * (0.96 + 0.06 * smoothstep(0.0, max(wh, 1.0), v));
+    wall *= (1.0 - 0.16 * aged * (1.0 - smoothstep(0.0, 1.6, v - foot))) * (0.96 + 0.06 * smoothstep(0.0, max(wh, 1.0), v));
     float wash = wFbm3(vec2(u * 0.45, v * 0.05) + seed * 40.0);
     float fromTop = 0.5 + 0.5 * smoothstep(0.0, max(wh, 1.0), v);
     wall *= 1.0 - 0.1 * aged * smoothstep(0.45, 0.85, wash) * fromTop;
@@ -266,8 +295,9 @@ const FACADE_FRAG = /* glsl */ `
     float drip = dripX * (1.0 - step(wb, yv)) * pow(clamp(yv / max(wb, 0.01), 0.0, 1.0), 2.0) * zone * (1.0 - blank);
     wall *= 1.0 - 0.08 * aged * drip * (1.0 - fade * 0.6);
     // Render and stone grain near the camera.
-    if (m > 1.5 && m < 3.5 || m < 0.5) wall *= 1.0 + (wNoise(vec2(u, v) * 9.0 + seed) - 0.5) * 0.08 * fineFade;
+    if (look < 0.5 && (m > 1.5 && m < 3.5 || m < 0.5)) wall *= 1.0 + (wNoise(vec2(u, v) * 9.0 + seed) - 0.5) * 0.08 * fineFade;
     vec3 glass = (m > 3.5 && m < 4.5) ? vec3(0.035, 0.06, 0.07) : vec3(0.03, 0.036, 0.045);
+    if (look > 0.5) { vec4 lk6 = lookTexel(look, 6); glass = mix(glass, lk6.rgb, lk6.w); }
     glass *= 1.0 - 0.3 * brut;
     glass *= 0.75 + 0.5 * cellH;
     if (fade < 1.0 && win > 0.0) {
@@ -294,6 +324,7 @@ const FACADE_FRAG = /* glsl */ `
       glass = mix(glass, room, 1.0 - fade);
     }
     vec3 frame = (m < 0.5) ? vec3(0.32, 0.30, 0.27) : (m > 1.5 && m < 2.5) || (m > 3.5 && m < 4.5) ? vec3(0.16, 0.17, 0.18) : vec3(0.75, 0.73, 0.68);
+    if (look > 0.5) frame = lk4.rgb;
     frame *= 1.0 - 0.55 * paneShade;
     vec3 winCol = mix(glass, frame, mull * win);
     diffuseColor.rgb = mix(wall, winCol, max(gWin, mull * win * (1.0 - fade)));
@@ -304,7 +335,7 @@ const FACADE_FRAG = /* glsl */ `
     gRefl = 1.0 - 0.35 * paneShade;
 #ifdef FACADE_SHOP
     if (shopIn > 0.5) {
-      float top = vShop.z, su = u - vShop.x;
+      float top = shopTop, su = u - vShop.x;
       float aa = max(px, 0.01);
       float pil = 1.0 - band(fract(su / 5.6) * 5.6, 0.25, 5.35, aa);
       float gl = band(v, top - 3.3, top - 1.2, aa) * (1.0 - pil);
@@ -319,12 +350,17 @@ const FACADE_FRAG = /* glsl */ `
 #endif
   } else if (part < 1.5) {
     vec3 c = diffuseColor.rgb;
-    if (wn.y < 0.97) {
+    // Roof vertices of the core shells carry their covering (ROOF_KIND) as -1 - kind in vInfo.x, the building's axis in y.
+    float rk = vInfo.x < -0.5 ? floor(-vInfo.x - 0.5) : -1.0;
+    float ax = vInfo.y;
+    if (rk > 2.5 && (wn.y > 0.97 || rk > 4.5)) {
+${ROOF_KIND_GLSL}
+    } else if (wn.y < 0.97) {
       vec2 down = normalize(wn.xz + vec2(1e-5));
       float s = dot(vWPos.xz, down) / max(wn.y, 0.2);
       float t = dot(vWPos.xz, vec2(-down.y, down.x));
       float fs = fwidth(s);
-      bool clay = c.r > c.g * 1.6;
+      bool clay = rk > 0.5 ? rk < 1.5 : c.r > c.g * 1.6;
       float spacing = clay ? 0.34 : 0.26;
       float ss = fract(s / spacing);
       float rowFade = 1.0 - smoothstep(0.04, 0.14, fs / spacing);
@@ -371,8 +407,12 @@ const FACADE_FRAG = /* glsl */ `
  */
 const FACADE_BASE_AO = /* glsl */ `
 #include <aomap_fragment>
-if (floor(floor(vInfo.z + 0.5) / 8.0) < 0.5) {
+if (mod(floor(vInfo.z + 0.5), 32.0) < 7.5) {
+#ifdef FACADE_SEG
+  float baseAO = mix(0.5, 1.0, smoothstep(0.0, 2.2, vFacade.y - vSeg.z));
+#else
   float baseAO = mix(0.5, 1.0, smoothstep(0.0, 2.2, vFacade.y));
+#endif
   reflectedLight.indirectDiffuse *= baseAO;
   reflectedLight.indirectSpecular *= baseAO;
 }
@@ -422,11 +462,16 @@ const FACADE_EMIT = /* glsl */ `
 }
 `;
 
+let emptyLooks: LookTable | null = null;
+const noLooks = () => (emptyLooks ??= lookTable([]));
+
 /**
  * The facade material. `haze`: distant-haze fog curve instead of the engine fog (horizon skyline). `seg`: the
- * geometry has aSeg (each wall vertex's straight-run u range), so windows that would wrap a corner are left out.
+ * geometry has aSeg (each wall vertex's straight-run u range and where its wall starts), so windows that would wrap a
+ * corner or stand in a lower roof are left out.
+ * `looks`: the curated facades its aInfo.z codes point into.
  */
-export function facadeMaterial(shared: SharedUniforms, haze = false, seg = false, shop = false): THREE.MeshStandardMaterial {
+export function facadeMaterial(shared: SharedUniforms, haze = false, seg = false, shop = false, looks?: LookTable): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
   mat.name = haze ? 'facade (horizon)' : 'facade';
   if (seg) mat.defines = shop ? { FACADE_SEG: '', FACADE_SHOP: '' } : { FACADE_SEG: '' };
@@ -434,9 +479,11 @@ export function facadeMaterial(shared: SharedUniforms, haze = false, seg = false
     s.uniforms.uNight = shared.env.uNight;
     s.uniforms.uHazeCap = shared.uHazeCap;
     s.uniforms.uNoiseLat = { value: noiseLatticeTexture() };
+    s.uniforms.uLooks = { value: (looks ?? noLooks()).texture };
     s.uniforms.uHazeCapFar = shared.uHazeCapSet;
     s.uniforms.uHazeStretch = shared.uHazeStretch;
     s.uniforms.uLitFrac = shared.uLitFrac;
+    if (shop) { s.uniforms.uFacadeReach = facadeReach; s.uniforms.uShopReach = shopReach; }
     s.uniforms.uSunDirF = shared.env.uSunDir;
     s.uniforms.uLampMap = shared.uLampMap;
     s.uniforms.uLampRect = shared.uLampRect;
@@ -452,39 +499,42 @@ export function facadeMaterial(shared: SharedUniforms, haze = false, seg = false
     if (haze) f = f.replace('#include <fog_fragment>', HAZE_FOG_FRAGMENT);
     s.fragmentShader = f;
   };
-  mat.customProgramCacheKey = () => (haze ? 'facade-haze-v5' : seg ? (shop ? 'facade-seg-shop-v5' : 'facade-seg-v5') : 'facade-v5');
+  mat.customProgramCacheKey = () => (haze ? 'facade-haze-v7' : seg ? (shop ? 'facade-seg-shop-v9' : 'facade-seg-v8') : 'facade-v7');
   return mat;
 }
 
 // ------------------------------------------------------------------------------------------------
 
-/** Painted-wall palette for unnamed stucco / generic buildings (Southside and North Side apartments, houses). */
+/**
+ * Painted-wall palette for unnamed stucco / generic buildings (Southside and North Side apartments): mostly creams,
+ * beiges, tans and pale greys with a few muted colours, as the blocks look in street and drone photos.
+ */
 const RESIDENTIAL = [
-  0xe8dcc3, 0xefe9dc, 0xd6bd96, 0xb9c0a6, 0xb2bcc0, 0xd9a98f, 0xe3cf98, 0xc99482, 0xf2efe6, 0xa7b4a1,
-  0xe9d39a, 0xadc6d4, 0xbfd6bd, 0xe2ab8f, 0xf0d6ae, 0x93ab98, 0xc4806a, 0xd5c2d8, 0x8fa9b8, 0xe6c46e,
+  0xe6dcc6, 0xede7da, 0xd5c2a2, 0xc9c4b4, 0xd9d4c8, 0xcdb99b, 0xe0d0ac, 0xb9b6ab, 0xefece2, 0xbfa88a,
+  0xd8c7b0, 0xc4ccca, 0xaeb5a4, 0xd9b8a0, 0xa7927a, 0xe3ddd0, 0xb7bfc4, 0xc8a98c, 0xdcd8cd, 0xc9b27e,
 ];
 
 /** Wall colour for a building: the baked colour, nudged toward a painted palette on ordinary buildings. */
-export function wallColorFor(b: Pick<Building, 'name' | 'mat' | 'wallColor'>, seed: number): [number, number, number] {
+export function wallColorFor(b: Pick<Building, 'name' | 'mat' | 'wallColor' | 'wallSeen'>, seed: number): [number, number, number] {
   const base = linearRGB(b.wallColor);
-  if (b.name || (b.mat !== MAT.stucco && b.mat !== MAT.generic)) return base;
+  if (b.name || b.wallSeen || (b.mat !== MAT.stucco && b.mat !== MAT.generic)) return base;
   if (hash1(Math.floor(seed * 1e7) + 91) > 0.88) return base;
   const pick = linearRGB(RESIDENTIAL[Math.floor(hash1(Math.floor(seed * 1e7) + 57) * RESIDENTIAL.length)]);
   return [base[0] * 0.2 + pick[0] * 0.8, base[1] * 0.2 + pick[1] * 0.8, base[2] * 0.2 + pick[2] * 0.8];
 }
 
 /**
- * Painted stucco over the shops (Telegraph, Durant, Euclid): brighter paint than the plain apartments, as the
- * commercial blocks there are. Named, brick, granite, concrete and glass buildings keep their colour.
+ * Painted stucco over the shops (Telegraph, Durant, Euclid): more colour than the plain apartments, weathered ochres,
+ * brick reds, grey-greens and tans. Named, brick, granite, concrete and glass buildings keep their colour.
  */
 const SHOP_STREET = [
-  0xd99a3a, 0x3f8f8c, 0xe07a5f, 0xf1e3c2, 0xb5523b, 0x8fae7d, 0x6f93b8, 0xd8b545, 0x8a5a7a, 0x9ed2bd,
-  0xeb9a7c, 0xf2d98a, 0xa83a32, 0x7fa98a, 0xc9a26b, 0x6a87a6,
+  0xcda567, 0x6d8c88, 0xc88c6e, 0xe9dfc8, 0x9a5a46, 0xa8ae98, 0x8e9dab, 0xc9b27e, 0x7d6a70, 0xd6cdbb,
+  0xd6ae8e, 0xe2d2a6, 0x8d4c40, 0xb9b2a2, 0xc7ac84, 0x7f8b94,
 ];
 
 /** Telegraph-style paint: ochres, teals, corals, creams. Named stucco shop blocks (Moe's Books) are painted too. */
-export function shopStreetColor(b: Pick<Building, 'name' | 'mat' | 'wallColor'> & { landmark?: unknown }, seed: number): [number, number, number] {
-  if (b.landmark || (b.mat !== MAT.stucco && b.mat !== MAT.generic)) return wallColorFor(b, seed);
+export function shopStreetColor(b: Pick<Building, 'name' | 'mat' | 'wallColor' | 'wallSeen'> & { landmark?: unknown }, seed: number): [number, number, number] {
+  if (b.landmark || b.wallSeen || (b.mat !== MAT.stucco && b.mat !== MAT.generic)) return wallColorFor(b, seed);
   if (hash1(Math.floor(seed * 1e7) + 211) > 0.92) return wallColorFor(b, seed);
   const base = linearRGB(b.wallColor);
   const pick = linearRGB(SHOP_STREET[Math.floor(hash1(Math.floor(seed * 1e7) + 223) * SHOP_STREET.length)]);
@@ -497,6 +547,9 @@ function jitter(rgb: [number, number, number], seed: number, amount: number): [n
   const warm = (hash1(Math.floor(seed * 1e6)) - 0.5) * amount * 0.5;
   return [rgb[0] * k * (1 + warm), rgb[1] * k, rgb[2] * k * (1 - warm)];
 }
+
+/** Walls of a plant room on a roof. */
+const plantWall = (c: readonly number[]): [number, number, number] => [c[0] * 0.45 + 0.24, c[1] * 0.45 + 0.24, c[2] * 0.45 + 0.235];
 
 interface Acc { pos: Float32Array[]; nor: Float32Array[]; fac: Float32Array[]; seg: Float32Array[]; shop: Uint16Array[]; col: Float32Array[]; info: Float32Array[]; idx: Uint32Array[]; nv: number }
 
@@ -527,7 +580,19 @@ function ringArea(ring: readonly [number, number][]): number {
   return Math.abs(a) / 2;
 }
 
-/** Rooftop units (HVAC boxes, vents, small penthouses) on flat roofs of 200 m2 and up: deterministic per building. */
+/** Direction (radians, in the xz plane) of a footprint's walls: length-weighted over its edges, modulo a right angle. */
+export function mainAxis(ring: readonly (readonly [number, number])[]): number {
+  let s = 0, c = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const dx = ring[i][0] - ring[j][0], dz = ring[i][1] - ring[j][1], l2 = dx * dx + dz * dz;
+    if (l2 < 1e-6) continue;
+    const a = Math.atan2(dz, dx) * 4;
+    s += l2 * Math.sin(a); c += l2 * Math.cos(a);
+  }
+  return Math.atan2(s, c) / 4;
+}
+
+/** Rooftop units for data without surveyed ones: boxes on flat roofs of 200 m2 and up, deterministic per building. */
 export function rooftopUnits(buildings: readonly Building[]): { x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number }[] {
   const out: { x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number }[] = [];
   for (const b of buildings) {
@@ -569,17 +634,31 @@ export function createBuildings(world: World, shared: SharedUniforms, opts: { ro
   const material = facadeMaterial(shared);
   // Shop fronts (shopfronts.ts) leave out the painted ground-floor windows behind them (aShop per vertex).
   const shopLines = opts.shopFronts?.length ? linesByBuilding(opts.shopFronts) : null;
-  const segMaterial = facadeMaterial(shared, false, true, !!shopLines);
+  const looks = lookTable(world.buildings);
+  const segMaterial = facadeMaterial(shared, false, true, !!shopLines, looks);
+  // Linear colour and covering per roof tint of the pack.
+  const tints = (world.roofTints ?? []).map((t) => ({ rgb: linearRGB(t.color), kind: t.kind }));
+  const isHouse = (i: number) => { const k = opts.houses?.plans.get(i)?.kind; return !!k && k !== 'apartment'; };
   const bInfo = world.buildings.map((b) => {
     const seed = buildingSeed(b);
+    const wall = b.look || b.wallSeen ? linearRGB(b.wallColor) : jitter(shopLines?.has(b.index) ? shopStreetColor(b, seed) : wallColorFor(b, seed), seed, 0.14);
     return {
+      // Wall height and colour per zone; plant rooms are plain rendered boxes, greyer than the building.
+      zones: b.zones?.map((z) => ({
+        wallH: Math.max(0.5, z.eave - b.base), blank: !!z.blank,
+        wall: z.blank ? plantWall(wall) : z.wallColor !== undefined ? linearRGB(z.wallColor) : wall,
+      })),
       seed,
       // Houses (houses.ts) are re-clad: their walls are painted as the planned material, not the baked one.
-      mat: opts.houses?.roofless[b.index] ? b.mat : -1,
+      mat: isHouse(b.index) ? b.mat : -1,
+      look: looks.row(b),
+      axis: mainAxis(b.footprint),
       fh: floorHeight(b),
       wallH: Math.max(0.5, b.eave - b.base),
-      wall: jitter(shopLines?.has(b.index) ? shopStreetColor(b, seed) : wallColorFor(b, seed), seed, 0.14),
-      roof: jitter(linearRGB(b.roofColor), hash1(Math.floor(seed * 1e6) + 3), 0.18),
+      // Curated facades and roofs seen in the aerial photo keep their colour; only guesses are varied.
+      wall,
+      roof: b.roofKind !== undefined ? linearRGB(b.roofColor) : jitter(linearRGB(b.roofColor), hash1(Math.floor(seed * 1e6) + 3), 0.18),
+      roofKind: b.roofKind ?? -1,
     };
   });
 
@@ -612,13 +691,16 @@ export function createBuildings(world: World, shared: SharedUniforms, opts: { ro
     const info = new Float32Array(nv * 4);
     for (let v = 0; v < nv; v++) {
       const bi = bInfo[chunk.bid[v]];
+      const zi = bi.zones?.[chunk.zone?.[v] ?? 0];
       const part = chunk.part[v];
       const own = houseChunks.has(chunk) ? (chunk as HouseChunk).color : null;
-      const c = own && own[v * 3] >= 0 ? own.subarray(v * 3, v * 3 + 3) : part === PART.roof ? bi.roof : bi.wall;
+      const tint = part === PART.roof && chunk.tint?.[v] ? tints[chunk.tint[v]] : undefined;
+      const c = own && own[v * 3] >= 0 ? own.subarray(v * 3, v * 3 + 3) : tint ? tint.rgb : part === PART.roof ? bi.roof : zi ? zi.wall : bi.wall;
       col[v * 3] = c[0]; col[v * 3 + 1] = c[1]; col[v * 3 + 2] = c[2];
-      info[v * 4] = bi.fh;
-      info[v * 4 + 1] = bi.wallH;
-      info[v * 4 + 2] = (bi.mat >= 0 ? bi.mat : chunk.mat[v]) + part * 8;
+      const kind = part === PART.roof ? (tint ? tint.kind : bi.roofKind) : -1;
+      info[v * 4] = kind >= 0 ? -1 - kind : bi.fh;
+      info[v * 4 + 1] = kind >= 0 ? bi.axis : zi ? zi.wallH : bi.wallH;
+      info[v * 4 + 2] = zi?.blank && part === PART.wall ? facadeCode(MAT.stucco, part, 0) : facadeCode(bi.mat >= 0 ? bi.mat : chunk.mat[v], part, bi.look);
       info[v * 4 + 3] = bi.seed;
     }
     const idx = new Uint32Array(split.keep.length);
@@ -640,7 +722,7 @@ export function createBuildings(world: World, shared: SharedUniforms, opts: { ro
     g.setAttribute('position', new THREE.BufferAttribute(concat(acc.pos), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(concat(acc.nor), 3));
     g.setAttribute('aFacade', new THREE.BufferAttribute(concat(acc.fac), 2));
-    g.setAttribute('aSeg', new THREE.BufferAttribute(concat(acc.seg), 2));
+    g.setAttribute('aSeg', new THREE.BufferAttribute(concat(acc.seg), 3));
     if (shopLines) {
       const sh = new Uint16Array(acc.shop.reduce((n, p) => n + p.length, 0));
       let so = 0;
@@ -666,7 +748,7 @@ export function createBuildings(world: World, shared: SharedUniforms, opts: { ro
 
   // Rooftop units.
   let rooftops: THREE.InstancedMesh | null = null;
-  const units = opts.rooftops ? rooftopUnits(world.buildings) : [];
+  const units = !opts.rooftops ? [] : world.roofUnits?.filter((u) => !world.buildings[u.building]?.landmark) ?? rooftopUnits(world.buildings);
   if (units.length) {
     const box = new THREE.BoxGeometry(1, 1, 1);
     box.translate(0, 0.5, 0);
@@ -695,13 +777,14 @@ export function createBuildings(world: World, shared: SharedUniforms, opts: { ro
     rooftops,
     triangles,
     seed: (bid) => bInfo[bid].seed,
-    wallColor: (bid) => bInfo[bid].wall,
+    wallColor: (bid, zone = 0) => bInfo[bid].zones?.[zone]?.wall ?? bInfo[bid].wall,
     setDetail() { /* the facade shader fades its own detail by distance */ },
     dispose() {
       geos.forEach((g) => g.dispose());
       roofMeshes.forEach((m) => m.geometry.dispose());
       material.dispose();
       segMaterial.dispose();
+      looks.texture.dispose();
       if (rooftops) { rooftops.geometry.dispose(); (rooftops.material as THREE.Material).dispose(); rooftops.dispose(); }
     },
   };

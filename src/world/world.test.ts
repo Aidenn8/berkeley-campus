@@ -269,6 +269,14 @@ describe('colliders', () => {
     const lamps = list.filter((c) => c.kind === 'cylinder' && c.climbable === false);
     expect(lamps).toHaveLength(w.points.lamps.length);
   });
+
+  it('a lamp with an arm is a street mast: twice as tall to bump into', () => {
+    const w = makeStubWorld(), tall = () => Math.max(...worldColliders(w).list.map((c) => (c.kind === 'cylinder' && c.climbable === false ? c.yMax - c.yMin : 0)));
+    const before = tall(), [[x, z]] = w.points.lamps;
+    w.points.lamps.push([x + 3, z, Math.PI / 2]);
+    expect(before).toBeLessThan(6);
+    expect(tall()).toBeGreaterThan(7.5);
+  });
 });
 
 describe('lamp light pools', () => {

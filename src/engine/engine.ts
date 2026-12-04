@@ -70,6 +70,8 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.enabled = tier.shadows;
   renderer.info.autoReset = false;
+  // Reading back every shader's log costs the first frame three waits per program; only worth it while developing.
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
   renderer.setClearColor(0x000000, 1);
 
   const scene = new THREE.Scene();
@@ -252,6 +254,19 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
     }
   }
 
+  /**
+   * Asks for the scene's shaders without waiting for them, so the driver builds them side by side; on first use each
+   * would be built and waited for in turn. The programs depend on the target drawn into (colour space, tone mapping).
+   * `shown`: only what is visible now.
+   */
+  function warmShaders(shown: boolean) {
+    const s = shown ? { traverse: (f: (o: THREE.Object3D) => void) => scene.traverseVisible(f), traverseVisible: () => {} } as unknown as THREE.Scene : scene;
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(post?.target ?? null);
+    try { renderer.compile(s, camera, scene); } catch (err) { console.warn('shaders are built on first use', err); }
+    renderer.setRenderTarget(prev);
+  }
+
   function frame(nowMs: number) {
     if (disposed) return;
     const realDt = lastMs < 0 ? 1 / 60 : clampDt((nowMs - lastMs) / 1000);
@@ -279,6 +294,7 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
     for (const fn of updateList) fn(dt, engineTime);
 
     uploadBones();
+    if (!firstFrameDone) warmShaders(true);
     renderer.info.reset();
     if (post) post.render(dt, engineTime);
     else renderer.render(scene, camera);
@@ -294,6 +310,9 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
     }
     if (!firstFrameDone) {
       firstFrameDone = true;
+      // Everything not yet in view (hidden things included), so the flyover and the first walk don't stall when a
+      // new material first shows.
+      setTimeout(() => { if (!disposed) warmShaders(false); }, 0);
       try { opts.onFirstFrame?.(); } catch (err) { console.error(err); }
     }
   }

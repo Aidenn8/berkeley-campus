@@ -41,7 +41,7 @@ describe('landmark paving material', () => {
     expect((sa.uniforms.uPaveRot.value as THREE.Vector2).x).toBeCloseTo(0);
     expect((sa.uniforms.uPaveRot.value as THREE.Vector2).y).toBeCloseTo(1);
     expect(sa.uniforms.uPaveSlab.value).toBe(0.6);
-    expect((sa.uniforms.uPaveCircle.value as THREE.Vector4).toArray()).toEqual([10, 20, 5, 1]);
+    expect((sa.uniforms.uPaveCircle.value as THREE.Vector4).toArray()).toEqual([10, 20, 5, 1.4]);
     // Defaults: 1.5 m slabs, no circle.
     expect(sb.uniforms.uPaveSlab.value).toBe(1.5);
     expect((sb.uniforms.uPaveCircle.value as THREE.Vector4).w).toBe(0);

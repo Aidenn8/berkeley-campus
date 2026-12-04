@@ -28,17 +28,22 @@ import { makeRenderHeights } from './heights';
 import { NOISE_GLSL } from './glsl';
 import { noiseLatticeTexture, TEX_NOISE_SWAP_GLSL } from './noiseTex';
 import { LAMP_EMIT } from './plants';
+import { surfaceAt, surfacePalette } from './surface';
 import { createSharedUniforms, type SharedUniforms } from './uniforms';
 import { prepareBatched, uploadBatched } from './batched';
 import { frustumHalfAngle, makeCone, setCone, sphereInCone } from './cull';
 import { STREET_TIERS, type StreetTier } from './settings';
 import {
-  BIAS_MAX, BLADE_H, buildGround, fastHeights, PLATE, planStreets, THIN_MAX,
-  type MeshData, type SignalHead, type StreetPlan,
+  JOINT, BIAS_MAX, BLADE_H, type BladeTone, buildGround, fastHeights, PLATE, planStreets, THIN_MAX,
+  type MeshData, type SignalHead, type StreetPlan, strips,
 } from './streetsPlan';
+import { CHAIN_POST_H } from './streetsSides';
 
 // ---------------------------------------------------------------------------------------------------------
 // Sign atlas
+
+/** Atlas name of a street-name blade: the name in its colour. */
+export const bladeKey = (name: string | undefined, tone: BladeTone | undefined) => `${tone ?? 'brown'}:${name ?? ''}`;
 
 export interface AtlasRect { x: number; y: number; w: number; h: number }
 
@@ -84,21 +89,29 @@ export function createSignAtlas(names: readonly string[], infos: readonly string
     put(`info:${t}`, x, y, 256, 184);
     x += 272;
   }
-  y = Math.max(y + 200, 480);
-  x = 8;
+  // Names go into rows, the longest first: beside the hand and the walking figure, beside the last boards, then below them.
+  const step = NAME_H + 12;
+  const rows: { x: number; end: number; y: number }[] = [];
+  for (const k of [0, 1]) {
+    rows.push({ x: 320, end: 768, y: 264 + k * step });
+    if (infoList.length && y >= 464) rows.push({ x, end: size - 8, y: y + k * step });
+  }
+  for (y = infoList.length ? Math.max(y + 196, 496) : 480; y + NAME_H <= size - 8; y += step) rows.push({ x: 8, end: size - 8, y });
   const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
   const g = canvas?.getContext('2d') ?? null;
   const nameFont = `600 ${Math.round(NAME_H * 0.62)}px ${FONT}`;
   const widths = new Map<string, number>();
-  for (const n of [...new Set(names)]) {
-    let w = n.length * NAME_H * 0.3;
-    if (g) { g.font = nameFont; w = g.measureText(n).width; }
-    const W = Math.min(600, Math.ceil(w + NAME_H * 0.7));
-    widths.set(n, W);
-    if (x + W > size - 8) { x = 8; y += NAME_H + 12; }
-    if (y + NAME_H > size - 8) break;
-    put(`name:${n}`, x, y, W, NAME_H);
-    x += W + 12;
+  for (const n of new Set(names)) {
+    const label = n.slice(n.indexOf(':') + 1);
+    let w = label.length * NAME_H * 0.3;
+    if (g) { g.font = nameFont; w = g.measureText(label).width; }
+    widths.set(n, Math.min(600, Math.ceil(w + NAME_H * 0.7)));
+  }
+  for (const [n, W] of [...widths].sort((a, b) => b[1] - a[1])) {
+    const row = rows.find((r) => r.x + W <= r.end);
+    if (!row) continue;
+    put(`name:${n}`, row.x, row.y, W, NAME_H);
+    row.x += W + 12;
   }
   let texture: THREE.CanvasTexture | null = null;
   if (canvas && g) {
@@ -249,13 +262,14 @@ function drawAtlas(g: CanvasRenderingContext2D, rects: Map<string, AtlasRect>, s
         shown.forEach((l, i) => text(l, cx, cy + (i - (shown.length - 1) / 2) * 34, 28, BROWN, 700, r.w - 30));
       }
     } else if (key.startsWith('name:')) {
-      pad(r, GREEN);
-      g.fillStyle = GREEN;
+      const [, tone, name] = key.split(':');
+      g.fillStyle = tone === 'blue' ? '#1d4f9c' : tone === 'green' ? GREEN : '#4e3527';
+      pad(r, g.fillStyle);
       g.fillRect(r.x, r.y, r.w, r.h);
       g.strokeStyle = WHITE;
       g.lineWidth = 3;
       g.strokeRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8);
-      text(key.slice(5), cx, cy + 2, Math.round(NAME_H * 0.62), WHITE, 600, r.w - 16);
+      text(name, cx, cy + 2, Math.round(NAME_H * 0.62), WHITE, 600, r.w - 16);
     }
   }
 }
@@ -290,15 +304,18 @@ type C3 = readonly [number, number, number];
 const lin = (hex: number): C3 => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
 const PC = {
   galv: lin(0x9a9ea2),
-  pole: lin(0x7d8186),
+  pole: lin(0x4b3a2e),
   dark: lin(0x1b1c1e),
   black: lin(0x0b0b0c),
   yellowEdge: lin(0xd8b21c),
   wood: lin(0x5b4330),
   woodDark: lin(0x3e2e21),
+  chainPost: lin(0x3a2c22),
   hydrant: lin(0xd9ae1c),
   chrome: lin(0xb9bcbf),
   green: lin(0x0d6b3c),
+  brown: lin(0x4e3527),
+  blue: lin(0x1d4f9c),
   wire: lin(0x1d1d1f),
   concrete: lin(0xa8a59d),
   transformer: lin(0x6c736d),
@@ -539,15 +556,15 @@ export function buildProps(plan: StreetPlan, atlas: SignAtlas, cell = 128): Map<
     const b = at(p.x, p.z).big;
     b.frame(p.x, p.y, p.z, 0);
     b.box(0, 0.15, 0, 0.46, 0.4, 0.46, PC.concrete);
-    b.cyl(0, 0, 0, 0.14, 0.11, p.height, 8, PC.pole);
-    if (p.arm) {
-      const yaw = Math.atan2(-p.arm.dz, p.arm.dx);
-      b.frame(p.x, p.y, p.z, yaw, false);
-      const L = p.arm.length;
-      b.box(L / 2, p.arm.y, 0, L, 0.15, 0.13, PC.pole);
-      // A tie rod from higher on the pole out to the middle of the arm.
-      const rl = Math.min(L * 0.55, 4.5);
-      b.beam(0.1, p.arm.y + 1.0, 0, rl, p.arm.y + 0.05, 0, 0.045, PC.pole);
+    b.cyl(0, 0, 0, 0.12, 0.09, p.height, 8, PC.pole);
+    b.cyl(0, p.height, 0, 0.11, 0.03, 0.09, 8, PC.pole);
+    for (const a of p.arms) {
+      b.frame(p.x, p.y, p.z, Math.atan2(-a.dz, a.dx), false);
+      if (a.mast) {
+        // A straight tapering arm that rises a little (photographs of Oxford at Addison).
+        b.beam(0, a.y - 0.25, 0, a.length * 0.5, a.y - 0.05, 0, 0.16, PC.pole);
+        b.beam(a.length * 0.5, a.y - 0.05, 0, a.length, a.y, 0, 0.11, PC.pole);
+      } else for (const y of [a.y, a.y - 1.24]) b.box(a.length / 2, y, 0, a.length, 0.05, 0.05, PC.pole);
     }
   }
   // Utility poles and their wires.
@@ -559,11 +576,28 @@ export function buildProps(plan: StreetPlan, atlas: SignAtlas, cell = 128): Map<
     for (const o of [-0.75, 0, 0.75]) b.box(o, 10.3, 0, 0.06, 0.16, 0.06, PC.concrete);
     b.box(0.12, 7.3, 0, 0.12, 0.08, 0.12, PC.woodDark);
     b.box(0.12, 6.8, 0, 0.12, 0.08, 0.12, PC.woodDark);
+    if (u.heavy) {
+      b.box(0, 9.0, 0, 2.7, 0.12, 0.1, PC.woodDark);
+      for (const o of [-0.95, -0.35, 0.35, 0.95]) b.box(o, 9.1, 0, 0.06, 0.16, 0.06, PC.concrete);
+    }
     if (u.transformer) b.cyl(-0.38, 8.0, 0, 0.26, 0.26, 0.85, 8, PC.transformer);
   }
   for (const w of plan.wires) {
     const b = at((w.x0 + w.x1) / 2, (w.z0 + w.z1) / 2).wires;
     b.wireSpan(w.x0, w.y0, w.z0, w.x1, w.y1, w.z1, w.sag, w.radius, PC.wire);
+  }
+  // Posts and chains round planted medians.
+  for (const c of plan.chains.posts) {
+    const b = at(c.x, c.z).small;
+    b.frame(c.x, c.y, c.z, 0);
+    b.cyl(0, -0.1, 0, 0.1, 0.095, CHAIN_POST_H + 0.1, 8, PC.chainPost);
+    b.cyl(0, CHAIN_POST_H, 0, 0.095, 0.05, 0.05, 8, PC.chainPost);
+  }
+  for (const l of plan.chains.links) {
+    const b = at((l.x0 + l.x1) / 2, (l.z0 + l.z1) / 2).small;
+    b.frame(l.x0, l.y0, l.z0, 0);
+    const dx = l.x1 - l.x0, dy = l.y1 - l.y0, dz = l.z1 - l.z0, y = (u: number) => dy * u - 4 * 0.2 * u * (1 - u);
+    for (let k = 0; k < 4; k++) b.beam(dx * k / 4, y(k / 4), dz * k / 4, dx * (k + 1) / 4, y((k + 1) / 4), dz * (k + 1) / 4, 0.035, PC.dark);
   }
   // Hydrants (wet-barrel, with two hose outlets and a pumper outlet facing the street).
   for (const h of plan.hydrants) {
@@ -581,22 +615,25 @@ export function buildProps(plan: StreetPlan, atlas: SignAtlas, cell = 128): Map<
   for (const post of plan.posts) {
     const b = at(post.x, post.z).small;
     b.frame(post.x, post.y, post.z, 0);
-    b.box(0, post.height / 2 - 0.1, 0, 0.05, post.height + 0.2, 0.05, PC.galv);
+    if (post.height > 0) b.box(0, post.height / 2 - 0.1, 0, 0.05, post.height + 0.2, 0.05, PC.galv);
     for (const p of post.plates) {
       if (p.kind === 'street-name') {
-        const L = atlas.bladeLength(p.text ?? '');
-        b.frame(post.x, post.y, post.z, p.yaw, false);
+        const key = bladeKey(p.text, p.tone), edge = PC[p.tone ?? 'brown'];
+        const L = atlas.bladeLength(key);
+        const out = (p.flag ?? 0) * (L / 2 + 0.16);
+        b.frame(post.x + Math.cos(p.yaw) * out, post.y, post.z - Math.sin(p.yaw) * out, p.yaw, false);
         // Blade along local x, text on both faces.
-        const r = atlas.rect(`name:${p.text ?? ''}`);
+        const r = atlas.rect(`name:${key}`);
         const pts: [number, number][] = [[-L / 2, p.y - BLADE_H / 2], [L / 2, p.y - BLADE_H / 2], [L / 2, p.y + BLADE_H / 2], [-L / 2, p.y + BLADE_H / 2]];
         const uvF = pts.map(([px, py]) => atlas.uv(r, 1 - (px + L / 2) / L, 0.5 - (py - p.y) / BLADE_H));
         const uvB = pts.map(([px, py]) => atlas.uv(r, (px + L / 2) / L, 0.5 - (py - p.y) / BLADE_H));
         b.face(pts, -0.008, true, PC.white, uvF, LAMP.face);
         b.face(pts, 0.008, false, PC.white, uvB, LAMP.face);
-        b.box(0, p.y + BLADE_H / 2, 0, L, 0.006, 0.016, PC.green, 4);
-        b.box(0, p.y - BLADE_H / 2, 0, L, 0.006, 0.016, PC.green, 8);
+        b.box(0, p.y + BLADE_H / 2, 0, L, 0.006, 0.016, edge, 4);
+        b.box(0, p.y - BLADE_H / 2, 0, L, 0.006, 0.016, edge, 8);
         // Bracket in the gap under the blade (the post stops below the blades).
-        b.box(0, p.y - BLADE_H / 2 - 0.016, 0, 0.06, 0.032, 0.06, PC.galv);
+        if (p.flag) b.box(-p.flag * (L / 2 + 0.05), p.y, 0, 0.16, 0.12, 0.04, PC.pole);
+        else if (post.height > 0) b.box(0, p.y - BLADE_H / 2 - 0.016, 0, 0.06, 0.032, 0.06, PC.galv);
         continue;
       }
       const kind = p.kind as keyof typeof PLATE;
@@ -627,6 +664,7 @@ varying float vSurf;
 varying float vCover;
 varying vec3 vWPosS;
 varying vec2 vRunDir;
+varying float vAlong;
 `;
 
 const GROUND_PROJECT = /* glsl */ `
@@ -642,6 +680,9 @@ const GROUND_PROJECT = /* glsl */ `
   vec3 v = toCam / d;
   vSurf = aSurf;
   vRunDir = aThin.xy;
+  // Joints are counted along the run where the walk turns (packRun in streetsPlan.ts), else along its one direction.
+  float panel = floor(aThin.z * 127.0 + 0.5);
+  vAlong = panel > 0.5 && panel < 63.0 ? panel + aThin.w : dot(wp.xz, aThin.xy) / max(length(aThin.xy), 1e-3) / ${JOINT.toFixed(1)};
   vCover = 1.0;
   // Thin paint: at least about a pixel wide across its thin direction, with the contrast scaled down to match.
   if (abs(aThin.z) > 0.5) {
@@ -672,10 +713,13 @@ uniform sampler2D uLampMapS;
 uniform vec4 uLampRectS;
 uniform float uNightS;
 uniform float uPaintFar;
+uniform vec3 uOn[32];
+const vec3 LAID_DRIVE = vec3(0.238, 0.227, 0.205), LAID_STONE = vec3(0.4, 0.37, 0.32); // what lies round the courses: asphalt by concrete kerbs, stone by brick
 varying float vSurf;
 varying float vCover;
 varying vec3 vWPosS;
 varying vec2 vRunDir;
+varying float vAlong;
 ${NOISE_GLSL}
 ${TEX_NOISE_SWAP_GLSL}
 `;
@@ -704,20 +748,38 @@ if (surf == 0) {
   float cpx = length(fwidth(gp));
   float crack = (1.0 - smoothstep(0.003, 0.003 + cpx * 2.0, abs(cn - 0.5))) * smoothstep(0.55, 0.75, wNoise(gp * 0.13 + 3.0)) * smoothstep(0.3, 0.6, wNoise(gp * 0.8 + 9.0));
   diffuseColor.rgb *= 1.0 - 0.25 * crack * (1.0 - smoothstep(0.02, 0.06, cpx));
-} else if (surf == 2) {
-  // Paint: worn by tyres, faded with distance into the asphalt under it.
+} else if (surf == 2 || surf >= 32) {
+  // Paint: worn by tyres, faded with distance into the asphalt under it, or the turf, track or court.
   float wear = smoothstep(0.35, 0.8, wNoise(gp * 1.9) * 0.65 + wNoise(gp * 9.0) * 0.35);
   float k = vCover * (1.0 - 0.4 * wear * gNear) * (1.0 - smoothstep(uPaintFar * 0.65, uPaintFar, gDist));
-  vec3 under = vec3(0.138, 0.136, 0.132) * (0.9 + 0.16 * wNoise(gp * 0.21));
+  vec3 under = (surf == 2 ? vec3(0.138, 0.136, 0.132) : uOn[min(surf - 32, 31)]) * (0.9 + 0.16 * wNoise(gp * 0.21));
   diffuseColor.rgb = mix(under, diffuseColor.rgb, k);
   gRough = 0.78;
+} else if (surf == 7) {
+  // Courses laid through the paving: brick on end, or long stones; far away they sink into what lies round them.
+  bool clay = diffuseColor.r > diffuseColor.b * 1.6;
+  float along = dot(gp, vec2(-vRunDir.y, vRunDir.x) / max(length(vRunDir), 1e-3)) / (clay ? 0.1 : 0.9);
+  float ja = fwidth(along), je = clay ? 0.07 : 0.01;
+  float joint = smoothstep(1.0 - 2.0 * (je + ja), 1.0 - je, abs(fract(along) - 0.5) * 2.0) * (1.0 - smoothstep(0.15, 0.5, ja));
+  diffuseColor.rgb *= 1.0 + (wHash12(vec2(floor(along), 3.0)) - 0.5) * 0.3 * (1.0 - smoothstep(0.2, 0.6, ja));
+  diffuseColor.rgb *= (0.9 + 0.2 * wNoise(gp * 0.6)) * (1.0 - 0.35 * joint);
+  diffuseColor.rgb = mix(clay ? LAID_STONE : LAID_DRIVE, diffuseColor.rgb, vCover * (1.0 - smoothstep(uPaintFar * 0.5, uPaintFar, gDist)));
+} else if (surf == 8) {
+  // Brick crossings: rows of bricks along the street, each a little different, dulled by tyres.
+  vec2 rd = vRunDir / max(length(vRunDir), 1e-3);
+  vec2 q = vec2(dot(gp, rd), dot(gp, vec2(-rd.y, rd.x))) / vec2(0.1, 0.2);
+  q.y += 0.5 * mod(floor(q.x), 2.0);
+  vec2 fq = fwidth(q), e = abs(fract(q) - 0.5) * 2.0;
+  float fine = 1.0 - smoothstep(0.2, 0.7, max(fq.x, fq.y));
+  float joint = max(smoothstep(0.88 - fq.x, 0.96, e.x), smoothstep(0.94 - fq.y, 0.98, e.y));
+  diffuseColor.rgb *= 1.0 + (wHash12(floor(q)) - 0.5) * 0.45 * fine;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.17, 0.15), 0.55 * joint * fine);
+  diffuseColor.rgb *= 0.8 + 0.3 * wNoise(gp * 0.45) * (0.7 + 0.5 * wNoise(gp * 3.0));
+  gRough = 0.9;
 } else if (surf == 1 || surf == 3) {
   // Concrete: slab joints across the run every 1.5 m, stains, a little grain.
-  vec2 rd = vRunDir;
-  float rl = length(rd);
-  if (rl > 0.2 && surf == 1) {
-    rd /= rl;
-    float along = dot(gp, rd) / 1.5;
+  if (dot(vRunDir, vRunDir) > 0.04 && surf == 1) {
+    float along = vAlong;
     float jw = fwidth(along);
     float joint = 1.0 - smoothstep(0.0, jw * 1.5 + 0.02, abs(fract(along) - 0.5) * 2.0 - (1.0 - 0.06));
     joint = smoothstep(1.0 - 0.06 - jw * 1.5, 1.0 - 0.06 + jw, abs(fract(along) - 0.5) * 2.0);
@@ -783,6 +845,7 @@ function groundMaterial(shared: SharedUniforms, u: StreetUniforms): THREE.MeshSt
   m.onBeforeCompile = (s) => {
     s.uniforms.uPixelK = u.uPixelK;
     s.uniforms.uPaintFar = u.uPaintFar;
+    s.uniforms.uOn = { value: surfacePalette() };
     s.uniforms.uNoiseLat = { value: noiseLatticeTexture() };
     s.uniforms.uLampMapS = shared.uLampMap;
     s.uniforms.uLampRectS = shared.uLampRect;
@@ -797,7 +860,7 @@ function groundMaterial(shared: SharedUniforms, u: StreetUniforms): THREE.MeshSt
       .replace('#include <roughnessmap_fragment>', GROUND_ROUGH)
       .replace('#include <emissivemap_fragment>', GROUND_EMIT);
   };
-  m.customProgramCacheKey = () => 'street-ground-v3';
+  m.customProgramCacheKey = () => 'street-ground-v4';
   return m;
 }
 
@@ -978,13 +1041,22 @@ export function createStreets(engine: Engine, world: World, signals: () => Signa
   const H = fastHeights(world.terrain, makeRenderHeights(world).at);
   const graph = buildLaneGraph(t);
   const sp = planSignals(t, graph);
-  const plan = planStreets(t, graph, { heightAt: H, signs: world.details?.signs, signalPlan: sp });
+  const plan = planStreets(t, graph, { heightAt: H, signs: world.details?.signs, details: world.details, signalPlan: sp, drivesInGround: !!world.groundDetail?.bays, bays: world.groundDetail?.bays });
+  // Parking stalls, courts, pitches and track lanes are painted with the street lines.
+  for (const g of world.groundDetail?.paint ?? []) {
+    const kind = (g.color & 255) < 120 ? 'yellow' : 'white';
+    const laid = g.laid ? (new THREE.Color(g.color).toArray() as [number, number, number]) : undefined;
+    for (const { pts, width } of strips(g.lines)) {
+      const [x, z] = pts[pts.length >> 1], [x0, z0] = pts[(pts.length >> 1) - 1];
+      plan.lines.push({ pts, width, kind, laid, on: surfaceAt(world.ground, (x + x0) / 2, (z + z0) / 2) ?? undefined }); // (the terrain has loaded the tiles)
+    }
+  }
   const tPlan = performance.now();
 
   const names = new Set<string>();
   const infos: string[] = [];
   for (const p of plan.posts) for (const pl of p.plates) {
-    if (pl.kind === 'street-name' && pl.text) names.add(pl.text);
+    if (pl.kind === 'street-name' && pl.text) names.add(bladeKey(pl.text, pl.tone));
     if (pl.kind === 'info' && pl.text) infos.push(pl.text);
   }
   const atlas = createSignAtlas([...names], infos);

@@ -10,7 +10,9 @@ import * as THREE from 'three';
 import { createEngine } from '../src/engine';
 import type { Engine } from '../src/engine/types';
 import type { World } from '../src/data/types';
+import { dataBase } from '../src/data/base';
 import { loadWorld } from '../src/data/load';
+import { digCreekBeds } from '../src/world/creekBed';
 import { buildDebugWorld } from '../src/world/debug';
 import { LANDMARKS, markReplaced, buildLandmarks } from '../src/landmarks/registry';
 import { createSharedMaterials } from '../src/landmarks/materials';
@@ -42,7 +44,8 @@ async function character(): Promise<CharacterRig | null> {
 }
 
 async function main() {
-  const world = await loadWorld(new URL('/data/', location.href).href, (f) => { $('stats').textContent = `loading ${(f * 100) | 0}%`; });
+  const world = await loadWorld(dataBase('/data/'), (f) => { $('stats').textContent = `loading ${(f * 100) | 0}%`; });
+  digCreekBeds(world);
   const missing = markReplaced(world);
   const q = params.get('q');
   const engine = await createEngine($('view') as HTMLCanvasElement, world, {

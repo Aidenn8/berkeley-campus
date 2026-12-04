@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { bayer4, NEAR_FADE, nearFadeUniform, setNearFade } from './nearFade';
+import { injectNearFade, NEAR_FADE, nearFadeUniform, setNearFade } from './nearFade';
 import { AIM_UP, viewPitch } from './camera';
 
 describe('near-camera foliage fade', () => {
-  it('uses all sixteen dither thresholds once per 4x4 tile', () => {
-    const seen = new Set<number>();
-    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) seen.add(Math.round(bayer4(x, y) * 16));
-    expect(seen.size).toBe(16);
-    expect(Math.min(...seen)).toBe(0);
-    expect(Math.max(...seen)).toBe(15);
+  it('shrinks leaf cards whole and leaves no pattern of single pixels in the depth', () => {
+    for (const leaf of ['vLeaf', 'vLeafP']) {
+      const s = { uniforms: {}, vertexShader: '#include <common>\n#include <project_vertex>\n', fragmentShader: `varying float ${leaf};\n#include <common>\n#include <clipping_planes_fragment>\n` };
+      injectNearFade(s);
+      expect(s.vertexShader).toContain('mvPosition.xyz = mix(nfC, mvPosition.xyz, nfK)');
+      expect(s.fragmentShader).toContain(`#define NF_LEAF ${leaf}\n`);
+      expect(s.fragmentShader).not.toContain('gl_FragCoord');
+    }
   });
   it('sets the band per camera mode, short and near the lens', () => {
     for (const mode of ['follow', 'free', 'scripted'] as const) {

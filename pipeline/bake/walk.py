@@ -16,7 +16,8 @@ import shapely
 from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Point, box
 
-from .roads import RoadGraph, add_crossing
+from . import kerbs
+from .roads import RoadGraph, add_crossing, paint_of
 
 FOOTWAY, PATH, CYCLEWAY, STEPS, CROSSING, SIDEWALK = range(6)
 WALK_HW = {"footway", "path", "pedestrian", "steps", "cycleway", "track", "bridleway"}
@@ -141,17 +142,18 @@ class Obstacles:
         return False
 
 
-def build_walk(osm, bounds, g: RoadGraph, buildings, height, *, campus=None, margin=30.0) -> dict:
+def build_walk(osm, bounds, g: RoadGraph, buildings, height, *, campus=None, margin=30.0, closed=()) -> dict:
     """Walking graph and building doors.
 
     buildings: [{"index", "poly", "name", "blocks"}] (blocks = walls people can't walk through; overhead
     structures such as skybridges don't). height(x, z) -> ground y (arrays). campus: polygon for the fallback
-    doors of named campus buildings. Adds crossings found here (footways over roads, generated junction
+    doors of named campus buildings. closed: fenced building sites, no way through.
+    Adds crossings found here (footways over roads, generated junction
     crossings) to g.crossings."""
     rep = {}
     minx, maxx, minz, maxz = bounds
     area = box(minx - margin, minz - margin, maxx + margin, maxz + margin)
-    obs = Obstacles([b["poly"] for b in buildings if b.get("blocks", True)], g)
+    obs = Obstacles([*(b["poly"] for b in buildings if b.get("blocks", True)), *closed], g)
     C = Chains()
 
     # ------------------------------------------------------------------ OSM walking ways
@@ -170,6 +172,11 @@ def build_walk(osm, bounds, g: RoadGraph, buildings, height, *, campus=None, mar
         bridge = t.get("bridge") not in (None, "no")
         osm_lines.append({"id": wid, "keys": [("o", n) for n in nds], "pts": pts, "kind": k, "bridge": bridge,
                           "width": t.get("width"), "tags": t})
+    if "kerbs" in g.report:  # sidewalks are drawn in the map beside streets as wide as it thinks they are
+        off = kerbs.off_bed({k: p for L in osm_lines if L["kind"] not in (CROSSING, STEPS) and not L["bridge"] for k, p in zip(L["keys"], L["pts"])}, g)
+        for L in osm_lines:
+            L["pts"] = [off.get(k, p) for k, p in zip(L["keys"], L["pts"])]
+        rep["sidewalkPointsMoved"] = len(off)
     for L in osm_lines:
         for key, p in zip(L["keys"], L["pts"]):
             C.point(key, p)
@@ -270,7 +277,8 @@ def build_walk(osm, bounds, g: RoadGraph, buildings, height, *, campus=None, mar
                 if ci is None:
                     sig = L["tags"].get("crossing") == "traffic_signals" or L["tags"].get("crossing:signals") == "yes"
                     w = _width(L["width"], 3.0)
-                    ci = add_crossing(g, int(ei), P.x, P.y, signal=sig, width=w)
+                    ci = add_crossing(g, int(ei), P.x, P.y, signal=sig, width=w,
+                                      paint=paint_of(L["tags"] if "crossing" in L["tags"] else None))
                     crossing_near[int(ei)].append(ci)
                     made_cross += 1
                 c = g.crossings[ci]
@@ -334,6 +342,7 @@ def build_walk(osm, bounds, g: RoadGraph, buildings, height, *, campus=None, mar
     run_ends = []  # keys of run ends that are not junction corners
     other_tree = obs.road_tree
     stat = {"runs": 0, "covered": 0, "blocked": 0, "verge": 0}
+    between = {i: kerbs.median_side(g, i, j) for i, j in enumerate(kerbs.twins(g)) if j is not None}
 
     def gen_side(ei, side, verge=False):
         """Sidewalk (or, with verge, a walking line along the edge of a road without sidewalks) on one side."""
@@ -358,7 +367,8 @@ def build_walk(osm, bounds, g: RoadGraph, buildings, height, *, campus=None, mar
         for s in svals:
             dx, dz, k = _tangent(pts, cum, s)
             pol = e.info[k][2] if side == 1 else e.info[k][3]
-            ok = (verge or pol in ("yes", None)) and not inner
+            # nobody walks along the median of a divided street, unless the map has a sidewalk there
+            ok = (verge or pol in ("yes", None)) and not inner and not (between.get(ei) == side and (verge or pol is None))
             (cx, cz), _ = _interp(pts, cum, s)
             nx, nz = -dz * side, dx * side
             q = None
@@ -495,6 +505,7 @@ def build_walk(osm, bounds, g: RoadGraph, buildings, height, *, campus=None, mar
                     near = True
                     if node.control == "signal":
                         c["signal"] = True
+                        c["paint"] = "" if c["osm"] is None and c["paint"] == "none" else c["paint"]
             if near:
                 continue
             pa, pb = corner_key(ei, end, 1), corner_key(ei, end, -1)

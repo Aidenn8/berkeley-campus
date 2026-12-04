@@ -8,6 +8,7 @@ from shapely.geometry.polygon import orient
 
 from .buildings import MAT, ROOF, footprint_ccw_from_above
 from .pack import Pack, encode_grid, normal_i8, quantize_unit
+from .roads import PAINT
 
 
 def r2(v, d=2):
@@ -38,7 +39,7 @@ def pack_traffic(traffic: dict, pk: Pack) -> dict:
     edges reA/reB (u32), reP (u32 point offsets, edges + 1), rpX/rpZ (i16 dm polyline points), reL (u8 lanesAB |
     lanesBA << 4), reS (u8 speed, 0.1 m/s), reK (u8 kind), reW (u16 width, cm), reN (u16 name index + 1, 0 none),
     reF (u8 bit 0 parkingAB, bit 1 parkingBA); crossings cX/cZ (i16 dm), cE (u32 edge), cT (u16 t * 65535),
-    cS (u8 signal), cW (u8 width, dm); walking graph pnX/pnZ (i16 dm), pnY (u16 cm above yBase), peA (u32 delta
+    cS (u8 bit 0 signal, above it what is painted, roads.PAINT), cW (u8 width, dm); walking graph pnX/pnZ (i16 dm), pnY (u16 cm above yBase), peA (u32 delta
     of the first node from the previous edge's), peD (u32 second node minus first), peK (u8 kind); doors
     enX/enZ (i16 dm), enB (u16 building), enY (i16 yaw * 10000), enM (u8 main)."""
     nodes, edges = traffic["nodes"], traffic["edges"]
@@ -74,7 +75,7 @@ def pack_traffic(traffic: dict, pk: Pack) -> dict:
     pk.add("cZ", _dm([c["z"] for c in cr]))
     pk.add("cE", np.array([c["edge"] for c in cr], np.uint32))
     pk.add("cT", np.array([round(min(max(c["t"], 0.0), 1.0) * 65535) for c in cr], np.uint16))
-    pk.add("cS", np.array([int(c["signal"]) for c in cr], np.uint8))
+    pk.add("cS", np.array([int(c["signal"]) | PAINT.index(c.get("paint", "")) << 1 for c in cr], np.uint8))
     pk.add("cW", np.array([min(255, round(c["width"] * 10)) for c in cr], np.uint8))
     pe = np.asarray(ped["edges"], np.int64).reshape(-1, 2)
     if len(pe):
@@ -104,7 +105,7 @@ def pack_traffic(traffic: dict, pk: Pack) -> dict:
             e["name"] = st["name"]
         stops.append(e)
     routes = [{"ref": r["ref"], "edges": [int(v) for v in r["edges"]], "reversed": [int(bool(v)) for v in r["reversed"]],
-               "stops": [int(v) for v in r["stops"]]} for r in traffic["busRoutes"]]
+               "stops": [int(v) for v in r["stops"]], **({"trips": r["trips"]} if "trips" in r else {})} for r in traffic["busRoutes"]]
     return {"pack": "traffic", "yBase": ybase, "nodes": len(nodes), "edges": len(edges), "points": int(len(pts)),
             "crossings": len(cr), "names": names, "busStops": stops, "busRoutes": routes,
             "ped": {"nodes": int(len(pn)), "edges": int(len(lo))}, "entrances": len(en),
@@ -112,8 +113,37 @@ def pack_traffic(traffic: dict, pk: Pack) -> dict:
             "approaches": [[int(n), int(e), c] for n, e, c in traffic.get("approaches", [])]}
 
 
+def storey_default(b) -> float:
+    """The storey height a reader works out from wall height and levels (src/world/shellFilter.ts floorHeight)."""
+    wall = max(0.5, b.eave - b.base)
+    h = wall / max(1, round(b.levels))
+    if h > 6.5:
+        h = wall / max(1, round(wall / 4.5))
+    return min(6.5, max(2.6, h))
+
+
+def listed(b) -> bool:
+    """Whether a building's zones are written: not when its one mass is what its other fields say."""
+    zs = getattr(b, "zones", ())
+    return len(zs) > 1 or any(z.lo is not None or z.open for z in zs)
+
+
+def zone_json(z, b) -> list:
+    """[roof, eave, top, flags, lo, mat, wall, rings]: flags 1 = no windows, 2 = a roof on posts; lo = where its walls start
+    (null: the building's base); mat and wall null = the building's. Rings (outer first) are whole centimetres from the
+    building's centre as printed, x and z in turn."""
+    c = b.poly.centroid
+    cx, cz = r2(c.x), r2(c.y)
+    ext, holes = footprint_ccw_from_above(z.poly)
+    flat = lambda r: [int(round(100 * v)) for x, y in r for v in (x - cx, y - cz)]  # noqa: E731
+    return [ROOF[z.roof], r2(z.eave), r2(z.top), int(z.blank) + 2 * int(z.open), None if z.lo is None else r2(z.lo),
+            None if z.mat is None or z.mat == b.mat else MAT[z.mat], None if z.wall is None or z.wall == b.wall else z.wall,
+            [flat(r) for r in (ext, *holes)]]
+
+
 def write_world(out, *, frame, bounds, grid, dtm, og, outer, tiles, kept, chunks, tree_arrays, pts, creek_list,
-                pond_list, plist, places, spawn, clip, version=None, traffic=None, details=None, shops=None) -> dict:
+                pond_list, plist, places, spawn, clip, version=None, traffic=None, details=None, shops=None,
+                roof_tints=None, looks=None, under=None, ground_detail=None) -> dict:
     """Returns {"files": {path: bytes}, "shells": {...}} and writes everything under `out`."""
     report = {}
     tx, tz, ty, th, tr, tsp = tree_arrays
@@ -148,6 +178,12 @@ def write_world(out, *, frame, bounds, grid, dtm, og, outer, tiles, kept, chunks
         sp.add(d["part"], c["part"])
         sp.add(d["bid"], c["bid"])
         sp.add(d["index"], idx)
+        if "zone" in c:
+            d["zone"] = f"s{k}z"
+            sp.add(d["zone"], c["zone"])
+        if "tint" in c:
+            d["tint"] = f"s{k}c"
+            sp.add(d["tint"], c["tint"])
         shell_desc.append(d)
     shells_bytes = sp.write(out / "shells.bin.gz")
     report["shells"] = {"chunks": len(chunks), "vertices": int(sum(len(c["position"]) for c in chunks)),
@@ -161,6 +197,11 @@ def write_world(out, *, frame, bounds, grid, dtm, og, outer, tiles, kept, chunks
     trp.add("height", np.round(th * 100).clip(0, 65535).astype(np.uint16))
     trp.add("radius", np.round(tr * 10).clip(0, 255).astype(np.uint8))
     trp.add("species", tsp.astype(np.uint8))
+    if under is not None:  # shrub heights (dm, 0 = none), row by row from the north-west
+        k = 2
+        tb["under"] = {"x0": r2(grid.x0 + (k - 1) / 2 * grid.cell), "z0": r2(grid.z0 + (k - 1) / 2 * grid.cell), "cell": r2(k * grid.cell),
+                       "nx": int(under.shape[1]), "nz": int(under.shape[0])}
+        trp.add("under", under.reshape(-1).astype(np.uint8))
     trees_bytes = trp.write(out / "trees.bin.gz")
 
     world = {
@@ -173,14 +214,20 @@ def write_world(out, *, frame, bounds, grid, dtm, og, outer, tiles, kept, chunks
             "attributions": [
                 "© OpenStreetMap contributors (ODbL)",
                 "USGS 3D Elevation Program (3DEP) lidar, CA_AlamedaCo 2021",
+                "National Agriculture Imagery Program aerial photographs, USDA and USGS, 2022",
                 "AWS Terrain Tiles (Mapzen / Tilezen joerd): USGS 3DEP, SRTM, GMTED2010 and NOAA ETOPO1",
+                "Street trees: City of Berkeley tree inventory 2013 (UC Berkeley Library GeoData); campus trees: iNaturalist observers",
+                "Lots, open-front buildings and places to eat: City of Berkeley open data",
+                "Years of buildings north of campus: map of the 1923 fire, UC Berkeley Archaeological Research Facility",
+                "Buses an hour: AC Transit schedule data (CC BY 3.0), Bear Transit timetables",
             ],
         },
         "terrain": {"x0": grid.x0, "z0": grid.z0, "cell": grid.cell, "nx": grid.nx, "nz": grid.nz,
                     "pack": "terrain", "lo": "coreLo", "hi": "coreHi", "base": base, "step": 0.02},
         "outer": {"x0": og.x0, "z0": og.z0, "cell": og.cell, "nx": og.nx, "nz": og.nz,
                   "pack": "terrain", "lo": "outerLo", "hi": "outerHi", "base": obase, "step": 0.1},
-        "ground": [{"url": f"ground/{t['file']}", "x0": t["x0"], "z0": t["z0"], "x1": t["x1"], "z1": t["z1"]} for t in tiles],
+        "ground": [{"url": f"ground/{t['file']}", **({"surface": f"ground/{t['surface']}"} if "surface" in t else {}),
+                    "x0": t["x0"], "z0": t["z0"], "x1": t["x1"], "z1": t["z1"]} for t in tiles],
         "buildings": [],
         "shells": {"pack": "shells", "chunks": shell_desc},
         "trees": {"pack": "trees", "count": int(len(tx)), **tb},
@@ -202,7 +249,26 @@ def write_world(out, *, frame, bounds, grid, dtm, og, outer, tiles, kept, chunks
                   "base": r2(b.base), "eave": r2(b.eave), "top": r2(b.top), "levels": int(b.levels),
                   "footprint": [list(p) for p in fp], "holes": [[list(p) for p in h] for h in holes],
                   "center": [r2(c.x), r2(c.y)]})
+        if listed(b):
+            e["zones"] = [zone_json(z, b) for z in b.zones]
+        if getattr(b, "floor", None) and abs(b.floor - storey_default(b)) > 0.1 or "zones" in e:
+            e["floor"] = r2(b.floor)
+        for key, attr in (("rk", "roof_kind"), ("look", "look")):
+            if getattr(b, attr, None) is not None:
+                e[key] = getattr(b, attr)
+        if getattr(b, "wall_seen", False):
+            e["ws"] = 1
+        for key, attr in (("ft", "type"), ("pt", "parts"), ("hs", "house"), ("yr", "year")):
+            if getattr(b, attr, None):
+                e[key] = getattr(b, attr)
         world["buildings"].append(e)
+    # plant on roofs, 8 integers each: building, x, y, z, along, height, across (decimetres), yaw (hundredths)
+    world["units"] = [int(v) for b in kept for x, y, z, w, h, d, a in getattr(b, "units", ())
+                      for v in (b.index, *(round(10 * t) for t in (x, y, z, w, h, d)), round(100 * a))]
+    if roof_tints is not None:
+        world["roofTints"] = [[t["color"], t["kind"]] for t in roof_tints]
+    if looks:
+        world["looks"] = looks
     for p in plist:
         ln = p["line"].intersection(clip)
         for part in getattr(ln, "geoms", [ln]):
@@ -221,12 +287,16 @@ def write_world(out, *, frame, bounds, grid, dtm, og, outer, tiles, kept, chunks
         xp = Pack()
         world["traffic"] = pack_traffic(traffic, xp)
         world["packs"]["traffic"] = {"file": "traffic.bin.gz", "bytes": xp.write(out / "traffic.bin.gz"), "arrays": xp.arrays}
+    if ground_detail is not None:  # paving directions, photo tint and painted lines
+        world["groundDetail"] = {**ground_detail, "tint": {**ground_detail["tint"], "url": f"ground/{ground_detail['tint']['url']}"}}
     if details is not None:
         world["details"] = details
     if shops is not None:
         world["shops"] = shops
     files = [{"path": v["file"], "bytes": v["bytes"]} for v in world["packs"].values()]
-    files += [{"path": g["url"], "bytes": (out / g["url"]).stat().st_size} for g in world["ground"]]
+    ground_files = [g[k] for g in world["ground"] for k in ("url", "surface") if k in g]
+    ground_files += [world["groundDetail"]["tint"]["url"]] if ground_detail is not None else []
+    files += [{"path": f, "bytes": (out / f).stat().st_size} for f in ground_files]
     world["files"] = files
     text = json.dumps(world, separators=(",", ":"), ensure_ascii=False)
     (out / "world.json").write_text(text)

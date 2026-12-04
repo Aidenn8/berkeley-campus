@@ -107,8 +107,8 @@ def _direction(t: dict) -> float | None:
         return card.get(str(v).upper())
 
 
-def street_points(osm: OSM, clip, paths: list[dict], campus, lamp_spacing=27.0, road_lamp_spacing=36.0):
-    """Lamps (OSM + generated along main paths and streets), benches, fountains, bike racks."""
+def street_points(osm: OSM, clip, paths: list[dict]):
+    """Benches, fountains, bike racks, and the map's lamps as points (bake/lamps.py places the lamps)."""
     walk = [p["line"] for p in paths if p["kind"] in ("footway", "path", "cycleway", "steps")]
     tree = shapely.STRtree(walk) if walk else None
 
@@ -116,57 +116,6 @@ def street_points(osm: OSM, clip, paths: list[dict], campus, lamp_spacing=27.0, 
         return clip.contains(g)
 
     lamps = [ft.geom for ft in osm.points(lambda t: t.get("highway") == "street_lamp") if inside(ft.geom)]
-    n_osm_lamps = len(lamps)
-    lamp_tree = shapely.STRtree(lamps) if lamps else None
-
-    def far_from_lamps(p: Point, r: float) -> bool:
-        if lamp_tree is None:
-            return True
-        return len(lamp_tree.query(p.buffer(r))) == 0
-
-    gen = []
-    # main campus footways (paved, inside the campus) and pedestrian ways anywhere
-    for p in paths:
-        ln = p["line"]
-        if p["kind"] not in ("footway", "cycleway") or ln.length < 30:
-            continue
-        if p["tags"].get("footway") in ("crossing", "sidewalk", "access_aisle", "traffic_island", "link"):
-            continue
-        on_campus = campus is not None and campus.intersects(ln)
-        if not (on_campus or p["hw"] == "pedestrian"):
-            continue
-        n = int(ln.length // lamp_spacing)
-        for k in range(n + 1):
-            s = (k + 0.5) * ln.length / (n + 1)
-            q = ln.interpolate(s)
-            q2 = ln.interpolate(min(ln.length, s + 0.5))
-            q1 = ln.interpolate(max(0.0, s - 0.5))
-            tx, tz = q2.x - q1.x, q2.y - q1.y
-            tl = math.hypot(tx, tz) or 1.0
-            side = 1 if k % 2 == 0 else -1
-            off = p["width"] / 2 + 0.6
-            lp = Point(q.x - side * tz / tl * off, q.y + side * tx / tl * off)
-            if far_from_lamps(lp, 12.0) and all(lp.distance(g) > 10.0 for g in gen[-6:]):
-                gen.append(lp)
-    # streets: alternate sides at the curb
-    for p in paths:
-        ln = p["line"]
-        if p["kind"] not in ("road", "major") or ln.length < 40:
-            continue
-        n = int(ln.length // road_lamp_spacing)
-        for k in range(n + 1):
-            s = (k + 0.5) * ln.length / (n + 1)
-            q = ln.interpolate(s)
-            q2 = ln.interpolate(min(ln.length, s + 0.5))
-            q1 = ln.interpolate(max(0.0, s - 0.5))
-            tx, tz = q2.x - q1.x, q2.y - q1.y
-            tl = math.hypot(tx, tz) or 1.0
-            side = 1 if k % 2 == 0 else -1
-            off = p["width"] / 2 + 0.8
-            lp = Point(q.x - side * tz / tl * off, q.y + side * tx / tl * off)
-            if far_from_lamps(lp, 15.0) and all(lp.distance(g) > 12.0 for g in gen[-6:]):
-                gen.append(lp)
-    gen = [g for g in gen if inside(g)]
 
     benches = []
     for ft in osm.points(lambda t: t.get("amenity") == "bench" or t.get("leisure") == "picnic_table"):
@@ -207,11 +156,7 @@ def street_points(osm: OSM, clip, paths: list[dict], campus, lamp_spacing=27.0, 
             fountains = [f for f in fountains if math.hypot(f["x"] - c.x, f["z"] - c.y) > e["r"] + 3]
             fountains.append(e)
 
-    lamps_all = [(round(p.x, 2), round(p.y, 2)) for p in lamps + gen]
-    return {
-        "lamps": lamps_all, "benches": benches, "fountains": fountains, "bikeRacks": racks,
-        "stats": {"osmLamps": n_osm_lamps, "generatedLamps": len(gen)},
-    }
+    return {"lamps": lamps, "benches": benches, "fountains": fountains, "bikeRacks": racks}
 
 
 def creeks(osm: OSM, clip) -> list[dict]:

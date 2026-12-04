@@ -38,6 +38,16 @@ class CoverBits {
     const li = i - bi * BLOCK, lj = j - bj * BLOCK, bit = lj * BLOCK + li;
     b[bit >> 3] |= 1 << (bit & 7);
   }
+  /** Cells i0 to i1 of row j. */
+  row(i0: number, i1: number, j: number) {
+    const bj = Math.floor(j / BLOCK), lj = (j - bj * BLOCK) * BLOCK;
+    for (let bi = Math.floor(i0 / BLOCK), to = Math.floor(i1 / BLOCK); bi <= to; bi++) {
+      const k = this.key(bi, bj), from = bi * BLOCK;
+      let b = this.blocks.get(k);
+      if (!b) { b = new Uint8Array((BLOCK * BLOCK) >> 3); this.blocks.set(k, b); }
+      for (let bit = lj + Math.max(i0, from) - from, end = lj + Math.min(i1, from + BLOCK - 1) - from; bit <= end; bit++) b[bit >> 3] |= 1 << (bit & 7);
+    }
+  }
   get(i: number, j: number): boolean {
     const bi = Math.floor(i / BLOCK), bj = Math.floor(j / BLOCK);
     const b = this.blocks.get(this.key(bi, bj));
@@ -48,7 +58,7 @@ class CoverBits {
 }
 
 /** Marks every cell whose centre lies within `grow` of the triangle (xz). */
-export function rasterTriangle(bits: { set(i: number, j: number): void }, ax: number, az: number, bx: number, bz: number, cx: number, cz: number, cell = COVER_CELL, grow = COVER_GROW): void {
+export function rasterTriangle(bits: { set(i: number, j: number): void; row?(i0: number, i1: number, j: number): void }, ax: number, az: number, bx: number, bz: number, cx: number, cz: number, cell = COVER_CELL, grow = COVER_GROW): void {
   // Orient counter-clockwise (signed area > 0) so every edge function is positive inside.
   let area = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
   if (area < 0) { const tx = bx, tz = bz; bx = cx; bz = cz; cx = tx; cz = tz; area = -area; }
@@ -61,65 +71,69 @@ export function rasterTriangle(bits: { set(i: number, j: number): void }, ax: nu
     bits.set(Math.floor((ax + bx + cx) / 3 / cell), Math.floor((az + bz + cz) / 3 / cell));
     if (area < 1e-6) return;
   }
-  const e = [[ax, az, bx, bz], [bx, bz, cx, cz], [cx, cz, ax, az]].map(([x0, z0, x1, z1]) => {
-    const l = Math.hypot(x1 - x0, z1 - z0) || 1;
-    return [x0, z0, (x1 - x0) / l, (z1 - z0) / l];
-  });
+  // Along a row of cells every edge is one bound on x: (distance to its line, positive inside) >= -grow.
+  const lab = Math.hypot(bx - ax, bz - az) || 1, lbc = Math.hypot(cx - bx, cz - bz) || 1, lca = Math.hypot(ax - cx, az - cz) || 1;
+  const ux = (bx - ax) / lab, uz = (bz - az) / lab, vx = (cx - bx) / lbc, vz = (cz - bz) / lbc, wx = (ax - cx) / lca, wz = (az - cz) / lca;
   for (let j = j0; j <= j1; j++) {
     const pz = (j + 0.5) * cell;
-    for (let i = i0; i <= i1; i++) {
-      const px = (i + 0.5) * cell;
-      let inside = true;
-      for (let k = 0; k < 3 && inside; k++) {
-        const [x0, z0, dx, dz] = e[k];
-        // Signed distance to the edge's line, positive inside (left of a counter-clockwise edge).
-        if (dx * (pz - z0) - dz * (px - x0) < -grow) inside = false;
-      }
-      if (inside) bits.set(i, j);
-    }
+    let lo = minX, hi = maxX, ex = ux * (pz - az) + grow;
+    if (uz > 1e-12) hi = Math.min(hi, ax + ex / uz); else if (uz < -1e-12) lo = Math.max(lo, ax + ex / uz); else if (ex < 0) continue;
+    ex = vx * (pz - bz) + grow;
+    if (vz > 1e-12) hi = Math.min(hi, bx + ex / vz); else if (vz < -1e-12) lo = Math.max(lo, bx + ex / vz); else if (ex < 0) continue;
+    ex = wx * (pz - cz) + grow;
+    if (wz > 1e-12) hi = Math.min(hi, cx + ex / wz); else if (wz < -1e-12) lo = Math.max(lo, cx + ex / wz); else if (ex < 0) continue;
+    const a = Math.ceil(lo / cell - 0.5), b = Math.floor(hi / cell - 0.5);
+    if (b < a) continue;
+    if (bits.row) bits.row(a, b, j); else for (let i = a; i <= b; i++) bits.set(i, j);
   }
 }
 
 const isGrass = (m: THREE.Material | undefined) => !!m && /grass/i.test(m.name);
+
+/** x, y, z in a row, whatever way the attribute is stored. */
+function flatArray(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): ArrayLike<number> {
+  if (!(a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && a.itemSize === 3 && !a.normalized) return a.array;
+  const out = new Float32Array(a.count * 3);
+  for (let i = 0; i < a.count; i++) { out[i * 3] = a.getX(i); out[i * 3 + 1] = a.getY(i); out[i * 3 + 2] = a.getZ(i); }
+  return out;
+}
 
 /** Scans every (non-instanced) mesh under `root` once. */
 export function createLandmarkCover(root: THREE.Object3D, heightAt: (x: number, z: number) => number): LandmarkCover {
   const bits = new CoverBits();
   let triangles = 0;
   root.updateMatrixWorld(true);
-  const v = new Float64Array(9);
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || (o as THREE.InstancedMesh).isInstancedMesh) return;
     const g = mesh.geometry;
     const pos = g.getAttribute('position');
     if (!pos) return;
-    const idx = g.getIndex();
+    const idx = g.getIndex(), P = flatArray(pos), I = idx?.array;
     const n = idx ? idx.count : pos.count;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const groups = g.groups.length ? g.groups : [{ start: 0, count: n, materialIndex: 0 }];
-    const e = mesh.matrixWorld.elements;
+    const [m0, m1, m2, , m4, m5, m6, , m8, m9, m10, , m12, m13, m14] = mesh.matrixWorld.elements;
     for (const gr of groups) {
       if (isGrass(mats[gr.materialIndex ?? 0])) continue;
       const end = Math.min(n, gr.start + gr.count);
       for (let t = gr.start; t + 2 < end; t += 3) {
-        for (let k = 0; k < 3; k++) {
-          const vi = idx ? idx.getX(t + k) : t + k;
-          const x = pos.getX(vi), y = pos.getY(vi), z = pos.getZ(vi);
-          v[k * 3] = e[0] * x + e[4] * y + e[8] * z + e[12];
-          v[k * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
-          v[k * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
-        }
-        const ux = v[3] - v[0], uy = v[4] - v[1], uz = v[5] - v[2];
-        const wx = v[6] - v[0], wy = v[7] - v[1], wz = v[8] - v[2];
-        const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
-        const l = Math.hypot(nx, ny, nz);
+        const a = 3 * (I ? I[t] : t), b = 3 * (I ? I[t + 1] : t + 1), c = 3 * (I ? I[t + 2] : t + 2);
+        // Edges first: most triangles are walls, and drop out here.
+        let x = P[b] - P[a], y = P[b + 1] - P[a + 1], z = P[b + 2] - P[a + 2];
+        const ux = m0 * x + m4 * y + m8 * z, uy = m1 * x + m5 * y + m9 * z, uz = m2 * x + m6 * y + m10 * z;
+        x = P[c] - P[a]; y = P[c + 1] - P[a + 1]; z = P[c + 2] - P[a + 2];
+        const wx = m0 * x + m4 * y + m8 * z, wy = m1 * x + m5 * y + m9 * z, wz = m2 * x + m6 * y + m10 * z;
+        const ny = uz * wx - ux * wz;
+        if (!(ny > 0)) continue;
+        const nx = uy * wz - uz * wy, nz = ux * wy - uy * wx, l = Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (!(l > 1e-9) || ny / l < UP) continue;
-        const cx = (v[0] + v[3] + v[6]) / 3, cy = (v[1] + v[4] + v[7]) / 3, cz = (v[2] + v[5] + v[8]) / 3;
-        const above = cy - heightAt(cx, cz);
+        x = P[a]; y = P[a + 1]; z = P[a + 2];
+        const ax = m0 * x + m4 * y + m8 * z + m12, ay = m1 * x + m5 * y + m9 * z + m13, az = m2 * x + m6 * y + m10 * z + m14;
+        const cx = ax + (ux + wx) / 3, cy = ay + (uy + wy) / 3, cz = az + (uz + wz) / 3, above = cy - heightAt(cx, cz);
         if (!(above > -BELOW && above < ABOVE)) continue;
         triangles++;
-        rasterTriangle(bits, v[0], v[2], v[3], v[5], v[6], v[8]);
+        rasterTriangle(bits, ax, az, ax + ux, az + uz, ax + wx, az + wz);
       }
     }
   });

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { MAT, PART, ROOF, type Building, type MeshChunk } from '../data/types';
 import { makeStubWorld } from '../data/stub';
-import {
+import { CLASSIC_SHARE,
   BAND, BAND_HYST, bandWanted, createBuildingDetail, bayWidth, blankColumn, buildingPieces, chooseDoorSpots, distToBox, extractWalls,
   BRUTALIST_STYLE, facadeDepthGlsl, FACADE_STYLES, facadeParams, facadeStyleGlsl, GLASS_DEPTH, isBrutalist, LAYERS, PagePool, placeDoor, ringGeometry, runForEntrance,
   runPoint, runWindows, SegmentGrid, shaderHash12, splitSpan, STRIDE, wallRunRanges, type WallRun,
@@ -176,10 +176,11 @@ describe('wall stretch ranges for the shader', () => {
     const r = wallRunRanges([b], chunk);
     for (let v = 0; v < chunk.position.length / 3; v++) {
       const u = chunk.uv[v * 2];
-      expect(r[v * 2]).toBeLessThanOrEqual(u + 1e-4);
-      expect(r[v * 2 + 1]).toBeGreaterThanOrEqual(u - 1e-4);
-      expect(r[v * 2 + 1] - r[v * 2]).toBeLessThanOrEqual(30 + 1e-3); // never past a corner
-      expect([12, 30]).toContain(Math.round(r[v * 2 + 1] - r[v * 2]));
+      expect(r[v * 3]).toBeLessThanOrEqual(u + 1e-4);
+      expect(r[v * 3 + 1]).toBeGreaterThanOrEqual(u - 1e-4);
+      expect(r[v * 3 + 1] - r[v * 3]).toBeLessThanOrEqual(30 + 1e-3); // never past a corner
+      expect([12, 30]).toContain(Math.round(r[v * 3 + 1] - r[v * 3]));
+      expect(r[v * 3 + 2]).toBe(0); // walls stand on the ground
     }
     // A 24-sided round building: one stretch round the whole ring (only the ring's u seam breaks it).
     const ring: [number, number][] = [];
@@ -449,7 +450,7 @@ describe('building detail from inside a shell', () => {
     // Outside, a few metres off its east wall: its frames are there.
     cam.position.set(cx + halfW + 6, b.base + 1.6, cz);
     cam.updateMatrixWorld();
-    detail.update(cam, { scale: 1, shadows: true }, true);
+    for (let i = 0; i < 30; i++) detail.update(cam, { scale: 1, shadows: true }, true); // buildings fill in within a time budget
     const outside = onWalls();
     expect(outside).toBeGreaterThan(10);
     const total = detail.stats().buildings;
@@ -509,18 +510,48 @@ describe('round 3 facades: brutalist towers, inset glass, cornices, fire escapes
     return n;
   };
 
-  it('painted blocks get a projecting cornice and a string course; houses-style bare walls do not', () => {
-    const b = building(0, ring, { mat: MAT.stucco, eave: 10 + 13, top: 23, levels: 4 });
+  const isMoulded = (b: Building) => (buildingSeed(b) * 3.9) % 1 < CLASSIC_SHARE;
+  /** A painted block that carries classical mouldings, or one that does not. */
+  const painted = (moulded: boolean) => {
+    for (let i = 0; ; i++) {
+      const b = building(0, ring, { id: `p${i}`, mat: MAT.stucco, eave: 10 + 13, top: 23, levels: 4 });
+      if (isMoulded(b) === moulded) return b;
+    }
+  };
+
+  it('about a third of the painted blocks carry classical mouldings, the others a thin coping', () => {
+    let n = 0;
+    for (let i = 0; i < 600; i++) if (isMoulded(building(0, ring, { id: `w${i * 7919}` }))) n++;
+    expect(n / 600).toBeGreaterThan(0.27);
+    expect(n / 600).toBeLessThan(0.41);
+    const b = painted(false), runs = extractWalls([b], bake([b])).runs.get(0)!, p = facadeParams(b, buildingSeed(b));
+    const pc = buildingPieces({ b, p, wall: [0.5, 0.3, 0.2], parapet: 0 }, runs, [], flat);
+    expect(near(pc, (y, sz) => y > b.eave - 0.1 && y < b.eave + 0.15 && sz > 0.35)).toBe(0); // (higher up: the roof's vents)
+    expect(near(pc, (y) => Math.abs(y - (b.base + p.fh - 0.06)) < 0.02)).toBe(0);
+    expect(near(pc, (y) => y > b.eave - 0.2 && y < b.eave + 0.15)).toBeGreaterThanOrEqual(4);
+  });
+
+  it('moulded painted blocks get a projecting cornice and a string course; houses-style bare walls do not', () => {
+    const b = painted(true);
     const runs = extractWalls([b], bake([b])).runs.get(0)!;
     const p = facadeParams(b, buildingSeed(b));
     const pc = buildingPieces({ b, p, wall: [0.5, 0.3, 0.2], parapet: 0 }, runs, [], flat);
     // Corona: projects 0.38 m at the top of the wall.
-    expect(near(pc, (y, sz) => y > b.eave - 0.1 && sz > 0.35)).toBeGreaterThanOrEqual(4);
+    expect(near(pc, (y, sz) => y > b.eave - 0.1 && y < b.eave + 0.15 && sz > 0.35)).toBeGreaterThanOrEqual(4);
     // String course at the first floor line.
     expect(near(pc, (y) => Math.abs(y - (b.base + p.fh - 0.06)) < 0.02)).toBeGreaterThanOrEqual(4);
     const named = building(0, ring, { mat: MAT.granite, eave: 10 + 13, top: 23, levels: 4, name: 'Hall' });
     const pn = buildingPieces({ b: named, p: facadeParams(named, buildingSeed(named)), wall: [0.5, 0.5, 0.5], parapet: 0 }, runs, [], flat);
     expect(near(pn, (y, sz) => y > named.eave - 0.1 && sz > 0.35 && sz < 0.4)).toBe(0);
+  });
+
+  it('leaves no ends of ledges at the corners of a wall that is described whole', () => {
+    const b = painted(true), runs = extractWalls([b], bake([b])).runs.get(0)!, p = facadeParams(b, buildingSeed(b));
+    const r = runs[0], own = new Map([[r, [{ u0: r.u0, u1: r.u1, top: 600 }]]]);
+    const one = (holes?: typeof own) => buildingPieces({ b, p, wall: [0.5, 0.3, 0.2], parapet: 0 }, [r], [], flat, holes);
+    const ledges = (pc: ReturnType<typeof buildingPieces>) => near(pc, (y, sz) => (y > b.eave - 0.1 && y < b.eave + 0.15 && sz > 0.35) || Math.abs(y - (b.base + p.fh - 0.06)) < 0.02);
+    expect(ledges(one())).toBeGreaterThan(0);
+    expect(ledges(one(own))).toBe(0);
   });
 
   it('unnamed brick blocks of three floors and up get a fire escape, named ones do not', () => {

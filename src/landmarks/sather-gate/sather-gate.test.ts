@@ -33,8 +33,8 @@ describe.skipIf(!hasRealData)('Sather Gate on the shipped data', async () => {
     process.stderr.write(`sather-gate: ${st.tris} triangles, ${st.calls} draw calls, ${built.lamps.length} lamps\n`);
   });
 
-  it('four solid granite piers on the ground, about 5.1 m tall', () => {
-    const piers = built.colliders.filter((x) => x.kind === 'box' && x.walkableTop && x.half[0] > 0.8 && x.half[1] > 2);
+  it('four solid granite piers on the ground, about 5.2 m tall', () => {
+    const piers = built.colliders.filter((x) => x.kind === 'box' && x.walkableTop && x.half[0] > 0.55 && x.half[1] > 2);
     expect(piers.length).toBe(4);
     for (const p of piers) {
       if (p.kind !== 'box') continue;
@@ -72,6 +72,17 @@ describe.skipIf(!hasRealData)('Sather Gate on the shipped data', async () => {
       const h = standHeight(built, wx(0, z), wz(0, z), prev + 0.45);
       expect(Math.abs(h - prev)).toBeLessThanOrEqual(0.41);
       prev = h;
+    }
+  });
+
+  it('the side gates lead onto the bridge without a step or a hole', () => {
+    for (const sx of [-1, 1]) {
+      let prev = standHeight(built, wx(sx * 6.9, 2), wz(sx * 6.9, 2), 100);
+      for (let z = 2; z >= -5; z -= 0.1) {
+        const x = sx * (6.9 - Math.max(0, -z - 0.8) * 0.5), h = standHeight(built, wx(x, z), wz(x, z), prev + 0.45);
+        expect(Math.abs(h - prev)).toBeLessThanOrEqual(0.3);
+        prev = h;
+      }
     }
   });
 

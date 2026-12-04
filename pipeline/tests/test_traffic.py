@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 import pytest
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 
 from bake import config, roads, transit, walk
 from bake.geo import Frame
@@ -237,6 +237,17 @@ def test_footway_over_a_road_becomes_a_crossing_joined_to_both_sidewalks():
     e = out["edges"].reshape(-1, 2)
     cross = e[out["kind"] == walk.CROSSING]
     assert any(math.dist(xy[a], (5, 0)) < 0.05 or math.dist(xy[b], (5, 0)) < 0.05 for a, b in cross)
+    assert c["paint"] == "none"  # a footway that crosses, and no crossing on the map
+
+
+def test_what_is_painted_at_a_crossing_comes_from_the_map():
+    assert roads.paint_of(None) == roads.paint_of({"crossing": "unmarked"}) == roads.paint_of({"crossing": "marked", "crossing:markings": "no"}) == "none"
+    assert roads.paint_of({"crossing": "marked"}) == roads.paint_of({"crossing": "marked", "crossing:markings": "yes"}) == ""
+    assert [roads.paint_of({"crossing:markings": m}) for m in ("zebra", "lines", "ladder", "ladder:skewed", "zebra:double")] == ["bars", "lines", "ladder", "ladder", "bars"]
+    assert {roads.paint_of({"crossing:markings": m}) for m in ("zebra", "surface", "lines")} <= set(roads.PAINT)
+    nodes = {1: (-200, 0), 2: (0, 0, {"highway": "crossing", "crossing": "marked", "crossing:markings": "zebra"}), 3: (200, 0)}
+    g = roads.build_graph(mk_osm(nodes, [(1, [1, 2, 3], {**RES, "name": "D Street"})]), BOX)
+    assert [c["paint"] for c in g.crossings] == ["bars"]
 
 
 # ------------------------------------------------------------------ real data
@@ -248,7 +259,8 @@ def real(osm, frame, survey):
         pytest.skip("no build output yet")
     from bake.features import campus_area
     from bake.grids import core_bounds
-    from bake.traffic import bake_traffic
+    from bake import changes
+    from bake.traffic import bake_traffic, blocks, newer_obstacles
 
     w = json.loads(path.read_text())
     grid, dtm = survey["grid"], survey["dtm"]
@@ -259,12 +271,16 @@ def real(osm, frame, survey):
 
     blds = []
     for b in w["buildings"]:
-        tags = osm.ways.get(int(b["id"][1:]), ([], {}))[1] if b["id"][0] == "w" else osm.rels.get(int(b["id"][1:]), ([], {}))[1]
+        # buildings OSM does not have carry their name in pipeline/changes.json as id
+        n = int(b["id"][1:]) if b["id"][1:].isdigit() else 0
+        tags = (osm.ways if b["id"][0] == "w" else osm.rels).get(n, ([], {}))[1]
+        # flags and foot of each zone, as world.zone_json writes them
         blds.append({"index": b["index"], "poly": Polygon(b["footprint"]), "name": b.get("name"),
-                     "blocks": tags.get("building") not in ("bridge", "roof", "canopy")})
+                     "blocks": blocks(tags, [bool(z[3] & 2) or z[4] is not None for z in b.get("zones", [])])})
     bounds = core_bounds(frame)
     tr, det, rep = bake_traffic(osm, bounds, blds, height, campus=campus_area(osm), log=lambda m: None)
-    return {"traffic": tr, "details": det, "report": rep, "buildings": blds, "bounds": bounds}
+    # (the bake itself lets people under the covered bridges of changes.json)
+    return {"traffic": tr, "details": det, "report": rep, "buildings": newer_obstacles(changes.load(frame), blds)[0], "bounds": bounds}
 
 
 def _length_by_direction(tr, name):
@@ -305,6 +321,26 @@ def test_real_road_graph_counts_and_control(real):
     for e in tr["edges"]:
         a, b = tr["nodes"][e["a"]], tr["nodes"][e["b"]]
         assert math.dist(e["points"][0], (a["x"], a["z"])) < 0.01 and math.dist(e["points"][-1], (b["x"], b["z"])) < 0.01
+
+
+def test_hours_count_departures():
+    from bake.timetable import hours
+
+    h = hours((6.75, 10.75, 20), (19.75, 25.75, 30))
+    assert h[6:11] == [1, 3, 3, 3, 3] and h[19:] == [1, 2, 2, 2, 2] and h[:3] == [2, 2, 0] and sum(h) == 13 + 13
+
+
+def test_real_bus_lines_run_as_often_as_the_timetable_says(real):
+    """Buses an hour per line and direction, as AC Transit and Bear Transit publish them."""
+    lines = {}
+    for r in real["traffic"]["busRoutes"]:
+        assert len(r["trips"]) == 24, r["ref"]
+        lines.setdefault(r["ref"], []).append(r["trips"])
+    assert [t[13] for t in lines["51B"]] == [5, 5] and [t[13] for t in lines["18"]] == [4, 4] and [t[13] for t in lines["7"]] == [1, 1]
+    assert all(t[13] == 0 for ref in ("800", "851", "N", "S", "C", "FS") for t in lines[ref])  # nights and peaks only
+    assert all(t[3] == 0 for ref in ("51B", "18", "P", "H") for t in lines[ref]) and all(t[3] > 0 for t in lines["800"])
+    # the two ways of a line differ: no direction has taken both tables
+    assert sorted(t[6] for t in lines["52"]) == [3, 4] and sorted(t[23] for t in lines["F"]) == [2, 2]
 
 
 def test_real_bus_routes_are_continuous_and_stops_ordered(real):
@@ -369,9 +405,27 @@ def test_real_walking_edges_stay_out_of_buildings(real):
     assert len(hits[0]) == 0
 
 
-def test_real_streets_have_a_walking_line_along_both_kerbs(real):
+def test_walkers_go_round_building_sites_and_under_bridges():
+    from types import SimpleNamespace as NS
+
+    from bake.traffic import newer_obstacles
+
+    link, hall, works = box(0, 0, 4, 20), box(10, 0, 20, 20), box(30, 0, 60, 30)
+    news = [NS(site=None, parts=[NS(poly=link, lo=4.0, open=False)], footprint=link, on_ground=Polygon()),
+            NS(site=None, parts=[NS(poly=hall, lo=0.0, open=False)], footprint=hall, on_ground=hall),
+            NS(site=NS(poly=works, fence="screened"), parts=[], footprint=Polygon(), on_ground=Polygon())]
+    blds, closed = newer_obstacles(news, [{"index": i, "poly": p, "name": None, "blocks": True} for i, p in enumerate((link, hall))])
+    assert [b["blocks"] for b in blds] == [False, True]
+    assert closed == [works, hall]
+
+
+def test_real_streets_have_a_walking_line_along_both_kerbs(real, frame):
     """Residential blocks have a sidewalk (generated or mapped) along each kerb, or, where OSM says there is
-    none, a walking line along the edge of the road."""
+    none, a walking line along the edge of the road. Not beside a building site: its fence takes the sidewalk. And not on the
+    median, the side of a divided street's other carriageway."""
+    from bake import changes
+
+    sites = [c.site.poly for c in changes.load(frame) if c.site is not None and c.site.fence]
     tr = real["traffic"]
     xyz = tr["ped"]["nodes"].reshape(-1, 3)
     import shapely
@@ -381,6 +435,22 @@ def test_real_streets_have_a_walking_line_along_both_kerbs(real):
     tree = shapely.STRtree([LineString([xyz[a][[0, 2]], xyz[b][[0, 2]]]) for a, b in side])
     minx, maxx, minz, maxz = real["bounds"]
     both = checked = 0
+    oneway = [(o["name"], LineString(o["points"] if o["lanesAB"] else o["points"][::-1])) for o in tr["edges"] if (o["lanesAB"] == 0) != (o["lanesBA"] == 0)]
+
+    def median(e, c, n, along):
+        """Whether the other carriageway of this street, which runs the other way, lies on the side n of the point c."""
+        if e["name"] is None or (e["lanesAB"] == 0) == (e["lanesBA"] == 0):
+            return False
+        flow = np.array(along) * (1 if e["lanesAB"] else -1)
+        for name, ln in oneway:
+            s = ln.project(c)
+            q, u = ln.interpolate(s), ln.interpolate(min(s + 2, ln.length))
+            v = ln.interpolate(max(s - 2, 0))
+            if name == e["name"] and 3 < q.distance(c) < 26 and (q.x - c.x) * n[0] + (q.y - c.y) * n[1] > 0.8 * q.distance(c) \
+                    and (u.x - v.x) * flow[0] + (u.y - v.y) * flow[1] < 0:
+                return True
+        return False
+
     for e in tr["edges"]:
         if e["kind"] != "road" or LineString(e["points"]).length < 80:
             continue
@@ -395,7 +465,8 @@ def test_real_streets_have_a_walking_line_along_both_kerbs(real):
         found = []
         for s in (1, -1):
             p = (c.x + s * nx * (e["width"] / 2 + 2), c.y + s * nz * (e["width"] / 2 + 2))
-            found.append(len(tree.query(Point(p).buffer(6.0), predicate="intersects")) > 0)
+            found.append(len(tree.query(Point(p).buffer(6.0), predicate="intersects")) > 0
+                         or any(q.distance(Point(p)) < 4.0 for q in sites) or median(e, c, (s * nx, s * nz), (dx / n, dz / n)))
         checked += 1
         both += all(found)
     assert checked > 100 and both / checked > 0.9

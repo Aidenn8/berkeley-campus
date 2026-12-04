@@ -101,9 +101,7 @@ export function createLampMap(rect: Rect, metresPerPixel = 1.25, heightAt: (x: n
   range: [number, number] = [0, 512]): LampMap {
   const w = Math.max(4, Math.round((rect.maxX - rect.minX) / metresPerPixel));
   const h = Math.max(4, Math.round((rect.maxZ - rect.minZ) / metresPerPixel));
-  const acc = new Float32Array(w * h);
-  const yw = new Float32Array(w * h);
-  const bytes = new Uint8Array(w * h * 2);
+  const lamps: { x: number; z: number; strength?: number; radius?: number }[] = [], bytes = new Uint8Array(w * h * 2);
   const texture = new THREE.DataTexture(bytes, w, h, THREE.RGFormat, THREE.UnsignedByteType);
   texture.flipY = false;
   texture.unpackAlignment = 1;
@@ -112,30 +110,37 @@ export function createLampMap(rect: Rect, metresPerPixel = 1.25, heightAt: (x: n
   texture.generateMipmaps = true;
   texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.name = 'lamp pools';
-  const soft = new Float32Array(w * h), softY = new Float32Array(w * h);
   // Row 0 of the buffer is the north edge; the shaders use v = 1 - (z - z0) / depth, so flip rows on upload.
-  const upload = () => {
+  // The float maps (13 MB each) only live while it is drawn; without lamps it is all zero, as it starts out.
+  const draw = () => {
+    const acc = new Float32Array(w * h), yw = new Float32Array(w * h), soft = new Float32Array(w * h), softY = new Float32Array(w * h);
+    splatLamps(acc, w, h, rect, lamps, { yw, ys: lamps.map((p) => heightAt(p.x, p.z)) });
     softenPools(acc, soft, w, h, POOL_SOFTEN_PX);
     softenPools(yw, softY, w, h, POOL_SOFTEN_PX);
     for (let j = 0; j < h; j++) {
       const src = j * w, dst = (h - 1 - j) * w;
       for (let i = 0; i < w; i++) {
         const v = soft[src + i];
+        if (v === 0) continue;
         bytes[(dst + i) * 2] = Math.round(255 * encodePool(v));
         const y = v > 1e-6 ? softY[src + i] / v : range[0];
         bytes[(dst + i) * 2 + 1] = Math.round(255 * Math.min(1, Math.max(0, (y - range[0]) / (range[1] - range[0]))));
       }
     }
-    texture.needsUpdate = true;
   };
-  upload();
+  // Drawn when three reads the pixels to upload them: once for all the lamps added while the world is built.
+  const image = texture.source.data;
+  let stale = false;
+  Object.defineProperty(texture.source, 'data', { get: () => { if (stale) { stale = false; draw(); } return image; } });
+  texture.needsUpdate = true;
   return {
     texture,
     rect: new THREE.Vector4(rect.minX, rect.minZ, rect.maxX - rect.minX, rect.maxZ - rect.minZ),
     range: new THREE.Vector2(range[0], range[1]),
     add(points) {
-      splatLamps(acc, w, h, rect, points, { yw, ys: points.map((p) => heightAt(p.x, p.z)) });
-      upload();
+      if (!points.length) return;
+      lamps.push(...points);
+      stale = texture.needsUpdate = true;
     },
     dispose() { texture.dispose(); },
   };

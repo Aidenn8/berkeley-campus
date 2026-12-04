@@ -1,6 +1,6 @@
 /**
  * The Campanile Esplanade around the tower: the granite balustrade along the raised terrace's west edge,
- * the granite steps down to Campanile Way between their cheek walls, and the low walls at the east corners.
+ * the brick steps down to Campanile Way between their cheek walls, and the low walls at the east corners.
  * Lines are the OSM barrier=wall ways 235955411/413/414/415/416/418 and the steps way (world metres, same
  * projection as the baked world); heights come from the lidar ground at build time.
  */
@@ -15,7 +15,14 @@ export const ESPLANADE = {
   edges: [
     [[-17.97, 1.35], [-21.98, -11.43], [-17.11, -12.96]],
     [[-15.74, 8.75], [-12.07, 21.8], [-6.9, 20.36]],
+    // west edge of the plaza across South Hall Road, either side of its steps (lidar; Commons "UC-Berkeley-001-campanile-way-view-west", 2015)
+    [[-69.16, 11.76], [-70.6, 6.98]],
+    [[-64.05, 28.6], [-62.6, 33.39]],
   ] as P[][],
+  /** Brick steps at the west edge of that plaza: the middle of the top and of the bottom, and their width. */
+  plazaSteps: { top: [-65.27, 19.78] as P, bottom: [-67.18, 20.36] as P, width: 17.4 },
+  /** Brick steps up to the lawns north of the tower from the path on their west side (Openverse 41330fdf, looking down from the tower; lidar). */
+  lawnSteps: { top: [-26.95, -39.7] as P, bottom: [-33.15, -37.7] as P, width: 6, walls: true },
   /** Steps way, top (by the tower) to bottom (Campanile Way). */
   steps: { top: [-11.4, 3.0] as P, bottom: [-22.3, 6.5] as P },
   /** Cheek walls either side of the steps. */
@@ -152,12 +159,11 @@ export function buildEsplanade(stone: MeshBuilder, brick: MeshBuilder, env: Espl
     prev = y;
     surface.push(y);
     const tone = 0.9 + hash(k, 17) * 0.18;
-    // Granite steps: risers well in shade, treads light, a pale worn nosing on each edge, so the flight reads as
-    // steps from across the Glade (red treads read as a carpet).
-    // (vertex colours tint the granite material)
-    brick.color(0xe4e0d8, 0.6 * tone); // risers in shade
-    obox(brick, env, st, s0, s1, ground0, y, tLo, tHi, k > 0 ? 'ns' : '', () => brick.color(0xf2efe9, tone));
-    brick.color(0xffffff, 1);
+    // Brick steps (Commons "Berkeley (52812220937)", 2023): risers well in shade, a worn, paler nosing on each edge, so that the
+    // flight reads as steps from across the street.
+    brick.color(0x8a4f42, 0.7 * tone); // risers in shade
+    obox(brick, env, st, s0, s1, ground0, y, tLo, tHi, k > 0 ? 'ns' : '', () => brick.color(0xb06e5f, tone));
+    brick.color(0xc98f80, 1);
     obox(brick, env, st, s1 - 0.06, s1 + 0.02, y - 0.04, y + 0.01, tLo, tHi, 'pt nt');
     cols.push(boxCollider(st, s0, s1, ground0, y, tLo, tHi, { climbable: false, walkableTop: true }));
   }
@@ -180,6 +186,38 @@ export function buildEsplanade(stone: MeshBuilder, brick: MeshBuilder, env: Espl
       stone.color(env.stone, 1.03);
       obox(stone, env, f, s0 - 0.01, s1 + 0.01, top - 0.12, top, -0.3, 0.3);
       cols.push(boxCollider(f, s0, s1, bottom, top, -0.3, 0.3, { climbable: true, walkableTop: true }));
+    }
+  }
+
+  // ---- steps at the west edge of the plaza, and up to the lawns
+  for (const p of [ESPLANADE.plazaSteps, ESPLANADE.lawnSteps]) {
+    const f = frame(p.top, p.bottom), w = p.width / 2;
+    const hi = g(...f.at(-1.2, 0)), lo = g(...f.at(f.L + 1.0, 0)), n = Math.max(3, Math.round((hi - lo) / 0.15));
+    const tops: number[] = [];
+    for (let k = 0; k < n; k++) {
+      const s0 = (f.L * k) / n, s1 = (f.L * (k + 1)) / n, tone = 0.95 + hash(k, 41) * 0.1;
+      // clear of the lidar ramp beneath, as long as each step still goes down
+      const ramp = Math.max(...[-0.8, 0, 0.8].flatMap((t) => [s0, s1].map((s) => g(...f.at(s, t * w))))) + 0.02;
+      const y = Math.min(Math.max(hi + 0.02 - ((hi - lo) * k) / n, ramp), (tops[k - 1] ?? Infinity) - (k ? 0.04 : 0));
+      tops.push(y);
+      brick.color(0x8a4a3c, 0.85);
+      obox(brick, env, f, s0, s1, lo - 0.4, y, -w, w, k > 0 ? 'ns' : '', () => brick.color(0xa3604e, tone));
+      cols.push(boxCollider(f, s0, s1, lo - 0.4, y, -w, w, { climbable: false, walkableTop: true }));
+    }
+    if (!('walls' in p)) continue;
+    // low white walls up both sides, from a block at the top
+    for (const e of [-1, 1]) {
+      const t = (d: number): [number, number] => (e < 0 ? [-w - d, -w + 0.02] : [w - 0.02, w + d]);
+      stone.color(env.stone, 1);
+      obox(stone, env, f, -0.5, 0.7, hi - 0.6, hi + 0.75, ...t(0.75));
+      const pieces = Math.ceil(n / 2);
+      for (let k = 0; k < pieces; k++) {
+        const s0 = Math.max(0.7, (f.L * k) / pieces), s1 = (f.L * (k + 1)) / pieces + (k === pieces - 1 ? 0.3 : 0);
+        const top = Math.max(tops[k * 2], g(...f.at((s0 + s1) / 2, e * (w + 0.6)))) + 0.3;
+        obox(stone, env, f, s0, s1, lo - 0.5, top, ...t(0.42));
+        cols.push(boxCollider(f, s0, s1, lo - 0.5, top, ...t(0.42), { climbable: true, walkableTop: true }));
+      }
+      cols.push(boxCollider(f, -0.5, 0.7, hi - 0.6, hi + 0.75, ...t(0.75), { climbable: true, walkableTop: true }));
     }
   }
 

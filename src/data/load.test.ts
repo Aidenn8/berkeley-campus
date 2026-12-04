@@ -115,6 +115,21 @@ describe('decodeWorld on the tiny fixture', async () => {
     }
   });
 
+  it('reads the understorey map when the trees pack has one, and does without', async () => {
+    expect(w.trees.under).toBeUndefined();
+    const t = JSON.parse(JSON.stringify(json)) as WorldFile;
+    const packs: Record<string, ArrayBuffer> = {};
+    for (const [name, p] of Object.entries(t.packs)) packs[name] = await gunzip(ab(file(p.file)));
+    const old = new Uint8Array(packs[t.trees.pack]), more = new Uint8Array(old.length + 6);
+    more.set(old);
+    more.set([0, 12, 0, 30, 5, 0], old.length);
+    packs[t.trees.pack] = more.buffer;
+    t.packs[t.trees.pack].arrays.under = { type: 'u8', offset: old.length, length: 6 };
+    t.trees.under = { x0: -2, z0: 4, cell: 2, nx: 3, nz: 2 };
+    const u = decodeWorld(t, packs, 'https://example.org/').trees.under!;
+    expect({ ...u, height: Array.from(u.height) }).toEqual({ x0: -2, z0: 4, cell: 2, nx: 3, nz: 2, height: [0, 12, 0, 30, 5, 0] });
+  });
+
   it('building table, trees, vectors and places come through', () => {
     expect(w.buildings.map((b) => b.name)).toEqual(['Flat Hall', 'Hip Hall']);
     expect(w.buildings[1].roof).toBe(1);
@@ -164,7 +179,7 @@ describe('decodeWorld on the tiny fixture', async () => {
     });
     t.crossings.forEach((c, i) => {
       const x = e.crossings[i];
-      expect([c.edge, c.signal]).toEqual([x.edge, x.signal]);
+      expect([c.edge, c.signal, c.paint]).toEqual([x.edge, x.signal, x.paint]);
       expect(Math.abs(c.x - x.x) + Math.abs(c.z - x.z)).toBeLessThan(0.1);
       expect(c.t).toBeCloseTo(x.t, 4);
       expect(c.width).toBeCloseTo(x.width, 1);
@@ -292,11 +307,12 @@ describe.skipIf(!hasReal)('the shipped world (public/data)', async () => {
         const cx = (s.position[a * 3] + s.position[b * 3] + s.position[c * 3]) / 3 + s.normal[a * 3];
         const cz = (s.position[a * 3 + 2] + s.position[b * 3 + 2] + s.position[c * 3 + 2]) / 3 + s.normal[a * 3 + 2];
         walls++;
-        const inside = inRing(bl.footprint, cx, cz) && !bl.holes.some((h) => inRing(h, cx, cz));
+        const own = bl.zones?.[s.zone?.[a] ?? 0]; // a wing's walls can face over a lower wing of the same building
+        const inside = inRing(own?.ring ?? bl.footprint, cx, cz) && !(own?.holes ?? bl.holes).some((h) => inRing(h, cx, cz));
         if (!inside) outside++;
       }
     }
-    // a point 1 m in front of a wall is outside its footprint (pitched roofs on very busy outlines use a
+    // a point 1 m in front of a wall is outside its footprint (its zone's, when it has zones; pitched roofs on very busy outlines use a
     // slightly simplified outline, so allow a small share of misses)
     expect(outside / walls).toBeGreaterThan(0.97);
   });

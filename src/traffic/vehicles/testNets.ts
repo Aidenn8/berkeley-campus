@@ -52,3 +52,19 @@ export function dividedTraffic(arm = 200): Traffic {
     ped: { nodes: new Float32Array(0), edges: new Uint32Array(0), kind: new Uint8Array(0) }, entrances: [],
   };
 }
+
+/** A one-way road of three lanes going north that forks: two lanes bear left, one bears right. */
+export function forkTraffic(arm = 200): Traffic {
+  const d = arm * 0.3;
+  const nodes: RoadNode[] = [
+    { x: 0, z: 0, y: 0, control: 'none' }, { x: 0, z: arm, y: 0, control: 'none' },
+    { x: -d, z: -arm, y: 0, control: 'none' }, { x: d, z: -arm, y: 0, control: 'none' },
+  ];
+  const road = (a: number, b: number, lanesAB: number): RoadEdge => ({
+    a, b, points: [[nodes[a].x, nodes[a].z], [nodes[b].x, nodes[b].z]], lanesAB, lanesBA: 0, speed: 11, kind: 'major', width: lanesAB * 3.4, parkingAB: false, parkingBA: false,
+  });
+  return {
+    nodes, edges: [road(1, 0, 3), road(0, 2, 2), road(0, 3, 1)], crossings: [], busStops: [], busRoutes: [],
+    ped: { nodes: new Float32Array(0), edges: new Uint32Array(0), kind: new Uint8Array(0) }, entrances: [],
+  };
+}

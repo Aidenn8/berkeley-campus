@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import type { World } from '../data/types';
 import type { Engine } from '../engine/types';
+import { stairWays, trunksOff } from '../world/trunks';
 import type { Landmark, LandmarkCtx, SharedMaterials } from './types';
 
 const modules = import.meta.glob<{ default: Landmark }>('./*/index.ts', { eager: true });
@@ -39,11 +40,43 @@ export function markReplaced(world: World, list: Landmark[] = LANDMARKS): Map<st
   }
   for (const [id, keys] of missing) console.warn(`landmark ${id}: no building matches ${keys.join(', ')}`);
   clearTrees(world, list.flatMap((l) => l.clearTrees ?? []));
+  trunksOff(world, [...stairWays(world.paths), ...list.flatMap((l) => l.decks ?? [])]);
   clearProps(world, list.flatMap((l) => l.clearProps ?? []));
+  clearShops(world, new Set(list.filter((l) => l.clearShops).map((l) => l.id)));
+  digPits(world, list.flatMap((l) => l.pits ?? []));
   return missing;
 }
 
-type Circle = { x: number; z: number; r: number };
+/** Lowers World.heightAt to the floor of the landmarks' stairwells. The drawn terrain stays as it is. */
+export function digPits(world: World, pits: NonNullable<Landmark['pits']>): void {
+  if (!pits.length) return;
+  const ground = world.heightAt.bind(world), span = (ring: [number, number][], i: 0 | 1) => [Math.min(...ring.map((p) => p[i])), Math.max(...ring.map((p) => p[i]))];
+  const list = pits.map((p) => ({ ...p, x: span(p.ring, 0), z: span(p.ring, 1) }));
+  world.heightAt = (x, z) => {
+    for (const p of list) {
+      if (x < p.x[0] || x > p.x[1] || z < p.z[0] || z > p.z[1]) continue;
+      let inside = false;
+      for (let i = 0, j = p.ring.length - 1; i < p.ring.length; j = i++) {
+        const [ax, az] = p.ring[i], [bx, bz] = p.ring[j];
+        if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+      }
+      if (inside) return p.height(x, z);
+    }
+    return ground(x, z);
+  };
+}
+
+/** Drops the shop fronts, and the businesses in them, of buildings replaced by the given landmarks. Returns how many fronts went. */
+export function clearShops(world: World, ids: ReadonlySet<string>): number {
+  if (!world.shops || !ids.size) return 0;
+  const { fronts, list, facades } = world.shops, at = new Map<number, number>();
+  const replaced = (b: number) => ids.has(world.buildings[b]?.landmark ?? '');
+  const kept = fronts.filter((f, i) => { const gone = replaced(f.building); if (!gone) at.set(i, at.size); return !gone; });
+  world.shops = { ...world.shops, ...(facades ? { facades: facades.filter((f) => !replaced(f.building)) } : {}), fronts: kept, list: list.filter((s) => at.has(s.front)).map((s) => ({ ...s, front: at.get(s.front)! })) };
+  return fronts.length - kept.length;
+}
+
+type Circle = { x: number; z: number; r: number; art?: boolean };
 const inAny = (cs: Circle[], x: number, z: number) => cs.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 <= c.r * c.r);
 
 /** Removes lamps, benches, bike racks and fountains whose position lies inside any circle. Returns how many went. */
@@ -57,6 +90,8 @@ export function clearProps(world: World, circles: Circle[]): number {
     bikeRacks: p.bikeRacks.filter((b) => !inAny(circles, b.x, b.z)),
     fountains: p.fountains.filter((f) => !inAny(circles, f.x, f.z)),
   };
+  const art = circles.filter((c) => c.art);
+  if (art.length && world.details) world.details = { ...world.details, artwork: world.details.artwork.filter((a) => !inAny(art, a.x, a.z)), signs: world.details.signs.filter((s) => s.kind !== 'info' || !inAny(art, s.x, s.z)) };
   const q = world.points;
   return before - (q.lamps.length + q.benches.length + q.bikeRacks.length + q.fountains.length);
 }
@@ -78,7 +113,7 @@ export function clearTrees(world: World, circles: { x: number; z: number; r: num
   const removed = t.count - w;
   world.trees = {
     count: w, x: t.x.subarray(0, w), z: t.z.subarray(0, w), y: t.y.subarray(0, w),
-    height: t.height.subarray(0, w), radius: t.radius.subarray(0, w), species: t.species.subarray(0, w),
+    height: t.height.subarray(0, w), radius: t.radius.subarray(0, w), species: t.species.subarray(0, w), ...(t.under ? { under: t.under } : {}),
   };
   return removed;
 }
@@ -140,7 +175,7 @@ export async function buildLandmarks(
       const obj = await lm.build(ctx);
       obj.name ||= lm.id;
       obj.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; }
+        if ((o as THREE.Mesh).isMesh) { o.castShadow = o.userData.castShadow !== false; o.receiveShadow = true; }
       });
       group.add(obj);
       built.push(lm.id);

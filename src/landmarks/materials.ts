@@ -28,7 +28,9 @@ type Detail = 'stone' | 'tile' | 'brick' | 'glass' | 'grass' | 'paving' | 'none'
  * local u axis is (cos, -sin)), concrete slab size (m), and an optional circle (centre x, z, radius) laid as
  * rings and radial cuts instead of a square grid.
  */
-export interface PaveLayout { bearing: number; slab?: number; circle?: [number, number, number] }
+export interface PaveLayout { bearing: number; slab?: number; circle?: [number, number, number]; /** Width of the rings in the circle (m), 1.4 if not given. */ ring?: number; /** Washed aggregate: small stones show in the concrete, and no joints. */ pebbles?: boolean }
+/** Slab size as the shader takes it: negative for washed aggregate. */
+export const paveSlab = (p?: PaveLayout) => (p?.slab ?? 1.5) * (p?.pebbles ? -1 : 1);
 
 const VERT_PARS = /* glsl */ `
 varying vec3 vLmPos;
@@ -90,14 +92,26 @@ const DETAIL: Record<Exclude<Detail, 'none'>, string> = {
     diffuseColor.rgb *= 0.9 + 0.12 * wFbm3(vLmPos.xz * 0.15);
   `,
   brick: /* glsl */ `
-    // Coursing fades out while a course still spans 3+ pixels: finer, it beats against the pixel grid (moire).
-    float fy = max(fwidth(vLmPos.y / 0.077), length(fwidth(vLmPos.xz)) / 0.077);
-    float course = abs(fract(vLmPos.y / 0.077) - 0.5);
-    diffuseColor.rgb *= 1.0 - 0.13 * (1.0 - smoothstep(0.34, 0.47, course)) * (1.0 - smoothstep(0.28, 0.45, fy));
-    diffuseColor.rgb *= 0.92 + 0.14 * wFbm3(vLmPos.xz * 0.3 + vLmPos.y * 0.2);
+    // Running bond. Coursing fades out while a course still spans 3+ pixels: finer, it beats against the pixel grid (moire).
+    vec3 bn = normalize(vLmNormal);
+    float wall = step(abs(bn.y), 0.6);
+    float along = mix(vLmPos.x, dot(vLmPos.xz, normalize(vec2(-bn.z, bn.x) + 1e-5)), wall);
+    float row = mix(vLmPos.z, vLmPos.y, wall) / 0.077;
+    float fy = max(fwidth(row), length(fwidth(vLmPos.xz)) / 0.077);
+    float near = 1.0 - smoothstep(0.28, 0.45, fy);
+    float unit = along / 0.225 + 0.5 * mod(floor(row), 2.0);
+    float joint = max(smoothstep(0.34, 0.47, abs(fract(row) - 0.5)), smoothstep(0.43, 0.48, abs(fract(unit) - 0.5)));
+    diffuseColor.rgb *= 1.0 - 0.16 * joint * near;
+    // Single bricks fired darker or lighter, then soft batches that stay when the bricks are too small to see.
+    diffuseColor.rgb *= mix(1.0, 0.8 + 0.4 * wHash12(vec2(floor(row), floor(unit))), 1.0 - smoothstep(0.4, 0.8, fy));
+    diffuseColor.rgb *= 0.86 + 0.28 * wNoise(vec2(along * 1.5, row * 0.16));
+    // Soot and damp drawn down the wall.
+    diffuseColor.rgb *= 1.0 - 0.2 * smoothstep(0.55, 0.9, wNoise(vec2(along * 0.8 + 7.3, row * 0.012)));
+    diffuseColor.rgb *= 0.9 + 0.14 * wFbm3(vLmPos.xz * 0.3 + vLmPos.y * 0.2);
   `,
   glass: /* glsl */ `
-    vec3 cellId = floor(vLmPos / vec3(2.4, 3.6, 2.4));
+    // Kit buildings number their windows (aPane), so a window is lit or dark as a whole; others go by world cell.
+    vec3 cellId = vPane > 0.5 ? vec3(floor(vPane + 0.5), 3.0, 7.0) : floor(vLmPos / vec3(2.4, 3.6, 2.4));
     float h = wHash13(cellId + 0.37);
     lmGlass = smoothstep(h - 0.02, h + 0.02, uLmLit) * (0.7 + 0.6 * wHash13(cellId + 9.1));
   `,
@@ -135,13 +149,13 @@ const DETAIL: Record<Exclude<Detail, 'none'>, string> = {
       diffuseColor.rgb *= 0.94 + 0.12 * mix(0.5, wNoise(pl * 1.9 + 4.0), 1.0 - smoothstep(0.05, 0.15, px));
     } else {
       // Concrete: slabs with saw-cut joints (square grid, or rings and radial cuts in a circle).
-      float slab = uPaveSlab;
+      float slab = abs(uPaveSlab);
       float e;
       vec2 sid;
       vec2 rc = pw - uPaveCircle.xy;
       float r = length(rc);
       if (uPaveCircle.w > 0.0 && r < uPaveCircle.z) {
-        float ring = 1.4;
+        float ring = uPaveCircle.w;
         float ri = floor(r / ring);
         float n = max(4.0, floor(6.2831853 * (ri + 0.5) * ring / slab));
         float a = (atan(rc.y, rc.x) / 6.2831853 + 0.5) * n;
@@ -156,6 +170,7 @@ const DETAIL: Record<Exclude<Detail, 'none'>, string> = {
         sid = floor(sq);
       }
       float jf = 1.0 - smoothstep(0.03, 0.09, px);
+      if (uPaveSlab < 0.0) { e = 9.0; sid = vec2(0.0); }
       float joint = (1.0 - smoothstep(0.006, 0.006 + px * 1.3, e)) * jf;
       float edgeDirt = (1.0 - smoothstep(0.0, 0.12, e)) * 0.08 * jf;
       float sh = wHash12(sid + 3.7);
@@ -165,6 +180,22 @@ const DETAIL: Record<Exclude<Detail, 'none'>, string> = {
       cc *= (0.86 + 0.26 * big) * (1.0 - 0.16 * stain);
       float grain = wNoise(pw * 23.0) * 0.6 + wNoise(pw * 57.0) * 0.4;
       cc *= 1.0 + (grain - 0.5) * 0.12 * near;
+      if (uPaveSlab < 0.0) {
+        // Rounded stones of 1 to 2 cm standing out of darker mortar, some pale, some dark; they melt into a fine mottle.
+        // Two layers turned against each other, their rows wandering, so that no grid shows.
+        vec2 wander = vec2(wNoise(pw * 11.0 + 3.0), wNoise(pw * 11.0 + 47.0)) * 0.045;
+        float pa = px / 0.022, tone = 0.0, stone = 0.0;
+        for (int k = 0; k < 2; k++) {
+          float an = 0.47 + 1.13 * float(k);
+          vec2 pg = (mat2(cos(an), sin(an), -sin(an), cos(an)) * pw + wander) / 0.022 + float(k) * 17.3, pi = floor(pg);
+          vec2 ph = vec2(wHash12(pi + 3.1), wHash12(pi + 19.7));
+          float r = 0.2 + 0.2 * wHash12(pi + 67.0);
+          float st = (1.0 - smoothstep(r - pa * 0.6, r + 0.08 + pa * 0.6, length(fract(pg) - 0.5 - (ph - 0.5) * 0.55))) * step(0.18, ph.x);
+          tone = mix(tone, wHash12(pi + 41.0), st); stone = max(stone, st);
+        }
+        cc *= mix(1.0, mix(0.72, 0.74 + 0.62 * tone * tone, stone), 1.0 - smoothstep(0.2, 0.55, pa));
+        cc *= 1.0 + (wNoise(pw * 13.0 + 2.0) * 0.6 + wNoise(pw * 31.0) * 0.4 - 0.5) * 0.3 * (1.0 - smoothstep(0.02, 0.06, px));
+      }
       vec2 gc = floor(pw / 0.35);
       float gum = step(0.985, wHash12(gc)) * (1.0 - smoothstep(0.03, 0.06, length(fract(pw / 0.35) - 0.5) * 0.35)) * near;
       cc *= 1.0 - 0.35 * gum;
@@ -232,9 +263,9 @@ function detailed(mat: THREE.MeshStandardMaterial, kind: Detail, u: { night: { v
     if (kind === 'paving') {
       const lay = (this.userData.pave ?? { bearing: 0 }) as PaveLayout;
       s.uniforms.uPaveRot = { value: new THREE.Vector2(Math.cos(lay.bearing), Math.sin(lay.bearing)) };
-      s.uniforms.uPaveSlab = { value: lay.slab ?? 1.5 };
+      s.uniforms.uPaveSlab = { value: paveSlab(lay) };
       const c = lay.circle;
-      s.uniforms.uPaveCircle = { value: c ? new THREE.Vector4(c[0], c[1], c[2], 1) : new THREE.Vector4(0, 0, 0, 0) };
+      s.uniforms.uPaveCircle = { value: c ? new THREE.Vector4(c[0], c[1], c[2], lay.ring ?? 1.4) : new THREE.Vector4(0, 0, 0, 0) };
     }
     s.uniforms.uLmNight = u.night;
     s.uniforms.uNoiseLat = { value: noiseLatticeTexture() };
@@ -242,16 +273,17 @@ function detailed(mat: THREE.MeshStandardMaterial, kind: Detail, u: { night: { v
     s.uniforms.uLmLampMap = lamps.uLampMap;
     s.uniforms.uLmLampRect = lamps.uLampRect;
     s.uniforms.uLmLampRange = lamps.uLampRange;
+    const pane = kind === 'glass';
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', `#include <common>\n${VERT_PARS}`)
-      .replace('#include <project_vertex>', VERT);
+      .replace('#include <common>', `#include <common>\n${VERT_PARS}${pane ? 'attribute float aPane;\nvarying float vPane;\n' : ''}`)
+      .replace('#include <project_vertex>', pane ? `${VERT}\nvPane = aPane;` : VERT);
     let f = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${FRAG_PARS}${kind === 'paving' ? PAVE_PARS : ''}`)
+      .replace('#include <common>', `#include <common>\n${FRAG_PARS}${kind === 'paving' ? PAVE_PARS : ''}${pane ? 'varying float vPane;\n' : ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n{${DETAIL[kind]}}`);
     f = f.replace('#include <emissivemap_fragment>', kind === 'glass' ? GLASS_EMIT : LAMP_EMIT);
     s.fragmentShader = f;
   };
-  mat.customProgramCacheKey = () => `lm4-${kind}`;
+  mat.customProgramCacheKey = () => `lm6-${kind}`;
   // three's Material.clone() drops onBeforeCompile; landmarks clone shared materials to tweak colour or turn on
   // vertex colours, and should keep the detail and night lamp light.
   return keepDetailOnClone(mat);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { indexGeometry } from './indexGeometry';
-import { treeModels, SPECIES_IDS } from './treeShapes';
+import { MODEL_IDS, treeModels } from './treeShapes';
 
 /** Every triangle as its three corners' attribute tuples (the picture the GPU draws). */
 function soup(g: THREE.BufferGeometry): string[] {
@@ -29,9 +29,9 @@ describe('indexGeometry', () => {
   });
 
   it('keeps every tree model triangle for triangle, with fewer vertices to shade', () => {
-    for (const sp of SPECIES_IDS) {
-      const m = treeModels(sp);
-      for (const g of [m.close, m.near, m.far]) {
+    for (const id of MODEL_IDS) {
+      const m = treeModels(id);
+      for (const g of [m.close, m.near]) {
         const before = soup(g);
         const n0 = g.getAttribute('position').count;
         const out = indexGeometry(g);

@@ -9,7 +9,7 @@ import { HAZE_FOG_FRAGMENT, HAZE_GLSL, NOISE_GLSL } from './glsl';
 import type { SharedUniforms } from './uniforms';
 import { GROUND_RENDER_ORDER } from './terrain';
 
-export type WaterKind = 'bay' | 'creek' | 'pond' | 'pool' | 'fountain';
+export type WaterKind = 'bay' | 'creek' | 'pond' | 'pool' | 'fountain' | 'still';
 
 const WATER_VERT_PARS = /* glsl */ `
 attribute vec2 aFlow;
@@ -125,6 +125,7 @@ const PRESETS: Record<WaterKind, { deep: number; shallow: number; scale: number;
   pond: { deep: 0x2c4a44, shallow: 0x5f7d70, scale: 0.8, amp: 0.4, opacity: 0.9, rough: 0.05 },
   pool: { deep: 0x1b7fb0, shallow: 0x67c7e0, scale: 0.6, amp: 0.25, opacity: 0.88, rough: 0.04 },
   fountain: { deep: 0x2e6270, shallow: 0x7fb0b4, scale: 0.3, amp: 0.6, opacity: 0.85, rough: 0.04 },
+  still: { deep: 0x141a18, shallow: 0x3a4541, scale: 0.6, amp: 0.05, opacity: 1, rough: 0.03 }, // dark and flat, for the old round basins
 };
 
 export function waterMaterial(shared: SharedUniforms, kind: WaterKind): THREE.MeshStandardMaterial {
@@ -164,6 +165,8 @@ export function waterMaterial(shared: SharedUniforms, kind: WaterKind): THREE.Me
       .replace('#include <metalnessmap_fragment>', WATER_ROUGH)
       .replace('#include <emissivemap_fragment>', WATER_EMIT);
     if (kind === 'bay') f = f.replace('#include <fog_fragment>', HAZE_FOG_FRAGMENT);
+    // Walls and trees round a small basin take the place of most of the sky it would mirror.
+    if (kind === 'still') f = f.replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectSpecular *= vec3(0.5, 0.49, 0.42);');
     s.fragmentShader = f;
   };
   mat.customProgramCacheKey = () => `water-${kind}`;
@@ -330,6 +333,45 @@ export function ribbonGeometry(points: readonly [number, number][], width: numbe
   return g;
 }
 
+/**
+ * Is a point on a path or road that crosses at ground level (no bridge deck above the water)? The creek runs in a pipe there.
+ * Segments are looked up by 16 m cell.
+ */
+export function creekCrossings(world: Pick<World, 'paths' | 'traffic'>): (x: number, z: number) => boolean {
+  const CELL = 16, segs: number[][] = [], cells = new Map<number, number[][]>();
+  const key = (i: number, j: number) => i * 65536 + j;
+  const add = (points: readonly (readonly number[])[], r: number) => {
+    for (let i = 0; i < points.length - 1; i++) segs.push([points[i][0], points[i][1], points[i + 1][0], points[i + 1][1], r]);
+  };
+  for (const p of world.paths) if (p.kind === 'footway' || p.kind === 'path' || p.kind === 'cycleway' || p.kind === 'steps') add(p.points, p.width / 2 + 0.4);
+  for (const e of world.traffic?.edges ?? []) add(e.points, e.width / 2 + 0.4);
+  for (const s of segs) {
+    const [ax, az, bx, bz, r] = s;
+    for (let i = Math.floor((Math.min(ax, bx) - r) / CELL); i <= Math.floor((Math.max(ax, bx) + r) / CELL); i++) {
+      for (let j = Math.floor((Math.min(az, bz) - r) / CELL); j <= Math.floor((Math.max(az, bz) + r) / CELL); j++) {
+        const at = cells.get(key(i, j));
+        if (at) at.push(s); else cells.set(key(i, j), [s]);
+      }
+    }
+  }
+  return (x, z) => {
+    for (const [ax, az, bx, bz, r] of cells.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? []) {
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+      if (Math.hypot(ax + dx * t - x, az + dz * t - z) < r) return true;
+    }
+    return false;
+  };
+}
+
+/** Height of creek water over its bed (m). */
+export const CREEK_LIFT = 0.12;
+
+/** A creek's water on the ground as it is now, left dry at crossings. */
+export function creekRibbon(c: World['creeks'][number], heightAt: (x: number, z: number) => number, avoid: (x: number, z: number) => boolean): THREE.BufferGeometry | null {
+  return ribbonGeometry(c.points as [number, number][], c.width, heightAt, CREEK_LIFT, { snap: 3, bank: 0.12, avoid });
+}
+
 function flatAttrs(g: THREE.BufferGeometry) {
   const n = g.getAttribute('position').count;
   g.setAttribute('aFlow', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
@@ -370,7 +412,7 @@ export function isPool(p: { ring: [number, number][]; name?: string }): boolean 
 
 export interface WaterView {
   group: THREE.Group;
-  materials: Record<WaterKind, THREE.MeshStandardMaterial>;
+  materials: Record<Exclude<WaterKind, 'still'>, THREE.MeshStandardMaterial>;
   dispose(): void;
 }
 
@@ -388,23 +430,9 @@ export function createWater(world: World, shared: SharedUniforms, heightAt: (x: 
 
   // Creeks: one merged mesh.
   const ribbons: THREE.BufferGeometry[] = [];
-  // Paths that cross a creek at ground level (no bridge deck above the water): the creek stays dry under them.
-  const crossings = world.paths.filter((p) => p.kind === 'footway' || p.kind === 'path' || p.kind === 'cycleway' || p.kind === 'steps');
-  const onPath = (x: number, z: number) => {
-    for (const p of crossings) {
-      const r = p.width / 2 + 0.4;
-      for (let i = 0; i < p.points.length - 1; i++) {
-        const [ax, az] = p.points[i], [bx, bz] = p.points[i + 1];
-        if (Math.min(ax, bx) - r > x || Math.max(ax, bx) + r < x || Math.min(az, bz) - r > z || Math.max(az, bz) + r < z) continue;
-        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
-        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
-        if (Math.hypot(ax + dx * t - x, az + dz * t - z) < r) return true;
-      }
-    }
-    return false;
-  };
+  const crossing = creekCrossings(world);
   for (const c of world.creeks) {
-    const g = ribbonGeometry(c.points as [number, number][], c.width, (x, z) => world.heightAt(x, z), 0.12, { snap: 3, bank: 0.12, avoid: onPath });
+    const g = creekRibbon(c, (x, z) => world.heightAt(x, z), crossing);
     if (g) ribbons.push(g);
   }
   const creekGeo = merge(ribbons);

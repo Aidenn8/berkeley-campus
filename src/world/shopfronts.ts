@@ -3,9 +3,12 @@
  * wall it faces — display windows with a lit room behind them (shelves, counters, tables, ceiling lights:
  * interior mapping, no extra geometry), a glazed door, bulkhead, pilasters and a fascia board with its name as
  * plain text, plus awnings (striped on some), projecting blade signs, steady neon window signs that light up
- * while it is open, sandwich boards and café tables on wide sidewalks. Gaps on a front become plain units
- * (lobby doors, empty shops). Shops open and close by their OSM opening hours (or category hours) in Berkeley
- * time: open shops are lit with the door ajar by day, closed ones go dark and some pull down a shutter.
+ * while it is open, sandwich boards and café tables on wide sidewalks. Units known to be empty say so; gaps
+ * nobody has mapped are quiet closed fronts and lobby doors, never invented shops. Shops open and close by their
+ * OSM opening hours (or category hours) in Berkeley time: open shops are lit with the door ajar by day, closed
+ * ones go dark and some pull down a shutter.
+ *
+ * Walls described from photos (facades.ts) ride along: their boxes, faces, panes and signs go into the same meshes.
  *
  * The facade shader leaves out its painted ground-floor windows over a front (and paints a simple storefront
  * there for the distance, see `shopMask`), and the close-up building detail leaves out frames, doors and
@@ -16,9 +19,11 @@
  * windows (instanced quads with the interior shader) and signs (instanced quads over one R8 text atlas).
  */
 import * as THREE from 'three';
-import { PART, type Building, type MeshChunk, type Shop, type ShopCategory, type Shops, type World } from '../data/types';
+import { PART, type Building, type MeshChunk, type Shop, type ShopCategory, type ShopFront, type Shops, type StoreStyle, type World } from '../data/types';
 import { hash1, linearRGB, NOISE_GLSL } from './glsl';
 import { floorHeight } from './shellFilter';
+import { zoneBehind, zoneView } from './zones';
+import { FACADE_FAR, facadePieces, facadeReach, shopReach, type FacadePieces } from './facades';
 import type { SharedUniforms } from './uniforms';
 import type { Collider } from '../engine/types';
 
@@ -89,27 +94,40 @@ export interface FrontLine {
   length: number;
   /** Top of the shop fronts above the wall base (the painted windows below it are left out). */
   top: number;
+  /** Height of the shop fronts over the highest sidewalk point along them. */
+  rise: number;
+  /** The whole wall brings its own windows (a described wall; `front` is then -1 and `top` 0). */
+  clear?: boolean;
 }
 
 /** Storefront: glazing up to ~2.6 m, fascia above, ending 3.75 m over the highest sidewalk point of the front. */
 export const FRONT_RISE = 3.75;
 
+/** Lines of the fronts, in their order, and after them the walls whose own window pattern is left out. */
 export function frontLines(shops: Shops, buildings: readonly Building[], heightAt: (x: number, z: number) => number): FrontLine[] {
-  return shops.fronts.map((f, i) => {
+  const walls = (shops.facades ?? []).filter((f) => f.clear).map((f): FrontLine => {
+    const dx = f.c[0] - f.a[0], dz = f.c[1] - f.a[1], length = Math.hypot(dx, dz) || 1e-6;
+    return { front: -1, building: f.building, ax: f.a[0], az: f.a[1], dx: dx / length, dz: dz / length, nx: f.n[0], nz: f.n[1], length, top: 0, rise: 0, clear: true };
+  });
+  const fronts = shops.fronts.map((f, i): FrontLine => {
     const b = buildings[f.building];
     const dx0 = f.c[0] - f.a[0], dz0 = f.c[1] - f.a[1];
     const length = Math.hypot(dx0, dz0) || 1e-6;
     const dx = dx0 / length, dz = dz0 / length;
-    const wh = Math.max(0.5, b.eave - b.base);
+    // the wall the shops stand in: on a building of several masses, the one behind the front
+    const zv = b.zones ? zoneView(b, zoneBehind(b, (f.a[0] + f.c[0]) / 2, (f.a[1] + f.c[1]) / 2, f.n[0], f.n[1])) : b;
+    const wh = Math.max(0.5, zv.eave - zv.base);
     let rise = 0;
     const n = Math.max(2, Math.ceil(length / 3));
     for (let k = 0; k <= n; k++) {
       const s = (length * k) / n;
       rise = Math.max(rise, heightAt(f.a[0] + dx * s + f.n[0] * 1.2, f.a[1] + dz * s + f.n[1] * 1.2) - b.base);
     }
-    const top = wh < FRONT_RISE + 0.6 ? Math.max(2.6, wh - 0.25) : Math.min(wh - 0.4, Math.max(FRONT_RISE, rise + FRONT_RISE));
-    return { front: i, building: f.building, ax: f.a[0], az: f.a[1], dx, dz, nx: f.n[0], nz: f.n[1], length, top };
+    const tall = f.style?.h ?? FRONT_RISE;
+    const top = wh < tall + 0.6 ? Math.max(2.6, wh - 0.25) : Math.min(wh - 0.4, Math.max(tall, rise + tall));
+    return { front: i, building: f.building, ax: f.a[0], az: f.a[1], dx, dz, nx: f.n[0], nz: f.n[1], length, top, rise: top - Math.max(0, rise) };
   });
+  return [...fronts, ...walls];
 }
 
 /** Fronts per building. */
@@ -136,9 +154,12 @@ export function frontOnWall(l: FrontLine, w: { x0: number; z0: number; u0: numbe
   return hi - lo > 0.3 ? [lo, hi] : null;
 }
 
+/** Added to the top of the fronts in the mask where the whole wall brings its own windows. */
+export const CLEAR_WALL = 600;
+
 /**
  * Facade shader mask for a shell chunk: per vertex (u0, u1, top) in 1/50 m (Uint16), the u range of the shop
- * front on its wall and the front's top; zeros where there is none. Wall quads take the range of the front
+ * front on its wall and the front's top; zeros where there is none. Wall quads take the range of the fronts
  * whose line they lie on, so the shader leaves out (and repaints) exactly the shop-front part of the wall.
  */
 export function shopMask(chunk: MeshChunk, byBuilding: Map<number, FrontLine[]>): Uint16Array {
@@ -167,18 +188,20 @@ export function shopMask(chunk: MeshChunk, byBuilding: Map<number, FrontLine[]>)
       }
     }
     if (!found) continue;
-    const nx = nor[a * 3], nz = nor[a * 3 + 2], nl = Math.hypot(nx, nz) || 1;
-    // the quad's wall line through vertex a, unbounded along u
-    const x0 = pos[a * 3], z0 = pos[a * 3 + 2], ua0 = uv[a * 2];
-    const wall = { x0: x0 - ux * 1e5, z0: z0 - uz * 1e5, u0: ua0 - 1e5, u1: ua0 + 1e5, dx: ux, dz: uz, nx: nx / nl, nz: nz / nl };
+    // the quad's wall line through vertex a, unbounded along u; its normal square to it (the baked ones are rounded)
+    const x0 = pos[a * 3], z0 = pos[a * 3 + 2], ua0 = uv[a * 2], side = nor[a * 3] * uz - nor[a * 3 + 2] * ux < 0 ? -1 : 1;
+    const wall = { x0: x0 - ux * 1e5, z0: z0 - uz * 1e5, u0: ua0 - 1e5, u1: ua0 + 1e5, dx: ux, dz: uz, nx: uz * side, nz: -ux * side };
+    let lo = Infinity, hi = -Infinity, top = 0, clear = 0;
     for (const l of lines) {
       const r = frontOnWall(l, wall);
       if (!r) continue;
-      for (let k = 0; k < 3; k++) {
-        const v = idx[t + k];
-        out[v * 3] = q(r[0]); out[v * 3 + 1] = q(r[1]); out[v * 3 + 2] = q(l.top);
-      }
-      break;
+      lo = Math.min(lo, r[0]); hi = Math.max(hi, r[1]); top = Math.max(top, l.top);
+      if (l.clear) clear = CLEAR_WALL;
+    }
+    if (hi <= lo) continue;
+    for (let k = 0; k < 3; k++) {
+      const v = idx[t + k];
+      out[v * 3] = q(lo); out[v * 3 + 1] = q(hi); out[v * 3 + 2] = q(top + clear);
     }
   }
   return out;
@@ -187,15 +210,18 @@ export function shopMask(chunk: MeshChunk, byBuilding: Map<number, FrontLine[]>)
 /** A shop front's span on a building-detail wall run: no frames, doors or ledges below `top` in [u0, u1]. */
 export interface ShopHole { u0: number; u1: number; top: number }
 
-/** One unit of a front: a shop, or a plain unit filling a gap. s0, s1: metres from the front's start. */
-export interface Unit { shop: Shop | null; s0: number; s1: number }
+/**
+ * One unit of a front: a shop, or what stands between shops: an empty shop, a lobby, a quiet closed front, plain wall (known
+ * from a source, or 'gap' where nothing is mapped). s0, s1: metres from the front's start.
+ */
+export interface Unit { shop: Shop | null; s0: number; s1: number; kind?: NonNullable<ShopFront['units']>[number]['kind'] }
 
 /**
  * Units along a front: its shops, with the gaps between them (and to the front's ends) filled by plain units
- * of at most 8 m; gaps under 1.2 m go to the shop before them.
+ * of at most 8 m; gaps under 1.2 m go to the shop before them. `known`: stretches whose state a source gives.
  */
-export function frontUnits(length: number, shops: readonly Shop[]): Unit[] {
-  const list = [...shops].sort((a, b) => a.s0 - b.s0);
+export function frontUnits(length: number, shops: readonly Shop[], known: NonNullable<ShopFront['units']> = []): Unit[] {
+  const list: Unit[] = [...shops.map((s) => ({ shop: s, s0: s.s0, s1: s.s1 })), ...known.map((k) => ({ shop: null, ...k }))].sort((a, b) => a.s0 - b.s0);
   const out: Unit[] = [];
   let at = 0;
   const fill = (to: number) => {
@@ -210,12 +236,12 @@ export function frontUnits(length: number, shops: readonly Shop[]): Unit[] {
     const s0 = Math.max(at, Math.min(s.s0, length)), s1 = Math.min(length, s.s1);
     if (s1 - s0 < 0.5) continue;
     fill(s0);
-    out.push({ shop: s, s0, s1 });
+    out.push({ ...s, s0, s1 });
     at = s1;
   }
   fill(length);
   // a leading sliver smaller than 1.2 m joins the first shop
-  if (out.length > 1 && !out[0].shop && out[0].s1 - out[0].s0 < 1.2 && out[1].shop) { out[1].s0 = out[0].s0; out.shift(); }
+  if (out.length > 1 && !out[0].shop && !out[0].kind && out[0].s1 - out[0].s0 < 1.2 && out[1].shop) { out[1].s0 = out[0].s0; out.shift(); }
   return out;
 }
 
@@ -415,17 +441,6 @@ const INTERIOR_FLOOR: Record<number, number[]> = {
 };
 const CHAIR_COLOURS = [0x1d2a22, 0x1a1a1a, 0x9aa0a4, 0x6b3a22, 0x2a3a5a].map(lin);
 const LOBBY = lin(0x2a2622);
-/** Interiors of unnamed shops: shelves, racks, cafés, salons. */
-const PLAIN_CATS = [8, 10, 11, 13, 14, 15, 0, 2, 12, 14, 10];
-/** Signs of unnamed shops: what they sell, never a made-up name. */
-export const GENERIC_WORDS: Record<number, string[]> = {
-  0: ['CAFE', 'COFFEE'], 2: ['PIZZA', 'BURRITOS', 'NOODLES', 'THAI FOOD'], 8: ['BOOKS', 'USED BOOKS'],
-  10: ['VINTAGE', 'THRIFT', 'CLOTHING'], 11: ['MARKET', 'DELI'], 12: ['NAILS', 'HAIR SALON'],
-  13: ['PHONE REPAIR', 'ELECTRONICS'], 14: ['GIFTS', 'SMOKE SHOP', 'POSTERS'], 15: ['COPY & PRINT', 'SHOE REPAIR', 'LAUNDRY'],
-};
-const GENERIC_SIGNS: [number, number][] = [[0x1d2a3a, 0xf2e8d0], [0x7a1f1f, 0xffffff], [0xf1ece0, 0x1f1f1f], [0x1f4a3a, 0xf4e2b0], [0x111111, 0xf6c343], [0x5b2c6f, 0xffffff], [0xd9662b, 0xffffff]];
-const PLAIN_AWNINGS = [0x2e4a3a, 0x6b2a20, 0x2a3550, 0xb04a2a, 0x3a3a3a, 0x7a5a2a].map(lin);
-
 export interface ShopState { open: boolean; night: boolean }
 
 export interface FrontInput {
@@ -438,20 +453,17 @@ export interface FrontInput {
   /** Sidewalk depth in front of the wall at s along the front (m). */
   sidewalk(s: number): number;
   state(shop: Shop): ShopState;
-  /** State of the unnamed shops (usual shop hours). */
-  plain: ShopState;
-  /**
-   * Whether an unnamed shop with this interior code is open now (its category's hours; `late` ones stay open
-   * a couple of hours longer). Falls back to `plain.open`.
-   */
-  plainOpen?(code: number, late: boolean): boolean;
+  /** Is it dark (for the units without a shop)? */
+  night: boolean;
+  /** Shop-front parts known from photos. */
+  style?: StoreStyle;
   text(key: string): { uv: [number, number, number, number]; aspect: number } | null;
   nameKey(shop: Shop): string;
   neonKey(word: string): string;
   /** Full fronts (boxes, windows, furniture) or signs and awnings only. */
   full: boolean;
-  /** The building above: floor height, floors, wall height (m) and material class, for fire escapes. */
-  upper?: { fh: number; levels: number; wh: number; mat: number };
+  /** The building above: floor height, floors, wall height (m) and material class, for fire escapes; `seen`: its walls come from a photo. */
+  upper?: { fh: number; levels: number; wh: number; mat: number; seen?: boolean };
   seating: boolean;
   /** Blade signs already placed on neighbouring fronts (world x, z), shared across fronts; new ones are added. */
   blades?: [number, number][];
@@ -484,9 +496,11 @@ export function frontPieces(fi: FrontInput): FrontPieces {
     out.boxes.push({ x, y: (y0 + y1) / 2, z, sx: w, sy: y1 - y0, sz: o1 - o0, yaw: yw, tilt, c, emit });
   };
   const fseed = hash1(L.front * 7919 + 13);
-  const frameC = FRAME_COLOURS[Math.floor(fseed * FRAME_COLOURS.length)];
-  const pilC = fseed < 0.5 ? shade(fi.wall, 0.82) : mixc(fi.wall, frameC, 0.6);
-  const PIL = 0.34, PIL_O = 0.14;
+  const sty = fi.style;
+  const pick = (c: number | undefined) => (c === undefined ? undefined : lin(c));
+  const frameC = pick(sty?.frame) ?? FRAME_COLOURS[Math.floor(fseed * FRAME_COLOURS.length)];
+  const pilC = pick(sty?.pier) ?? (fseed < 0.5 ? shade(fi.wall, 0.82) : mixc(fi.wall, frameC, 0.6));
+  const PIL = sty?.pw ?? 0.34, PIL_O = 0.14;
   // Blade signs already placed (world x, z): neighbours keep 3.2 m apart so they never overlap.
   const blades = fi.blades ?? [];
 
@@ -499,14 +513,12 @@ export function frontPieces(fi: FrontInput): FrontPieces {
     const [gx, gz] = at(mid, 1.2);
     const gy = fi.heightAt(gx, gz);
     const H = Math.max(2.9, Y - gy);
-    const glazeTop = gy + Math.min(2.6, H - 1.05);
-    const fasciaY0 = glazeTop + 0.3, fasciaY1 = Y - 0.22;
-    // units without a mapped business: unnamed shops mostly, some empty, some apartment lobbies
-    const kind = shop ? 'shop' : h(1) < 0.2 ? 'lobby' : h(1) < 0.38 ? 'vacant' : 'plain';
-    const plain = kind === 'plain';
-    const catCode = shop ? CAT_CODE[shop.cat] : plain ? PLAIN_CATS[Math.floor(h(21) * PLAIN_CATS.length)] : VACANT;
-    const plainSt = { open: fi.plainOpen ? fi.plainOpen(catCode, h(27) < 0.45) : fi.plain.open, night: fi.plain.night };
-    const st = shop ? fi.state(shop) : plain ? plainSt : { open: false, night: fi.plain.night };
+    const glazeTop = gy + (sty?.glaze ? Math.min(sty.glaze + (Y - gy - L.rise), H - 0.45) : Math.min(2.6, H - 1.05));
+    const fasciaY0 = glazeTop + (sty ? 0.06 : 0.3), fasciaY1 = Y - 0.22;
+    // units without a mapped business: what a source says, else a closed front or (under flats) the odd lobby
+    const kind = shop ? 'shop' : u.kind ?? (h(1) < ((fi.upper?.levels ?? 1) > 2 ? 0.34 : 0.1) ? 'lobby' : 'quiet');
+    const catCode = shop ? CAT_CODE[shop.cat] : VACANT;
+    const st = shop ? fi.state(shop) : { open: false, night: fi.night };
     const bg = shop ? lin(shop.bg) : fi.wall;
     const fg = shop ? lin(shop.fg) : [1, 1, 1];
     const lobby = kind === 'lobby';
@@ -516,28 +528,28 @@ export function frontPieces(fi: FrontInput): FrontPieces {
     // ---- signs (all tiers)
     if (shop) {
       const name = fi.text(fi.nameKey(shop));
-      const wantAwning = shop.awning !== undefined && (FOOD.has(shop.cat) ? h(2) < 0.62 : h(2) < 0.4) && innerW > 2.2;
+      const wantAwning = shop.awningSeen || (!sty && shop.awning !== undefined && (FOOD.has(shop.cat) ? h(2) < 0.62 : h(2) < 0.4) && innerW > 2.2);
       if (wantAwning) {
         const depth = Math.min(1.5, Math.max(0.9, fi.sidewalk(mid) - 1.4));
         const top = Math.min(glazeTop + 0.28, fasciaY0 - 0.02);
         out.awnings.push({
-          s0: inner0 + 0.05, s1: inner1 - 0.05, y: top, depth, drop: 0.5, c: lin(shop.awning!), stripes: h(3) < 0.45 && !shop.brand,
-          barrel: h(4) < 0.18, front: L, base: gy,
+          s0: inner0 + 0.05, s1: inner1 - 0.05, y: top, depth, drop: 0.5, c: lin(shop.awning!), stripes: h(3) < 0.45 && !shop.brand && !shop.awningSeen,
+          barrel: h(4) < 0.18 && !shop.awningSeen, front: L, base: gy,
         });
       }
-      if (name) {
+      if (name && sty?.sign !== false) {
         const band = Math.min(0.7, fasciaY1 - fasciaY0 - 0.08);
-        if (band > 0.25) {
+        if (band > 0.2) {
           const lay = signLayout(innerW, name.aspect, band);
           const sy = Math.min(fasciaY1 - lay.h / 2, fasciaY0 + 0.12 + lay.h / 2);
           const sc = inner0 + innerW / 2;
-          const [x, z] = at(sc, PIL_O + 0.09);
+          const [x, z] = at(sc, PIL_O + (sty?.letters ? 0.02 : 0.09));
           const lit = st.open ? 1 : st.night ? 0.25 : 0;
-          out.signs.push({ x, y: sy, z, yaw, w: lay.w, h: lay.h, mode: 0, glow: lit, uv: name.uv, aspect: name.aspect, bg, fg });
-          if (fi.full) box(sc, sy - lay.h / 2 - 0.03, sy + lay.h / 2 + 0.03, lay.w + 0.06, PIL_O - 0.02, PIL_O + 0.085, shade(bg, 0.7));
+          out.signs.push({ x, y: sy, z, yaw, w: lay.w, h: lay.h, mode: sty?.letters ? 2 : 0, glow: lit, uv: name.uv, aspect: name.aspect, bg, fg });
+          if (fi.full && !sty?.letters) box(sc, sy - lay.h / 2 - 0.03, sy + lay.h / 2 + 0.03, lay.w + 0.06, PIL_O - 0.02, PIL_O + 0.085, shade(bg, 0.7));
         }
         // projecting blade sign on bars, some cafés, bookshops and restaurants
-        const wantBlade = fi.full && (shop.cat === 'bar' || shop.cat === 'books' || (FOOD.has(shop.cat) && h(5) < 0.35) || h(5) < 0.12) && W > 3;
+        const wantBlade = fi.full && !sty && (shop.cat === 'bar' || shop.cat === 'books' || (FOOD.has(shop.cat) && h(5) < 0.35) || h(5) < 0.12) && W > 3;
         const ends = h(6) < 0.5 ? [u.s0 + 0.45, u.s1 - 0.45] : [u.s1 - 0.45, u.s0 + 0.45];
         const bs = wantBlade ? ends.find((e) => bladeClear(blades, ...at(e, 1.1))) : undefined;
         if (bs !== undefined) {
@@ -576,37 +588,21 @@ export function frontPieces(fi: FrontInput): FrontPieces {
         }
       }
     }
-    if (plain && innerW > 1.6) {
-      const words = GENERIC_WORDS[catCode] ?? ['SHOP'];
-      const t = fi.text(`generic|${words[Math.floor(h(25) * words.length)]}`);
-      const band = Math.min(0.62, fasciaY1 - fasciaY0 - 0.08);
-      if (t && band > 0.25) {
-        const [b0, f0] = GENERIC_SIGNS[Math.floor(h(26) * GENERIC_SIGNS.length)];
-        const lay = signLayout(innerW, t.aspect, band);
-        const sy = Math.min(fasciaY1 - lay.h / 2, fasciaY0 + 0.12 + lay.h / 2), sc = inner0 + innerW / 2;
-        const [x, z] = at(sc, PIL_O + 0.09);
-        out.signs.push({ x, y: sy, z, yaw, w: lay.w, h: lay.h, mode: 0, glow: st.open ? 1 : st.night ? 0.25 : 0, uv: t.uv, aspect: t.aspect, bg: lin(b0), fg: lin(f0) });
-        if (fi.full) box(sc, sy - lay.h / 2 - 0.03, sy + lay.h / 2 + 0.03, lay.w + 0.06, PIL_O - 0.02, PIL_O + 0.085, shade(lin(b0), 0.7));
-      }
-    }
-    if (plain && h(22) < 0.3 && innerW > 2.2) {
-      out.awnings.push({
-        s0: inner0 + 0.05, s1: inner1 - 0.05, y: Math.min(glazeTop + 0.28, fasciaY0 - 0.02), depth: Math.min(1.4, Math.max(0.9, fi.sidewalk(mid) - 1.4)),
-        drop: 0.5, c: PLAIN_AWNINGS[Math.floor(h(23) * PLAIN_AWNINGS.length)], stripes: h(24) < 0.4, barrel: false, front: L, base: gy,
-      });
-    }
     if (!fi.full) return;
 
     // ---- structure
-    box(u.s0, gy - 0.3, Y, PIL, 0, PIL_O, pilC);
-    if (ui === fi.units.length - 1) box(u.s1, gy - 0.3, Y, PIL, 0, PIL_O, pilC);
+    if (kind === 'wall') return;
+    if (PIL > 0) {
+      box(u.s0 + (ui ? 0 : PIL / 2), gy - 0.3, Y, PIL, 0, PIL_O, pilC);
+      if (ui === fi.units.length - 1) box(u.s1 - PIL / 2, gy - 0.3, Y, PIL, 0, PIL_O, pilC);
+    }
     // cornice over the front, and the sign band wall
-    box(mid, Y - 0.2, Y, W + 0.02, 0, 0.24, shade(pilC, 1.05));
-    box(mid, glazeTop, Y - 0.2, innerW, 0, 0.06, lobby ? fi.wall : shade(mixc(fi.wall, bg, shop ? 0.25 : 0), 0.95));
+    box(mid, Y - 0.2, Y, W + 0.02, 0, 0.24, pick(sty?.cornice) ?? shade(pilC, 1.05));
+    box(mid, glazeTop, Y - 0.2, innerW, 0, PIL ? 0.06 : 0.1, pick(sty?.band) ?? (lobby || !shop ? fi.wall : shade(mixc(fi.wall, bg, 0.25), 0.95)));
 
     if (lobby) {
       // residential lobby: solid wall, a door with a lit glazed top and an address lamp
-      box(mid, gy - 0.3, glazeTop, innerW, 0, 0.05, fi.wall);
+      box(mid, gy - 0.3, glazeTop, innerW, 0, 0.05, sty?.pier === undefined ? fi.wall : pilC);
       const ds = inner0 + Math.min(innerW - 0.7, Math.max(0.7, innerW / 2));
       box(ds, gy, gy + 2.3, 1.1, 0, 0.09, frameC);
       box(ds, gy + 0.05, gy + 2.2, 0.92, 0, 0.1, LOBBY);
@@ -619,8 +615,8 @@ export function frontPieces(fi: FrontInput): FrontPieces {
     const depth = 3.2 + 2.5 * h(10);
     const wallC = INTERIOR_WALL[catCode], floorC = INTERIOR_FLOOR[catCode];
     // Closed at night: about half keep their display lights on (the street never goes fully dark).
-    const light = shop || plain ? (st.open ? 1 : st.night ? (h(11) < 0.55 ? 0.3 : 0.03) : 0.12) : 0.05;
-    if (kind === 'vacant' && h(20) < 0.5 && innerW > 2.4) {
+    const light = shop ? (st.open ? 1 : st.night ? (h(11) < 0.55 ? 0.3 : 0.03) : 0.12) : kind === 'quiet' && st.night && h(11) < 0.25 ? 0.2 : 0.05;
+    if (kind === 'empty' && h(20) < 0.5 && innerW > 2.4) {
       const t = fi.text(LEASE_KEY);
       if (t) {
         const [x, z] = at(inner0 + innerW * 0.5, 0.035);
@@ -628,16 +624,24 @@ export function frontPieces(fi: FrontInput): FrontPieces {
         out.signs.push({ x, y: gy + 1.55, z, yaw, w: Math.min(innerW * 0.6, t.aspect * lh), h: lh, mode: 2, glow: 0, uv: t.uv, aspect: t.aspect, bg: [0, 0, 0], fg: [0.85, 0.12, 0.08] });
       }
     }
-    const shutter = (shop && !st.open && st.night && h(12) < 0.3 && !FOOD.has(shop.cat)) || (plain && !st.open && st.night && h(12) < 0.45) ? 1 : 0;
+    const shutter = (shop && !st.open && st.night && h(12) < 0.3 && !FOOD.has(shop.cat)) || (kind === 'quiet' && h(12) < 0.34) ? 1 : 0;
     // window light thrown out over the sidewalk, warm with a little of the room's colour
     if (st.night && !shutter && light > 0.1) {
       const wc = mixc([1.0, 0.78, 0.52], wallC, 0.25);
       spill(inner0 - 0.4, inner1 + 0.4, Math.min(4.2, fi.sidewalk(mid) - 0.25), light, wc, 0);
     }
-    const door = doorAt(innerW, key);
+    const nBays = sty?.bays ? Math.max(1, Math.round(innerW / sty.bays)) : 1;
+    const door = nBays > 1 ? (Math.floor(doorAt(innerW, key) / innerW * nBays) + 0.5) * innerW / nBays : doorAt(innerW, key);
     const DW = 1.0;
     const dsC = inner0 + door;
-    const bulkC = BULKHEAD[Math.floor(h(13) * BULKHEAD.length)];
+    const bulkC = pick(sty?.base) ?? BULKHEAD[Math.floor(h(13) * BULKHEAD.length)];
+    for (let k = 1; k < nBays; k++) box(inner0 + (innerW * k) / nBays, gy - 0.3, glazeTop + 0.02, Math.max(0.16, PIL * 0.8), 0, PIL_O - 0.02, pilC);
+    if (sty?.transom) {
+      // a row of small lights over the windows
+      const ty = glazeTop - Math.min(0.62, (glazeTop - gy) * 0.2), n = Math.max(2, Math.round(innerW / 0.5));
+      box(mid, ty - 0.04, ty + 0.04, innerW, 0, 0.08, frameC);
+      for (let k = 1; k < n; k++) box(inner0 + (innerW * k) / n, ty, glazeTop, 0.035, 0, 0.05, frameC);
+    }
     const sill = gy + 0.48;
     // pane(s) either side of the door, and the door's own glass down to the ground
     const pane = (p0: number, p1: number, y0: number, y1: number) => {
@@ -740,7 +744,7 @@ export function frontPieces(fi: FrontInput): FrontPieces {
   });
   // a black steel fire escape on older brick (and some stucco) blocks of three floors or more
   const up = fi.upper;
-  if (fi.full && up && up.levels >= 3 && L.length > 9 && (up.mat === 1 || (up.mat === 3 && fseed > 0.7))) {
+  if (fi.full && up && !up.seen && up.levels >= 3 && L.length > 9 && up.mat === 1 && fseed > 0.4) {
     const s = L.length * (0.3 + 0.4 * hash1(L.front * 31 + 5));
     const w = 3.4, dep = 1.15, steel = [0.05, 0.05, 0.055];
     for (let k = 1; k < up.levels; k++) {
@@ -1050,12 +1054,12 @@ const PANE_FRAG = /* glsl */ `
   }
   // deeper is darker; a pool of light near the window
   col *= 1.0 - 0.09 * min(t, 6.0);
-  float lit = light * mix(0.3, 0.95, uNight);
+  float lit = light * mix(0.17, 0.95, uNight); // by day a shop is far darker than the street
   vec3 warm = vec3(1.0, 0.86, 0.66);
-  gInterior = col * warm * (lit + 0.02) + (glow * 0.7 + lamps * 1.6) * warm * light * mix(0.4, 1.0, uNight);
+  gInterior = col * warm * (lit + 0.02) + (glow * 0.7 + lamps * 1.6) * warm * light * mix(0.24, 1.0, uNight);
   // a faint reflection of the sky on the glass, stronger at grazing angles
   float vz = clamp(dot(V, vOut), 0.0, 1.0);
-  gFres = 0.08 + 0.32 * pow(1.0 - vz, 4.0);
+  gFres = 0.11 + 0.36 * pow(1.0 - vz, 4.0);
   gShut = vD.a;
   vec3 shutC = vec3(0.42, 0.43, 0.44) * (0.78 + 0.22 * step(0.5, fract(vPL.y / 0.09)));
   shutC *= 0.92 + 0.08 * wHash12(floor(vPL * vec2(0.6, 1.0)) + vSeed);
@@ -1160,23 +1164,36 @@ totalEmissiveRadiance += diffuseColor.rgb * vEmit * uNight;
 const AWN_VERT_PARS = /* glsl */ `
 attribute vec2 aAw;
 varying vec2 vAw;
+varying float vAwY;
 `;
 const AWN_FRAG_PARS = /* glsl */ `
 ${SHOP_COMMON}
 varying vec2 vAw;
+varying float vAwY;
 `;
 const AWN_FRAG = /* glsl */ `
 #include <color_fragment>
 {
-  if (vAw.y > 0.5) {
-    float s = step(0.5, fract(vAw.x / 0.56));
+  // surface codes of facades.ts (SURF): canvas, striped canvas, paint, clay tile, glass, shingle
+  float surf = floor(vAw.y + 0.5);
+  if (surf > 0.5 && surf < 1.5) {
     float aa = fwidth(vAw.x / 0.56) * 1.5;
     float e = smoothstep(0.5 - aa, 0.5 + aa, fract(vAw.x / 0.56)) - smoothstep(1.0 - aa, 1.0, fract(vAw.x / 0.56));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.84, 0.78), clamp(e, 0.0, 1.0));
   }
-  // canvas weave
-  diffuseColor.rgb *= 0.94 + 0.06 * fract(sin(dot(floor(vAw * vec2(40.0, 1.0)), vec2(12.9898, 78.233))) * 43758.5453);
+  if (surf < 1.5) diffuseColor.rgb *= 0.94 + 0.06 * fract(sin(dot(floor(vAw * vec2(40.0, 1.0)), vec2(12.9898, 78.233))) * 43758.5453);
+  else if (surf > 2.5 && surf < 3.5) {
+    float rib = 1.0 - smoothstep(0.03, 0.12, fwidth(vAw.x));
+    diffuseColor.rgb *= 1.0 - 0.3 * rib * (0.5 + 0.5 * cos(vAw.x / 0.25 * 6.2831));
+    diffuseColor.rgb *= 1.0 - 0.22 * (1.0 - smoothstep(0.0, 0.3, fract(vAwY / 0.17))) * (1.0 - smoothstep(0.02, 0.07, fwidth(vAwY)));
+  } else if (surf > 4.5) {
+    diffuseColor.rgb *= 1.0 - 0.28 * (1.0 - smoothstep(0.0, 0.25, fract(vAwY / 0.18))) * (1.0 - smoothstep(0.02, 0.07, fwidth(vAwY)));
+  }
 }
+`;
+const AWN_ROUGH = /* glsl */ `
+#include <metalnessmap_fragment>
+if (floor(vAw.y + 0.5) == 4.0) roughnessFactor = 0.12;
 `;
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1217,7 +1234,9 @@ export interface ShopfrontsInput {
   lines?: FrontLine[];
 }
 
-const CAP_BOX = 24000, CAP_PANE = 3000, CAP_SIGN = 3000, CAP_AWN = 800, CAP_SPILL = 1200;
+/** Vertices kept for the walls of facades.ts, behind the awnings in their mesh. */
+const CAP_FACADE = 120000;
+const CAP_BOX = 24000, CAP_PANE = 6000, CAP_SIGN = 3000, CAP_AWN = 800, CAP_SPILL = 1200;
 
 /** Sidewalk light spill (see SpillP): flat decal laid on the corner heights, drawn additively. */
 const SPILL_VERT = /* glsl */ `
@@ -1282,18 +1301,20 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
   const shops = world.shops ?? { fronts: [], list: [] };
   const group = new THREE.Group();
   group.name = 'shopfronts';
-  const lines = input.lines ?? frontLines(shops, world.buildings, input.heightAt);
+  const lines = (input.lines ?? frontLines(shops, world.buildings, input.heightAt)).filter((l) => l.front >= 0);
   const byFront: Shop[][] = shops.fronts.map(() => []);
   for (const s of shops.list) byFront[s.front]?.push(s);
-  const units = lines.map((l) => frontUnits(l.length, byFront[l.front]));
+  const units = lines.map((l) => frontUnits(l.length, byFront[l.front], shops.fronts[l.front]?.units));
+  const facades: FacadePieces[] = (shops.facades ?? []).map((f) => facadePieces(f, world.buildings[f.building], input.heightAt));
+  const described = new Set((shops.facades ?? []).map((f) => f.building));
 
   // ---- text atlas: every name once in its lettering, and the neon words
   const nameKey = (s: Shop) => { const l = lettering(s); return `${l.font}|${l.upper ? s.name.toUpperCase() : s.name}`; };
   const neonKey = (w: string) => `neon|${w}`;
   const atlasEntries = shops.list.map((s) => { const l = lettering(s); return { key: nameKey(s), text: l.upper ? s.name.toUpperCase() : s.name, font: l.font, neon: false }; });
   for (const ws of Object.values(NEON_WORDS)) for (const w of ws ?? []) atlasEntries.push({ key: neonKey(w), text: w, font: NEON_FONT, neon: true });
-  for (const ws of Object.values(GENERIC_WORDS)) for (const w of ws) atlasEntries.push({ key: `generic|${w}`, text: w, font: `700 48px ${SANS}`, neon: false });
-  atlasEntries.push({ key: 'generic|SHOP', text: 'SHOP', font: `700 48px ${SANS}`, neon: false });
+  const plainKey = (t: string) => `plain|${t}`;
+  for (const f of facades) for (const g of f.signs) atlasEntries.push({ key: plainKey(g.text), text: g.text, font: `700 48px ${SANS}`, neon: false });
   atlasEntries.push({ key: LEASE_KEY, text: 'FOR LEASE', font: `700 48px ${SANS}`, neon: false });
   const atlas = buildAtlas(atlasEntries);
 
@@ -1403,7 +1424,8 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
 
   // awnings: one merged mesh, rebuilt with the active set
   const AWN_V = 48;
-  const awnPos = new Float32Array(CAP_AWN * AWN_V * 3), awnNor = new Float32Array(CAP_AWN * AWN_V * 3), awnCol = new Float32Array(CAP_AWN * AWN_V * 3), awnAw = new Float32Array(CAP_AWN * AWN_V * 2);
+  const awnCap = CAP_AWN * AWN_V + Math.min(CAP_FACADE, facades.reduce((n, f) => n + f.pos.length / 3, 0));
+  const awnPos = new Float32Array(awnCap * 3), awnNor = new Float32Array(awnCap * 3), awnCol = new Float32Array(awnCap * 3), awnAw = new Float32Array(awnCap * 2);
   const awnGeo = new THREE.BufferGeometry();
   const mkAttr = (a: Float32Array, n: number) => { const b = new THREE.BufferAttribute(a, n); b.setUsage(THREE.DynamicDrawUsage); return b; };
   awnGeo.setAttribute('position', mkAttr(awnPos, 3));
@@ -1417,11 +1439,11 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
   awnMat.onBeforeCompile = (s) => {
     s.uniforms.uNight = uNight;
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${AWN_VERT_PARS}`)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAw = aAw;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAw = aAw; vAwY = position.y;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${AWN_FRAG_PARS}`)
-      .replace('#include <color_fragment>', AWN_FRAG);
+      .replace('#include <color_fragment>', AWN_FRAG).replace('#include <metalnessmap_fragment>', AWN_ROUGH);
   };
-  awnMat.customProgramCacheKey = () => 'shop-awning-v1';
+  awnMat.customProgramCacheKey = () => 'shop-awning-v2';
   const awnings = new THREE.Mesh(awnGeo, awnMat);
   awnings.name = 'shop awnings';
   awnings.frustumCulled = false;
@@ -1455,10 +1477,10 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
   // ---- state
   const openNow = new Map<Shop, boolean>();
   let night = false;
-  let lastMinute = -1, lastWeekday = -1, plainOpen = false;
-  // Open unnamed shops by interior code (bit per code), on usual hours and on late hours.
-  let plainMask = 0, plainLateMask = 0;
+  let lastMinute = -1, lastWeekday = -1;
   let active: number[] = [];
+  // Described walls in reach: their large parts, and the near ones with their small parts too.
+  let far: number[] = [], near = new Set<number>();
   let lastX = Infinity, lastZ = Infinity, frames = 0;
   let lastTier: ShopTier | null = null;
   let dirty = true;
@@ -1515,6 +1537,11 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
     return v - v0;
   };
 
+  const zoneOf = (l: FrontLine) => {
+    const b = world.buildings[l.building];
+    return b.zones ? zoneView(b, zoneBehind(b, l.ax + (l.dx * l.length) / 2, l.az + (l.dz * l.length) / 2, l.nx, l.nz)) : b;
+  };
+
   const rebuild = (tier: ShopTier) => {
     const t0 = performance.now();
     const pieces: FrontPieces[] = [];
@@ -1526,11 +1553,26 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
       nShops += byFront[l.front].length;
       pieces.push(frontPieces({
         line: l, units: units[fi], wall: input.wallColor(l.building), base: b.base, heightAt: input.heightAt,
-        sidewalk: sidewalkOf(fi), state: (s) => ({ open: openNow.get(s) ?? false, night }), plain: { open: plainOpen, night },
-        plainOpen: (code, late) => ((late ? plainLateMask : plainMask) >> code & 1) === 1,
+        sidewalk: sidewalkOf(fi), state: (s) => ({ open: openNow.get(s) ?? false, night }), night, style: shops.fronts[l.front]?.style,
         text: (k) => atlas.get(k), nameKey, neonKey, full: tier.full, seating: tier.seating, blades,
-        upper: { fh: floorHeight(b), levels: b.levels, wh: Math.max(0.5, b.eave - b.base), mat: b.mat },
+        upper: { fh: floorHeight(b), levels: zoneOf(l).levels, wh: Math.max(0.5, zoneOf(l).eave - b.base), mat: b.mat, seen: described.has(b.index) || (b.look !== undefined && !b.flats) },
       }));
+    }
+    // the nearest first, so that what is too much for the meshes is missing at the far end
+    const dist = (i: number) => Math.hypot(lastX - facades[i].x, lastZ - facades[i].z) - facades[i].half;
+    const byDistance = [...far].sort((a, b) => dist(a) - dist(b));
+    for (const i of byDistance) {
+      const f = facades[i], p: FrontPieces = { boxes: [], panes: [], signs: [], awnings: [], colliders: [], spills: [] };
+      for (const b of near.has(i) ? [...f.boxes, ...f.fine] : f.boxes) p.boxes.push({ ...b, tilt: 0, emit: 0 });
+      for (const w of f.panes) {
+        const lit = night && hash1(w.key) < 0.45 ? 0.5 : 0.06;
+        p.panes.push({ ...w, depth: 3.5, cat: VACANT, wall: lit > 0.1 ? [0.75, 0.62, 0.45] : mixc(w.c, [0.4, 0.39, 0.37], 0.5), floor: [0.3, 0.25, 0.2], light: lit, shutter: 0, rx0: -0.4, rx1: w.w + 0.4, ry0: -0.8, ry1: w.h + 0.3, seed: hash1(w.key + 3) });
+      }
+      for (const g of f.signs) {
+        const t = atlas.get(plainKey(g.text));
+        if (t) p.signs.push({ ...g, mode: g.letters ? 2 : 0, glow: night ? 0.7 : 0, uv: t.uv, aspect: t.aspect });
+      }
+      pieces.push(p);
     }
     // boxes
     let nb = 0;
@@ -1622,7 +1664,13 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
     // awnings
     let na = 0;
     for (const p of pieces) for (const a of p.awnings) { if (na < CAP_AWN) writeAwning(a, na++); }
-    const nv = na * AWN_V;
+    let nv = na * AWN_V;
+    for (const i of byDistance) {
+      const f = facades[i], n = f.pos.length / 3;
+      if (nv + n > awnCap) break;
+      awnPos.set(f.pos, nv * 3); awnNor.set(f.nor, nv * 3); awnCol.set(f.col, nv * 3); awnAw.set(f.aw, nv * 2);
+      nv += n;
+    }
     awnGeo.setDrawRange(0, nv);
     for (const name of ['position', 'normal', 'color']) {
       const at = awnGeo.getAttribute(name) as THREE.BufferAttribute;
@@ -1630,7 +1678,7 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
     }
     const aw = awnGeo.getAttribute('aAw') as THREE.BufferAttribute;
     aw.clearUpdateRanges(); aw.addUpdateRange(0, Math.max(1, nv) * 2); aw.needsUpdate = true;
-    awnings.visible = na > 0;
+    awnings.visible = nv > 0;
     boxes.castShadow = tier.shadows;
     awnings.castShadow = tier.shadows;
     // colliders
@@ -1640,7 +1688,7 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
       for (const p of pieces) for (const c of p.colliders) colliderHandles.push(input.addCollider(c));
     }
     st.fronts = active.length; st.shops = nShops; st.boxes = nb; st.panes = np; st.signs = ns; st.awnings = na;
-    st.triangles = nb * 12 + np * 2 + ns * 2 + na * (AWN_V / 3);
+    st.triangles = nb * 12 + np * 2 + ns * 2 + nv / 3;
     st.drawCalls = [boxes, panes, signs, awnings, spills].filter((m) => m.visible).length;
     st.colliders = colliderHandles.length;
     st.rebuilds++;
@@ -1666,15 +1714,6 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
       if (minute !== lastMinute || weekday !== lastWeekday || isNight !== night) {
         lastMinute = minute; lastWeekday = weekday;
         if (isNight !== night) { night = isNight; stateChanged = true; }
-        const po = shopOpen({ cat: 'gift' }, weekday, hours);
-        if (po !== plainOpen) { plainOpen = po; stateChanged = true; }
-        let pm = 0, pl = 0;
-        for (const [cat, code] of Object.entries(CAT_CODE) as [ShopCategory, number][]) {
-          if (shopOpen({ cat }, weekday, hours)) pm |= 1 << code;
-          if (shopOpen({ cat }, weekday, hours - 2.5)) pl |= 1 << code;
-        }
-        pl |= pm;
-        if (pm !== plainMask || pl !== plainLateMask) { plainMask = pm; plainLateMask = pl; stateChanged = true; }
         for (const s of shops.list) {
           const o = shopOpen(s, weekday, hours);
           if (openNow.get(s) !== o) { openNow.set(s, o); stateChanged = true; }
@@ -1692,6 +1731,15 @@ export function createShopfronts(input: ShopfrontsInput): ShopfrontsView {
           }
         }
         if (next.length !== active.length || next.some((v, i) => v !== active[i])) { active = next; dirty = true; }
+        facadeReach.value = tier.radius * FACADE_FAR;
+        shopReach.value = tier.full ? tier.radius * 0.85 : 0;
+        const walls: number[] = [], close = new Set<number>();
+        facades.forEach((f, i) => {
+          const d = Math.hypot(e.x - f.x, e.z - f.z) - f.half;
+          if (d < tier.radius * FACADE_FAR) walls.push(i);
+          if (tier.full && d < tier.radius * 0.6) close.add(i);
+        });
+        if (walls.length !== far.length || close.size !== near.size || walls.some((v, i) => v !== far[i]) || [...close].some((v) => !near.has(v))) { far = walls; near = close; dirty = true; }
       }
       if (dirty || stateChanged || tierChanged) {
         dirty = false;
@@ -1732,7 +1780,7 @@ export function shopHolesFor<R extends { x0: number; z0: number; u0: number; u1:
       const u = frontOnWall(l, r);
       if (!u) continue;
       const list = out.get(r);
-      const h = { u0: u[0], u1: u[1], top: l.top };
+      const h = { u0: u[0], u1: u[1], top: l.clear ? CLEAR_WALL : l.top };
       if (list) list.push(h); else out.set(r, [h]);
     }
   }

@@ -67,6 +67,8 @@ class OSM:
         lat = np.array([self.nodes[i][1] for i in ids])
         x, z = frame.lonlat_to_xz(lon, lat)
         self._nodexz = {int(i): (float(a), float(b)) for i, a, b in zip(ids, x, z)}
+        for way in json.loads((config.PIPELINE / "streets.json").read_text())["nodes"]:  # stairs the lidar shows elsewhere
+            self._nodexz.update({int(i): tuple(q) for i, q in way["at"].items() if int(i) in self._nodexz})
 
     def xz(self, nid: int) -> tuple[float, float]:
         return self._nodexz[nid]

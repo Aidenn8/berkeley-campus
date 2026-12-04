@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import type { Engine } from '../engine/types';
 import { PART, ROOF, type MeshChunk, type World } from '../data/types';
+import { buildingSolids } from './zones';
 
 export interface DebugWorld {
   group: THREE.Group;
@@ -96,7 +97,7 @@ function shellGeometry(world: World, chunk: MeshChunk): { geo: THREE.BufferGeome
     const bld = world.buildings[chunk.bid[a]];
     if (bld?.landmark) continue;
     keep.push(a, b, d);
-    if (chunk.part[a] === PART.roof && bld && bld.roof !== ROOF.flat) roofTris.push(a, b, d);
+    if (chunk.part[a] === PART.roof && bld && (bld.zones?.[chunk.zone?.[a] ?? 0] ?? bld).roof !== ROOF.flat) roofTris.push(a, b, d);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(chunk.position, 3));
@@ -112,7 +113,7 @@ function shellGeometry(world: World, chunk: MeshChunk): { geo: THREE.BufferGeome
   return { geo, roofs };
 }
 
-const SPECIES_COLOR = [0x4f6b33, 0x3c5a34, 0x7d8f68, 0x6f8a3c, 0x5f7f3a, 0x40603a, 0x5d7a38];
+const SPECIES_COLOR = [0x4f6b33, 0x3c5a34, 0x7d8f68, 0x6f8a3c, 0x5f7f3a, 0x40603a, 0x5d7a38, 0x4a6660, 0x4c6a34, 0x6f8a3c, 0x456838, 0x9a4a30, 0xc2a53a, 0xb0803a, 0x8a5a36, 0x5e6a32];
 
 export function buildDebugWorld(engine: Engine, world: World): DebugWorld {
   const group = new THREE.Group();
@@ -171,10 +172,7 @@ export function buildDebugWorld(engine: Engine, world: World): DebugWorld {
   }
   for (const b of world.buildings) {
     if (b.landmark) continue;
-    handles.push(engine.physics.addCollider({
-      kind: 'prism', polygon: b.footprint, yMin: b.base - 1, yMax: b.roof === ROOF.flat ? b.top : b.eave,
-      climbable: true, walkableTop: b.roof === ROOF.flat,
-    }));
+    for (const s of buildingSolids(b)) handles.push(engine.physics.addCollider({ kind: 'prism', ...s, climbable: true }));
   }
 
   // Trees: trunk + crown instances.

@@ -7,9 +7,10 @@
  */
 import * as THREE from 'three';
 import { indexGeometry } from './indexGeometry';
-import { SPECIES } from '../data/types';
+import { SPECIES, type Building, type Traffic, type XZ } from '../data/types';
 import { hash1, linearRGB } from './glsl';
 import type { Rect } from './heights';
+import { outerStreets } from './streetsSides';
 import { COMP_ROOFS, CRAFTSMAN_WALLS, SHINGLE_WALLS, STUCCO_WALLS, TILE_ROOFS, TRIMS, VICTORIAN_WALLS } from './houses';
 
 export const BLOCK_X = 115;
@@ -91,13 +92,30 @@ export function pathIndex(paths: readonly { width: number; points: [number, numb
   };
 }
 
+/** The outlines that reach out of `map`: is anything within `r` metres of one, or in it? */
+export function overEdge(outlines: readonly XZ[][], map: Rect): (x: number, z: number, r: number) => boolean {
+  const over = outlines.filter((o) => o.some(([x, z]) => distToRect(x, z, map) > 0));
+  return (x, z, r) => over.some((o) => {
+    let inside = false;
+    for (let i = 0, j = o.length - 1; i < o.length; j = i++) {
+      const [ax, az] = o[j], [bx, bz] = o[i], dx = bx - ax, dz = bz - az;
+      if ((az > z) !== (bz > z) && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < r) return true;
+    }
+    return inside;
+  });
+}
+
 /**
  * Houses and trees in a band `band` metres wide around the ground-map rectangle `mapRect` (deterministic).
  * Between the lidar core `core` and `mapRect` (the map's margin: real streets, no building data) houses are
- * allowed too, but only clear of the real paths and roads (`nearPath`).
+ * allowed too, but only clear of the real paths and roads (`nearPath`). Nothing stands on the main streets that run on past
+ * the map, so the view along them stays open, nor in the real buildings that reach over its edge (`taken`).
  */
 export function generateSuburbs(heightAt: (x: number, z: number) => number, mapRect: Rect, band: number,
-  core: Rect = mapRect, nearPath: (x: number, z: number, r: number) => boolean = () => false): { houses: House[]; trees: SuburbTree[] } {
+  core: Rect = mapRect, nearPath: (x: number, z: number, r: number) => boolean = () => false,
+  taken: (x: number, z: number, r: number) => boolean = () => false): { houses: House[]; trees: SuburbTree[] } {
   const hole = mapRect;
   const houses: House[] = [], trees: SuburbTree[] = [];
   const bx0 = Math.floor((hole.minX - band) / BLOCK_X), bx1 = Math.ceil((hole.maxX + band) / BLOCK_X);
@@ -136,6 +154,7 @@ export function generateSuburbs(heightAt: (x: number, z: number) => number, mapR
           // Never inside the lidar core; inside the map margin, stay off the real streets and paths.
           if (distToRect(hx, hz, core) < Math.max(w, d) / 2 + 3) continue;
           if (distToRect(hx, hz, hole) === 0 && nearPath(hx, hz, Math.max(w, d) / 2 + 2.5)) continue;
+          if (taken(hx, hz, Math.hypot(w, d) / 2 + 4)) continue;
           const corners = [heightAt(hx - w / 2, hz - d / 2), heightAt(hx + w / 2, hz - d / 2), heightAt(hx - w / 2, hz + d / 2), heightAt(hx + w / 2, hz + d / 2)];
           const lo = Math.min(...corners), hi = Math.max(...corners);
           if (lo < 1.5 || hi - lo > 5) continue;
@@ -165,9 +184,9 @@ export function generateSuburbs(heightAt: (x: number, z: number) => number, mapR
         const y = heightAt(x, z);
         if (y < 1.5) continue;
         if (distToRect(x, z, core) < 3) continue;
-        if (distToRect(x, z, hole) === 0 && nearPath(x, z, 2)) continue;
+        if ((distToRect(x, z, hole) === 0 && nearPath(x, z, 2)) || taken(x, z, 1)) continue;
         const r6 = hash1(s + 4);
-        const species = r6 < 0.45 ? SPECIES.oak : r6 < 0.7 ? SPECIES.broadleaf : r6 < 0.82 ? SPECIES.plane : r6 < 0.9 ? SPECIES.redwood : r6 < 0.95 ? SPECIES.pine : SPECIES.palm;
+        const species = r6 < 0.45 ? SPECIES.oak : r6 < 0.7 ? SPECIES.broadleaf : r6 < 0.82 ? SPECIES.streetPlane : r6 < 0.9 ? SPECIES.redwood : r6 < 0.95 ? SPECIES.pine : SPECIES.palm;
         const h = species === SPECIES.redwood ? 18 + 10 * hash1(s + 5) : 7 + 8 * hash1(s + 5);
         trees.push({ x, z, y, h, r: species === SPECIES.redwood ? 3 : 2.5 + 2.5 * hash1(s + 6), species });
       }
@@ -289,13 +308,22 @@ export interface Suburbs {
   group: THREE.Group;
   trees: SuburbTree[];
   houses: number;
+  /** On one of the streets that go on past the edge of the map, where the ground map shows grass? */
+  onStreet(x: number, z: number): boolean;
   dispose(): void;
 }
 
 /** Builds the suburb meshes (split into sectors for culling) with the given facade material. */
 export function createSuburbs(heightAt: (x: number, z: number) => number, mapRect: Rect, core: Rect, band: number, material: THREE.Material,
-  paths: readonly { width: number; points: [number, number][] }[] = []): Suburbs {
-  const { houses, trees } = generateSuburbs(heightAt, mapRect, band, core, pathIndex(paths));
+  paths: readonly { width: number; points: [number, number][] }[] = [], traffic?: Traffic, buildings: readonly Pick<Building, 'footprint'>[] = []): Suburbs {
+  const avenues = (traffic ? outerStreets(traffic, band + 100) : []).map((o) => {
+    const mid = (o.left + o.right) / 2;
+    return { width: o.right - o.left, points: [o.a, o.b].map(([x, z]): [number, number] => [x - o.dz * mid, z + o.dx * mid]) };
+  });
+  // The streets of the map go on a little past its edge, then only the avenues.
+  const onAvenue = pathIndex([...avenues, ...(traffic?.edges ?? []).filter((e) => e.kind !== 'service').map((e) => ({ width: e.width, points: e.points as [number, number][] }))]);
+  const onBuilding = overEdge(buildings.map((b) => b.footprint), core);
+  const { houses, trees } = generateSuburbs(heightAt, mapRect, band, core, pathIndex(paths), (x, z, r) => onAvenue(x, z, r) || onBuilding(x, z, r));
   const group = new THREE.Group();
   group.name = 'suburbs';
   const sectors = new Map<string, House[]>();
@@ -334,5 +362,5 @@ export function createSuburbs(heightAt: (x: number, z: number) => number, mapRec
     m.matrixAutoUpdate = false;
     group.add(m);
   }
-  return { group, trees, houses: houses.length, dispose() { geos.forEach((g) => g.dispose()); } };
+  return { group, trees, houses: houses.length, onStreet: (x, z) => distToRect(x, z, core) > 0 && onAvenue(x, z, 0.3), dispose() { geos.forEach((g) => g.dispose()); } };
 }

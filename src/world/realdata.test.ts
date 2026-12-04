@@ -2,14 +2,15 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { decodeWorld, gunzip, type WorldFile } from '../data/load';
+import { decodeWorld, gunzip, sampleHeight, type WorldFile } from '../data/load';
 import { gridRect, makeRenderHeights } from './heights';
 import { splitShell } from './shellFilter';
 import { worldColliders } from './colliders';
 import { fillerTowers } from './horizon';
 import { SF_TOWERS, GOLDEN_GATE, BAY_BRIDGE } from './horizonData';
 import { fillGrove, GROVE_PLACE_ID, pointInPolygon } from './grove';
-import { creekLevels } from './water';
+import { creekCrossings, creekLevels, creekRibbon } from './water';
+import { digCreekBeds } from './creekBed';
 
 const real = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'public', 'data');
 let hasReal = false;
@@ -74,17 +75,19 @@ describe.skipIf(!hasReal)('world view on the shipped data', async () => {
     expect(Math.hypot(GOLDEN_GATE.north.x - GOLDEN_GATE.south.x, GOLDEN_GATE.north.z - GOLDEN_GATE.south.z)).toBeCloseTo(1280, -1);
   });
 
-  it('fills the Eucalyptus Grove with 70–90 blue gums, off its paths and the creek', () => {
+  it('has the Eucalyptus Grove standing: the data\'s own gums, or 70–90 filled in where the data has only a few trees', () => {
     const place = w.places.find((p) => p.id === GROVE_PLACE_ID)!;
     expect(place.polygon!.length).toBeGreaterThan(5);
     const t = fillGrove(w, place.polygon!);
+    let data = 0;
+    for (let i = 0; i < w.trees.count; i++) if (pointInPolygon(w.trees.x[i], w.trees.z[i], place.polygon!)) data++;
+    if (data > 12) {
+      expect(t.length).toBe(0);
+      return;
+    }
     expect(t.length).toBeGreaterThanOrEqual(70);
     expect(t.length).toBeLessThanOrEqual(90);
     for (const a of t) expect(pointInPolygon(a.x, a.z, place.polygon!)).toBe(true);
-    // The lidar found only a couple of trees under the closed canopy.
-    let before = 0;
-    for (let i = 0; i < w.trees.count; i++) if (pointInPolygon(w.trees.x[i], w.trees.z[i], place.polygon!)) before++;
-    expect(before).toBeLessThan(6);
   });
 
   it('keeps Strawberry Creek from climbing over road fills (Eshleman Road, West Circle, Sather Gate)', () => {
@@ -105,5 +108,26 @@ describe.skipIf(!hasReal)('world view on the shipped data', async () => {
       for (let i = 0; i < st.length; i++) if (!covered[i]) worst = Math.max(worst, level[i] - g[i]);
     }
     expect(worst).toBeLessThan(0.35);
+  });
+
+  it('shows the creek through campus as a stream, not puddles, once its bed is dug', () => {
+    const terrain = { ...w.terrain, data: w.terrain.data.slice() };
+    const dug = { ...w, terrain, heightAt: (x: number, z: number) => sampleHeight(terrain, x, z) };
+    digCreekBeds(dug);
+    const crossing = creekCrossings(dug);
+    let n = 0, ok = 0;
+    for (const c of dug.creeks) {
+      const g = creekRibbon(c, dug.heightAt, () => false);
+      if (!g) continue;
+      const P = g.getAttribute('position'), wet = new Set(Array.from(g.index!.array));
+      for (let k = 1; k < P.count; k += 3) {
+        const x = P.getX(k), z = P.getZ(k);
+        if (x < -700 || x > 300 || z < -300 || z > 300 || crossing(x, z)) continue;
+        n++;
+        if (wet.has(k) && P.getY(k) > dug.heightAt(x, z)) ok++;
+      }
+    }
+    expect(n).toBeGreaterThan(800);
+    expect(ok / n).toBeGreaterThan(0.93);
   });
 });

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 import { makeStubWorld } from '../data/stub';
 import type { Building, World, XZ } from '../data/types';
-import {
+import { loneOnPaving,
   classifyTexel, createPlantPlanner, flowerGeometry, hedgeGeometry, hedgePieces, ITEM, LANDMARK_GROUND, PLANT_CELL,
-  shrubGeometry, siteIndex, type GroundClass, type PlantCell, type PlantEnv,
+  shrubGeometry, siteIndex, underAt, type GroundClass, type PlantCell, type PlantEnv,
 } from './plants';
 import { pointInPolygon } from './grove';
 import { WORLD_TIERS } from './settings';
@@ -187,5 +187,74 @@ describe('plant tiers', () => {
     expect(medium.plantDensity).toBeLessThanOrEqual(high.plantDensity);
     expect(low.smallPropFar).toBeLessThanOrEqual(40);
     expect(low.smallPropFar).toBeLessThan(high.smallPropFar);
+  });
+});
+
+describe('understorey map', () => {
+  const world = makeStubWorld();
+  const flat = (c: GroundClass): PlantEnv => ({ classify: () => c, heightAt: () => 0 });
+  /** A map over the middle of the stub world: shrubs 1.5 m tall east of x = 0, nothing west of it. */
+  const under = () => {
+    const nx = 200, nz = 200, height = new Uint8Array(nx * nz);
+    const u = { x0: -199, z0: -199, cell: 2, nx, nz, height };
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) if (u.x0 + i * 2 > 0) height[j * nx + i] = 15;
+    return u;
+  };
+  const trees = { ...world.trees, under: under() };
+
+  it('reads heights by nearest cell, 0 outside its box', () => {
+    const u = trees.under;
+    expect(underAt(u, 5.2, 8.9)).toBe(1.5);
+    expect(underAt(u, -4, 8.9)).toBe(0);
+    expect(underAt(u, 5000, 0)).toBe(0);
+  });
+
+  it('decides where shrubs stand and how tall: none where the lidar saw none, none invented along walls', () => {
+    const cells = planAll(world, flat('lawn'), { trees, details: undefined });
+    let n = 0;
+    for (const c of cells) {
+      for (let o = 0; o < c.shrub.length; o += ITEM) {
+        n++;
+        expect(c.shrub[o]).toBeGreaterThan(-1.5);
+        expect(c.shrub[o + 5]).toBeGreaterThan(1.1);
+        expect(c.shrub[o + 5]).toBeLessThan(1.9);
+      }
+    }
+    expect(n).toBeGreaterThan(500);
+  });
+
+  it('keeps paving, streets, paths, footprints and doors clear', () => {
+    for (const c of ['plaza', 'footway', 'road', 'parking', 'water', 'sport'] as const) {
+      expect(planAll(world, flat(c), { trees, details: undefined }).every((p) => p.shrub.length === 0)).toBe(true);
+    }
+    const door = { x: 60, z: 60 };
+    for (const c of planAll(world, flat('lawn'), { trees, details: undefined, entrances: [door] })) {
+      for (const [x, z] of itemsOf(c, 'shrub')) {
+        expect(insideAny(x, z, world.buildings)).toBe(false);
+        expect(Math.hypot(x - door.x, z - door.z)).toBeGreaterThan(2.5);
+        for (const p of world.paths) {
+          for (let i = 0; i + 1 < p.points.length; i++) expect(distToSegment(x, z, p.points[i] as XZ, p.points[i + 1] as XZ)).toBeGreaterThan(p.width / 2);
+        }
+      }
+    }
+  });
+
+  it('is the same every time', () => {
+    expect(planAll(world, flat('lawn'), { trees })).toEqual(planAll(world, flat('lawn'), { trees }));
+  });
+});
+
+describe('low growth on paving', () => {
+  const under = (cells: [number, number][]) => {
+    const height = new Uint8Array(25);
+    for (const [i, j] of cells) height[j * 5 + i] = 15;
+    return { x0: 0, z0: 0, cell: 2, nx: 5, nz: 5, height };
+  };
+  it('drops a single cell in the middle of a sidewalk', () => {
+    expect(loneOnPaving(under([[2, 2]]), 2, 2, () => 'footway')).toBe(true);
+  });
+  it('keeps a single bush on a lawn and a mass of them beside paving', () => {
+    expect(loneOnPaving(under([[2, 2]]), 2, 2, () => 'grass' as never)).toBe(false);
+    expect(loneOnPaving(under([[2, 2], [3, 2]]), 2, 2, () => 'footway')).toBe(false);
   });
 });

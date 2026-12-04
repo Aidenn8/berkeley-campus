@@ -9,9 +9,9 @@ import json
 import math
 from collections import defaultdict
 
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 
-from . import config
+from . import config, timetable
 from .fetch import cached
 from .roads import RoadGraph
 
@@ -77,10 +77,8 @@ def _node_sequence(osm, way_ids):
 def _pair_map(g: RoadGraph):
     pm = {}
     for ei, e in enumerate(g.edges):
-        for k in range(len(e.osm) - 1):
-            u, v = e.osm[k], e.osm[k + 1]
-            if u is None or v is None:
-                continue
+        ids = [n for n in e.osm if n is not None]  # (kerbs.apply adds points of its own between the map's)
+        for u, v in zip(ids, ids[1:]):
             pm[(u, v)] = (ei, False)
             pm[(v, u)] = (ei, True)
     return pm
@@ -136,7 +134,7 @@ def bus_routes(osm, g: RoadGraph, raw: dict) -> tuple[list, list, dict]:
     stop_at: dict = {}
     routes: list = []
     rep = {"relations": 0, "kept": [], "dropped": [], "repairs": 0, "pieces": 0, "againstOneWay": 0, "duplicateVariants": 0}
-    seen = set()
+    seen: dict = {}
     for rel in raw.get("elements", []):
         t = rel.get("tags", {})
         if t.get("network") not in NETWORKS or not t.get("ref"):
@@ -192,17 +190,23 @@ def bus_routes(osm, g: RoadGraph, raw: dict) -> tuple[list, list, dict]:
             sig = (ref, tuple(p))
             if sig in seen:
                 rep["duplicateVariants"] += 1
+                seen[sig]["relations"].add(rel.get("id"))
+                seen[sig]["names"].add(t.get("name", ""))
                 continue
-            seen.add(sig)
             rep["againstOneWay"] += sum(1 for ei, rev in p if (g.edges[ei].attr.bwd if rev else g.edges[ei].attr.fwd) == 0)
             route = {"ref": ref, "edges": [ei for ei, _ in p], "reversed": [bool(r) for _, r in p], "stops": []}
             route["stops"] = _route_stops(osm, g, p, stop_nodes, stops, stop_at)
+            route.update(relations={rel.get("id")}, names={t.get("name", "")},
+                         line=LineString([c for ei, rev in p for c in (g.edges[ei].line.coords[::-1] if rev else g.edges[ei].line.coords)]))
+            seen[sig] = route
             routes.append(route)
             rep["pieces"] += 1
         rep["kept"].append(ref)
     rep["kept"] = sorted(set(rep["kept"]), key=lambda r: (len(r), r))
     rep["dropped"] = sorted(set(rep["dropped"]) - set(rep["kept"]))
     rep["stops"] = len(stops)
+    timetable.assign(routes, timetable.load(), osm.frame)
+    rep["tripsAt13"] = {f"{r['ref']} {k}": r["trips"][13] for k, r in enumerate(routes) if "trips" in r}
     return stops, routes, rep
 
 

@@ -1,28 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { isDryTexel, isLawnTexel, isWoodTexel, tuftDensity, valueNoise } from './grass';
-
-const hex = (h: number): [number, number, number] => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
+import { growthOn, tuftDensity, valueNoise } from './grass';
+import { SURFACE } from './surface';
 
 describe('tuft ground tests', () => {
-  it('puts straw tufts on dry grass only, not on dirt paths, paving or lawns', () => {
-    expect(isDryTexel(...hex(0xcdb36a))).toBe(true); // dryGrass
-    expect(isDryTexel(...hex(0xb99a6c))).toBe(false); // dirt
-    expect(isDryTexel(...hex(0xe6dccb))).toBe(false); // footway
-    expect(isDryTexel(...hex(0xddd3c1))).toBe(false); // plaza
-    expect(isDryTexel(...hex(0x86b552))).toBe(false); // lawn
-    expect(isLawnTexel(...hex(0xcdb36a))).toBe(false);
-    expect(isLawnTexel(...hex(0x86b552))).toBe(true);
+  it('puts straw tufts on dry grass, lawn tufts on lawns, sparse clumps under trees, nothing on paving', () => {
+    for (const c of [SURFACE.lawn, SURFACE.field]) expect(growthOn(c)).toBe('lawn');
+    for (const c of [SURFACE.dry, SURFACE.scrub]) expect(growthOn(c)).toBe('dry');
+    for (const c of [SURFACE.woodland, SURFACE.creekBank]) expect(growthOn(c)).toBe('wood');
+    for (const c of [SURFACE.asphalt, SURFACE.concrete, SURFACE.brick, SURFACE.road, SURFACE.turf, SURFACE.mulch, SURFACE.bare, undefined, null]) expect(growthOn(c)).toBeNull();
   });
 });
 
 describe('tuft clumping', () => {
-  it('knows the woodland floor and creek bank texels', () => {
-    expect(isWoodTexel(...hex(0x5d6b3c))).toBe(true); // woodland
-    expect(isWoodTexel(...hex(0x55613f))).toBe(true); // creekBank
-    expect(isWoodTexel(...hex(0x86b552))).toBe(false); // lawn
-    expect(isWoodTexel(...hex(0xe6dccb))).toBe(false); // footway
-  });
-
   it('grows in clumps with bare spots, thicker along edges and in shade', () => {
     let lo = 0, hi = 0, sum = 0, sumEdge = 0, sumShade = 0;
     const n = 4000;

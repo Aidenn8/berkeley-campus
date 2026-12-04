@@ -16,21 +16,24 @@
  * - The Circle of Freedom (Free Speech Monument) sits in the brick plaza (OSM way 24026033).
  *
  * Shape and size (photos on Wikimedia Commons, Category:Sproul_Hall and Category:Sproul_Plaza, matched to data)
- * - Plan from the OSM footprint (way 24025028): a centre block 21.6 x 52.5 m with wings projecting 10 m toward
- *   the plaza at both ends, a lower range along the east side, and a portico pavilion 15 m wide.
- * - Heights from the USGS 3DEP 2021 lidar surface (0.5 m): centre-block eave 102.3-102.6 and ridge 109.0 m,
- *   wing eave 97.4 and ridge 100.3 m, east range 91.8 m, pediment apex 104.1-104.2 m; ground 83.2 m at the foot
- *   of the steps, landings at 83.9 and 84.7 m, top landing 86.5-86.6 m.
- * - Portico: four unfluted Ionic columns in antis (photos), about 1.36 m diameter and 12 m to the top of the
- *   capital; three bays of windows behind, small wrought-iron balconies on the second floor, bronze doors.
+ * - Plan from the OSM footprint (way 24025028) and the 2021 lidar surface (0.5 m): a centre block 20 x 51.6 m, two
+ *   wings 38.2 x 13.6 m projecting toward the plaza, a low range along the east side, a portico pavilion 15 m wide.
+ * - Heights from the same surface: centre cornice 102.3, attic eave 104.6 behind it and ridge 109.0 m; wing eave 97.4
+ *   and ridge 100.3 m; east range 91.8 m; pediment apex 104.1-104.2 m. The aerial shows the tiled roofs as hipped rings
+ *   round flat wells with masts and ducts, and pale decks where the wings meet the centre block.
+ * - Ground 83.2 m at the foot of the steps, landings at 83.9 and 84.7 m, top landing 86.5-86.6 m.
+ * - Portico: four unfluted Ionic columns in antis (photos), about 1.36 m diameter and 12 m to the top of the capital;
+ *   four window bays each side of it, set deep; small iron balconies on the second floor; light grey painted concrete.
  * - Fountain: lidar shows a 7.2 m ring with a rim 0.45 m above the brick, centred at (-144.4, 277.3).
- * - Plaza paving: herringbone brick with a 7.2 m grid of concrete bands and diagonals around the fountain;
- *   grey pavers on Upper Sproul; salmon tiles on the landings (aerial imagery and photos).
+ * - Plaza paving (2022-24 aerial image and photos): herringbone brick only between the steps and the Student Union, with
+ *   a 7.4 m grid of pale concrete bands and thin dark diagonals; small dark grey pavers on the diagonal north and south
+ *   of it; a round pale paving just south of Sather Gate; exposed-aggregate landings with brick lines.
  */
 import * as THREE from 'three';
 import type { Landmark, LandmarkCtx, LandmarkView } from '../types';
 import { buildHall } from './building';
 import { buildPlaza } from './plaza';
+import { assemble, southMats } from '../south/model';
 import { FOUNTAIN, TH, wx, wz } from './frame';
 
 const view = (name: string, u: number, v: number, y: number, tu: number, tv: number, ty: number): LandmarkView => ({
@@ -48,44 +51,29 @@ const views: LandmarkView[] = [
 
 function build(ctx: LandmarkCtx): THREE.Object3D {
   const hall = buildHall(ctx);
-  const plaza = buildPlaza(ctx, hall.levels, hall.lamps);
+  const plaza = buildPlaza(ctx, hall.kit, hall.fine, hall.levels, hall.lamps);
 
   const stone = (ctx.mats.granite as THREE.MeshStandardMaterial).clone();
   stone.vertexColors = true;
+  stone.color.set(0xced0cd); // the painted concrete is a cool light grey, not the cream of the older granite halls
   const roof = (ctx.mats.redTile as THREE.MeshStandardMaterial).clone();
   roof.vertexColors = true;
-  const plant = (ctx.mats.grass as THREE.MeshStandardMaterial).clone();
-  plant.vertexColors = true;
-  plant.color.set(0x5f7f3c);
-  const paving = (ctx.mats.paving as THREE.MeshStandardMaterial | undefined)?.clone()
-    ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  // Herringbone square to the hall, 0.6 m pavers on Upper Sproul.
-  paving.userData.pave = { bearing: TH, slab: 0.6 };
+  roof.color.set(0xb8654a);
+  const south = southMats(ctx);
+  const paving = south.paving as THREE.MeshStandardMaterial;
+  // Small dark pavers on the diagonal.
+  const pavers = paving.clone();
+  pavers.userData.pave = { bearing: TH + Math.PI / 4, slab: 0.46 };
   // Panes that never light at night: the same reflective glass with its night glow off.
   const glassUnlit = (ctx.mats.glass as THREE.MeshStandardMaterial).clone();
   glassUnlit.emissiveIntensity = 0;
   glassUnlit.name = 'sproul glass (unlit)';
-  const mats: Record<string, THREE.Material> = {
-    stone, roof, plant, paving, glass: ctx.mats.glass, glassUnlit, dark: ctx.mats.metalDark, water: ctx.mats.water,
-  };
+  const mats: Record<string, THREE.Material> = { ...south, stone, roof, pavers, glassUnlit, water: ctx.mats.water };
 
-  const group = new THREE.Group();
-  group.name = 'sproul-hall';
-  const building = new THREE.Group();
-  building.name = 'sproul-hall-building';
-  for (const m of hall.kit.meshes(mats)) building.add(m);
-  const plazaGroup = new THREE.Group();
-  plazaGroup.name = 'sproul-plaza';
-  for (const m of plaza.kit.meshes(mats)) {
-    if (m.material === paving) m.castShadow = false;
-    plazaGroup.add(m);
-  }
-  group.add(building, plazaGroup);
-  group.userData.tris = hall.kit.tris + plaza.kit.tris;
-
-  for (const c of [...hall.colliders, ...plaza.colliders]) ctx.addCollider(c);
+  const group = assemble('sproul-hall', hall.kit, hall.fine, mats, [-12, 0], 90, 160);
+  for (const c of [...hall.colliders, ...plaza.solids.list]) ctx.addCollider(c);
   for (const w of hall.walkables) ctx.addWalkable(w);
-  for (const [u, v, y] of plaza.lamps) ctx.addLamp(wx(u, v), y, wz(u, v), { intensity: 1 });
+  for (const [u, v, y] of plaza.lamps) ctx.addLamp(wx(u, v), y, wz(u, v), { intensity: 0.75 });
   group.userData.walkables = hall.walkables;
   return group;
 }
@@ -105,6 +93,7 @@ const sproulHall: Landmark = {
     { x: -148.45, z: 264.13, r: 1.5 },
     { x: -149.66, z: 256.7, r: 1.5 },
     { x: -154.96, z: 221.34, r: 1.5 },
+    { x: -156, z: 225.9, r: 3 },
     { x: -156.58, z: 238.89, r: 1.5 },
     { x: -130.77, z: 214.25, r: 1.5 },
     { x: -108.71, z: 288.37, r: 1.5 },

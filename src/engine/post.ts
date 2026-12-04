@@ -140,6 +140,8 @@ export function scrubBloomInput(bloom: UnrealBloomPass): boolean {
 }
 
 export interface Post {
+  /** What the scene is drawn into. */
+  readonly target: THREE.WebGLRenderTarget;
   render(dt: number, t: number): void;
   /** CSS size and the pixel ratio to render at. */
   setSize(w: number, h: number, dpr: number): void;
@@ -267,6 +269,7 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   }
 
   return {
+    target,
     render(_dt, t) {
       fu.uTime.value = t;
       if (camera instanceof THREE.PerspectiveCamera) fu.uNearFar.value.set(camera.near, camera.far);
@@ -303,6 +306,7 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
       fu.uContrast.value = g.contrast;
       fu.uShadowTint.value.set(g.shadow[0], g.shadow[1], g.shadow[2]);
       fu.uHighTint.value.set(g.high[0], g.high[1], g.high[2]);
+      ao?.setNight(n);
       // Night: the dim ambient already reads dark; keep lit windows and lamp pools from being dulled.
       // (Dev: a value above 1.5 shows the occlusion alone, a negative one turns it off; both are left alone.)
       if (ao && fu.uAOStrength.value >= 0 && fu.uAOStrength.value <= 1.5) fu.uAOStrength.value = AO_STRENGTH * (1 - 0.45 * n);

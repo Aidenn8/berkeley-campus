@@ -12,7 +12,8 @@ import math
 from collections import defaultdict
 
 import shapely
-from shapely.geometry import Point, box
+from shapely.geometry import Point, Polygon, box
+from shapely.ops import unary_union
 
 from .buildings import footprint_ccw_from_above
 from .osm import polygons_of
@@ -39,8 +40,9 @@ def _height(v, default):
         return default
 
 
-def build_details(osm, bounds, g: RoadGraph, footprints, walk_lines, bus_stops) -> tuple[dict, dict]:
-    """footprints: building polygons; walk_lines: LineStrings of the walking network (for 'near a path')."""
+def build_details(osm, bounds, g: RoadGraph, footprints, walk_lines, bus_stops, closed=None, hand=None) -> tuple[dict, dict]:
+    """footprints: building polygons; walk_lines: LineStrings of the walking network (for 'near a path'); closed: ground behind
+    the fences of building sites (no bins there); hand: furniture.json."""
     minx, maxx, minz, maxz = bounds
     clip = box(minx, minz, maxx, maxz)
     fp_tree = shapely.STRtree(footprints)
@@ -50,7 +52,8 @@ def build_details(osm, bounds, g: RoadGraph, footprints, walk_lines, bus_stops) 
     def indoors(p: Point, pad=0.0) -> bool:
         return len(fp_tree.query(p.buffer(pad) if pad else p, predicate="intersects")) > 0
 
-    # hedges
+    # hedges, but for those a landmark draws itself
+    own = unary_union([Polygon(e["poly"]) for e in hand["hedges"]["none"]]) if hand else Polygon()
     hedges = []
     for wid, (nds, t) in osm.ways.items():
         if not t or t.get("barrier") != "hedge":
@@ -60,12 +63,14 @@ def build_details(osm, bounds, g: RoadGraph, footprints, walk_lines, bus_stops) 
             continue
         g_ = ln.intersection(clip)
         for part in getattr(g_, "geoms", [g_]):
-            if part.is_empty or part.geom_type != "LineString" or part.length < 1.0:
+            if part.is_empty or part.geom_type != "LineString" or part.length < 1.0 or own.contains(part):
                 continue
             pts = [[_r(x, 1), _r(z, 1)] for x, z in part.simplify(0.3).coords]
             hedges.append({"points": pts, "height": _r(_height(t.get("height"), 1.2), 2)})
     for ft in osm.areas(lambda t: t.get("barrier") == "hedge"):
         for p in polygons_of(ft.geom.intersection(clip)):
+            if own.contains(p):
+                continue
             pts = [[_r(x, 1), _r(z, 1)] for x, z in p.exterior.simplify(0.3).coords]
             hedges.append({"points": pts, "height": _r(_height(ft.tags.get("height"), 1.2), 2)})
 
@@ -88,7 +93,7 @@ def build_details(osm, bounds, g: RoadGraph, footprints, walk_lines, bus_stops) 
     bins = []
     for ft in osm.points(lambda t: t.get("amenity") in ("waste_basket", "waste_disposal")):
         p = ft.geom
-        if not clip.contains(p) or indoors(p):
+        if not clip.contains(p) or indoors(p) or (closed is not None and closed.contains(p)):
             continue
         if walk_tree is not None and walk_lines[int(walk_tree.nearest(p))].distance(p) > 25.0:
             continue

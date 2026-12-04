@@ -3,8 +3,8 @@
  * sparse), bikes parked in the racks (varied colours; some racks full, some empty, fewer at night), club tables
  * along Upper Sproul on weekday daytimes (folding tables with plain cloths and generic banners, no names or
  * logos; packed away at night and at weekends), café tables and chairs on the Golden Bear Café and Free Speech
- * Movement Café terraces, flyer columns and newspaper boxes on Sproul, and public art (OSM artwork points) as
- * simple abstract sculptures on plinths.
+ * Movement Café terraces, flyer columns and newspaper boxes on Sproul, and the campus sculptures and
+ * memorials (sculptures.ts).
  *
  * Everything is one BatchedMesh (one draw, one shadow draw): instances are shown by distance (small things
  * within the tier's smallPropFar, bigger ones a little further), view and time of day, and shrink away at the
@@ -21,6 +21,8 @@ import { pointInPolygon } from './grove';
 import { pathIndex } from './suburbs';
 import { frustumHalfAngle, makeCone, setCone, sphereInCone } from './cull';
 import { LAMP_EMIT, PAINT_COLOR_VERTEX, siteIndex, SPROUL, sproulX, sproulZ } from './plants';
+import { artModels, artSpec, MORE_ART, type ArtKind } from './sculptures';
+import { marbleBench, memoModels, PLAQUES, REAL_MARK, yawOf, type MemoKind } from './memorials';
 import type { SharedUniforms } from './uniforms';
 import type { WorldTier } from './settings';
 
@@ -84,7 +86,7 @@ export function bikeParked(rack: number, slot: number, hours: number): boolean {
 
 export type PropKind =
   | 'bin' | 'binTrio' | 'bike' | 'clubA' | 'clubB' | 'clubC' | 'cafeRound' | 'cafeUmbrella' | 'cafeSquare'
-  | 'kiosk' | 'newsBoxes' | 'artStack' | 'artRing' | 'artTwist' | 'artOrb' | 'artBear' | 'artLantern'
+  | 'kiosk' | 'newsBoxes' | ArtKind | MemoKind
   | 'vendorA' | 'vendorB' | 'banner';
 
 export type PropRule = 'always' | 'club' | 'bike' | 'vendor';
@@ -114,7 +116,42 @@ export interface PropSource {
   paths: readonly PathLine[];
   points: Points;
   details?: Details;
-  traffic?: Pick<Traffic, 'entrances'>;
+  traffic?: Pick<Traffic, 'entrances'> & Partial<Pick<Traffic, 'edges' | 'crossings'>>;
+}
+
+/**
+ * Whether something standing within `r` of (x, z) stays out of every street, its junctions and the ends of its crosswalks
+ * (people wait and walk there).
+ */
+export function clearOfStreets(t: Partial<Pick<Traffic, 'edges' | 'crossings'>> | undefined, x: number, z: number, r: number): boolean {
+  for (const e of t?.edges ?? []) {
+    if (e.kind === 'service') continue;
+    const reach = e.width / 2 + r;
+    for (let i = 1; i < e.points.length; i++) {
+      const [ax, az] = e.points[i - 1], [bx, bz] = e.points[i];
+      if (Math.min(ax, bx) - reach > x || Math.max(ax, bx) + reach < x || Math.min(az, bz) - reach > z || Math.max(az, bz) + reach < z) continue;
+      const vx = bx - ax, vz = bz - az, l2 = vx * vx + vz * vz;
+      const u = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / l2)) : 0;
+      if (Math.hypot(x - ax - vx * u, z - az - vz * u) < reach) return false;
+    }
+  }
+  for (const c of t?.crossings ?? []) {
+    const e = t!.edges?.[c.edge];
+    if (!e || e.kind === 'service') continue;
+    const half = e.width / 2 + 3;
+    const dx = x - c.x, dz = z - c.z;
+    if (dx * dx + dz * dz > (half + 4) ** 2) continue;
+    let best = Infinity, tx = 1, tz = 0;
+    for (let i = 1; i < e.points.length; i++) {
+      const [ax, az] = e.points[i - 1], [bx, bz] = e.points[i];
+      const vx = bx - ax, vz = bz - az, l2 = vx * vx + vz * vz || 1;
+      const u = Math.max(0, Math.min(1, ((c.x - ax) * vx + (c.z - az) * vz) / l2));
+      const d = Math.hypot(c.x - ax - vx * u, c.z - az - vz * u);
+      if (d < best) { best = d; tx = vx / Math.sqrt(l2); tz = vz / Math.sqrt(l2); }
+    }
+    if (Math.abs(dx * tx + dz * tz) < c.width / 2 + r && Math.abs(dx * tz - dz * tx) < half) return false;
+  }
+  return true;
 }
 
 const spX = sproulX, spZ = sproulZ;
@@ -131,13 +168,15 @@ export const CAFES = [
 ] as const;
 
 export const BIN_COLORS = [0x2f4a35, 0x26302b, 0x37403a];
+/** Black slatted bins behind the planes of Sproul Plaza, one or a pair to a tree (Flickr "Berkeley: UC Berkeley - Sproul Plaza"). */
+export const SPROUL_BINS: [number, number][] = [[-129.1, 321.5], [-130.9, 314.7], [-129.9, 315], [-119.8, 320.6], [-121.7, 313.4], [-120.9, 313.2]];
 export const BIKE_COLORS = [0x1d1f22, 0x1d1f22, 0xe8e6e0, 0xa7adb3, 0xb3261e, 0x2952a3, 0x1f7a7a, 0x3f7a35, 0xe0b53a, 0xd8662a, 0x23345e, 0x6b6d45, 0x8c2f5a];
 export const BANNER_COLORS = [0x1d4f91, 0xc8102e, 0x2e8540, 0xf2b705, 0x6a2c91, 0xe36c0a, 0x00838f, 0xd63384, 0x111111, 0x4a7f2c];
 export const UMBRELLA_COLORS = [0xe9e1cc, 0x2f5d3a, 0x8f2d2a];
 /** Telegraph street-vendor umbrellas: faded market colours (no names or logos). */
 export const VENDOR_COLORS = [0x2f6db0, 0xc8402e, 0xe0b53a, 0x2e8a6a, 0x7a3d8f, 0xe8e2d0, 0xd8662a];
-/** Lamp-post banner colours: Berkeley blue and gold, alternating by post (plain cloth, no lettering). */
-export const LAMP_BANNER_COLORS = [0x23407a, 0xe0a91c];
+/** Banners on the city's street masts, south of campus and downtown: yellow or teal cloth (plain, no lettering). */
+export const LAMP_BANNER_COLORS = [0xe0a73a, 0x3e94a6];
 
 /**
  * Telegraph Avenue's east sidewalk, Bancroft to Dwight: the shop front line (OSM building edge) the vendor
@@ -151,18 +190,19 @@ export function vendorOut(weekday: number, hours: number, h: number): boolean {
   return hours >= 10 + h && hours < 17.5 + 1.5 * hash1(Math.floor(h * 1e6) + 3);
 }
 
-/** Lamps that carry banners: on campus (not the city streets), every other post or so. */
-export function bannerLamp(x: number, z: number, i: number): boolean {
-  return x > -420 && x < 560 && z > -330 && z < 300 && hash1(i * 613 + 7) < 0.55;
+/**
+ * Lamps that carry a banner: the street masts of the shopping streets, every other one or so (photographs: the Hotel
+ * Durant, Telegraph at Durant, Oxford at Center and at BAMPFA). The campus lanterns have none in photographs of Upper
+ * Sproul, Campanile Way, the Esplanade and Memorial Glade; the few that do are in LANTERN_BANNERS.
+ */
+export function bannerLamp(x: number, z: number, i: number, mast: boolean): boolean {
+  return mast && ((x > -330 && x < 130 && z > 385 && z < 700) || (x < -680 && z > -60 && z < 330)) && hash1(i * 613 + 7) < 0.55;
 }
-export const ART_COLORS: Record<ArtKind, number[]> = {
-  artBear: [0x6e5232, 0x5f4a30],
-  artLantern: [0xffffff],
-  artStack: [0x7a5a3a, 0x6b4a30],
-  artRing: [0xb7bcc1, 0x8a5a3c],
-  artTwist: [0xa8382a, 0x2d2d2d, 0xd8a21e],
-  artOrb: [0x7a5a3a, 0xb7bcc1],
-};
+/** Campus lanterns with a banner in photographs (the stair by Stephens Hall, the door of Anthropology & Art Practice): the
+ *  lantern nearest to x, z; the side the cloth hangs on (yaw); its colour. */
+const LANTERN_BANNERS: { x: number; z: number; yaw: number; color: number }[] = [
+  { x: -5, z: 85, yaw: Math.PI, color: 0xd9d6cf }, { x: 247, z: 226, yaw: -2.23, color: 0x2c3c63 },
+];
 
 export function planCampusProps(src: PropSource, env: PropEnv): PropItem[] {
   const sites = siteIndex(src.buildings, 0);
@@ -202,6 +242,13 @@ export function planCampusProps(src: PropSource, env: PropEnv): PropItem[] {
   };
   const binNear = (x: number, z: number, r: number) => bins.some(([bx, bz]) => (bx - x) ** 2 + (bz - z) ** 2 < r * r);
   (src.details?.trashCans ?? []).forEach(([x, z], i) => { addBin(x, z, hash1(i * 7 + 3) * Math.PI * 2, i); });
+  if (src.points.fountains.some((f) => f.name === REAL_MARK)) for (const [x, z] of SPROUL_BINS) {
+    const s = spot(x, z, 0.3);
+    if (!s) continue;
+    const y = env.heightAt(...s);
+    items.push({ kind: 'bin', x: s[0], y, z: s[1], yaw: 0, color: 0x1c1d1f, big: false, rule: 'always', h: 0, slot: 0, collider: cyl(s[0], y, s[1], 0.3, 0.98) });
+    bins.push(s);
+  }
   // Where the data has no bin nearby: one at the end of some benches, and beside a few main doors.
   src.points.benches.forEach((b, i) => {
     if (hash1(i * 101 + 9) > 0.4 || binNear(b.x, b.z, 30)) return;
@@ -214,7 +261,8 @@ export function planCampusProps(src: PropSource, env: PropEnv): PropItem[] {
     addBin(x, z, b.yaw, 5000 + i);
   });
   for (const [i, d] of (src.traffic?.entrances ?? []).entries()) {
-    if (!d.main || hash1(i * 37 + 5) > 0.25 || binNear(d.x, d.z, 25)) continue;
+    // (A landmark has its doors where its photographs show them, not at the map's point: no guess there.)
+    if (!d.main || src.buildings[d.building]?.landmark || hash1(i * 37 + 5) > 0.25 || binNear(d.x, d.z, 25)) continue;
     // Entrance yaw faces out of the building: outward (-sin, -cos), along the wall (cos, -sin).
     const ox = -Math.sin(d.yaw), oz = -Math.cos(d.yaw);
     const sx = Math.cos(d.yaw), sz = -Math.sin(d.yaw);
@@ -264,7 +312,8 @@ export function planCampusProps(src: PropSource, env: PropEnv): PropItem[] {
       collider: box(x, y, z, yaw, 0.95, kind === 'clubB' ? 0.7 : 0.39, 0.45, false),
     });
   });
-  for (const [u, v, kind] of [[-46.5, -66, 'kiosk'], [-20.8, -33, 'kiosk'], [-47.5, -77.5, 'newsBoxes']] as const) {
+  // The plaza's real bulletin kiosks are part of src/landmarks/sproul-hall, so no made-up flyer columns here.
+  for (const [u, v, kind] of [[-47.5, -77.5, 'newsBoxes']] as [number, number, PropKind][]) {
     const s = spot(spX(u, v), spZ(u, v), kind === 'kiosk' ? 0.5 : 0.7);
     if (!s) continue;
     const y = env.heightAt(s[0], s[1]);
@@ -327,6 +376,7 @@ export function planCampusProps(src: PropSource, env: PropEnv): PropItem[] {
       const sp = spot(x0, z0, 1.0, 0.6);
       if (!sp) continue;
       const [x, z] = sp;
+      if (!clearOfStreets(src.traffic, x, z, 0.9)) continue; // Durant Avenue cuts through the row
       const y = env.heightAt(x, z);
       // Facing the shop fronts, so shoppers stand between the table and the windows.
       const yaw = Math.atan2(-T.nx, -T.nz);
@@ -338,42 +388,46 @@ export function planCampusProps(src: PropSource, env: PropEnv): PropItem[] {
     }
   }
 
-  // ---- banners on campus lamp posts ---------------------------------------------------------------------------
-  src.points.lamps.forEach(([x, z], i) => {
-    if (!bannerLamp(x, z, i)) return;
+  // ---- banners on street masts --------------------------------------------------------------------------------
+  src.points.lamps.forEach(([x, z, arm], i) => {
+    if (!bannerLamp(x, z, i, arm !== undefined)) return;
     items.push({
-      kind: 'banner', x, y: env.heightAt(x, z) - 0.05, z, yaw: hash1(i * 613 + 9) * Math.PI * 2,
+      // the cloth hangs towards the houses, square to the street
+      kind: 'banner', x, y: env.heightAt(x, z) - 0.05, z, yaw: (arm ?? 0) - Math.PI / 2,
       color: LAMP_BANNER_COLORS[Math.floor(hash1(i * 613 + 11) * 2)], big: true, rule: 'always', h: 0, slot: 0,
     });
   });
 
-  // ---- public art ----------------------------------------------------------------------------------------------
-  // Named animal sculptures (the campus has many bears) get a generic bronze animal; stone lanterns a lantern;
-  // everything else a generic abstract piece. None copies a particular work's form.
-  (src.details?.artwork ?? []).forEach((a, i) => {
-    // Points at a wall are murals or reliefs, not free-standing pieces; skip them and anything already modelled.
-    if (sites.inBuilding(a.x, a.z, 1.6) || blocked(a.x, a.z, 0.8)) return;
-    const kind = artKind(a.name, i);
-    const cols = ART_COLORS[kind];
-    const y = env.heightAt(a.x, a.z);
-    const yaw = hash1(i * 389 + 2) * Math.PI * 2;
-    items.push({
-      kind, x: a.x, y, z: a.z, yaw, color: cols[Math.floor(hash1(i * 389 + 3) * cols.length)], big: true, rule: 'always', h: 0, slot: 0,
-      collider: kind === 'artTwist' ? cyl(a.x, y, a.z, 0.75, 0.4) : kind === 'artLantern' ? cyl(a.x, y, a.z, 0.4, 1.9, false)
-        : kind === 'artBear' ? box(a.x, y, a.z, yaw, 0.95, 0.3, 0.5) : box(a.x, y, a.z, yaw, 0.65, 0.5, 0.65),
+  for (const b of LANTERN_BANNERS) {
+    const near = src.points.lamps.filter((l) => l[2] === undefined && Math.hypot(l[0] - b.x, l[1] - b.z) < 5)
+      .sort((p, q) => Math.hypot(p[0] - b.x, p[1] - b.z) - Math.hypot(q[0] - b.x, q[1] - b.z))[0];
+    if (!near) continue;
+    items.push({ // (the model is made for the taller masts)
+      kind: 'banner', x: near[0], y: env.heightAt(near[0], near[1]) - 2.7, z: near[1], yaw: b.yaw, color: b.color, big: true, rule: 'always', h: 0, slot: 0,
     });
-  });
+  }
+
+  // ---- public art ----------------------------------------------------------------------------------------------
+  // The works sculptures.ts knows by name; nothing is made up for the others.
+  for (const a of [...(src.details?.artwork ?? []).map((w) => ({ x: w.x, z: w.z, spec: artSpec(w.name) })), ...MORE_ART.filter((m) => src.points.fountains.some((f) => f.name === m.pool))]) {
+    const spec = a.spec;
+    // Points at a wall are murals or reliefs, not free-standing pieces; skip them and anything already modelled.
+    if (!spec || (spec.afloat === undefined && (sites.inBuilding(a.x, a.z, 1.6) || blocked(a.x, a.z, 0.8)))) continue;
+    const y = env.heightAt(a.x, a.z) + (spec.afloat ?? 0), [hx, hy, hz] = spec.box;
+    items.push({ kind: spec.kind, x: a.x, y, z: a.z, yaw: spec.yaw, color: spec.color, big: true, rule: 'always', h: 0, slot: 0, collider: box(a.x, y, a.z, spec.yaw, hx, hy, hz) });
+  }
+  // Marble memorial benches, and plaques on low stones (memorials.ts).
+  const memo = (kind: MemoKind, x: number, z: number, yaw: number, hx: number, hy: number, hz: number) => {
+    const y = env.heightAt(x, z);
+    items.push({ kind, x, y, z, yaw, color: 0xffffff, big: kind === 'memoBench', rule: 'always', h: 0, slot: 0, collider: box(x, y, z, yaw, hx, hy, hz) });
+  };
+  for (const b of src.points.benches) if (marbleBench(b.x, b.z)) memo('memoBench', b.x, b.z, b.yaw + Math.PI, 1.25, 0.26, 0.32);
+  if (src.points.fountains.some((f) => f.name === REAL_MARK)) for (const p of PLAQUES) {
+    const flat = p.kind === 'memoLandmark';
+    memo(p.kind, p.x, p.z, yawOf(p.facing), flat ? 0.75 : 0.44, flat ? 0.02 : 0.2, flat ? 0.6 : 0.24);
+  }
 
   return items;
-}
-
-/** Sculpture model for an OSM artwork: generic animal for bears and big cats, a stone lantern, or abstract. */
-export type ArtKind = 'artStack' | 'artRing' | 'artTwist' | 'artOrb' | 'artBear' | 'artLantern';
-export function artKind(name: string | undefined, i: number): ArtKind {
-  if (name && /bear|grizzl|smilodon|lion|tiger/i.test(name)) return 'artBear';
-  if (name && /lantern/i.test(name)) return 'artLantern';
-  const kinds = ['artStack', 'artRing', 'artTwist', 'artOrb'] as const;
-  return kinds[Math.floor(hash1(i * 389 + 1) * kinds.length)];
 }
 
 /** Is a prop shown at this time? */
@@ -654,91 +708,6 @@ function newsBoxesModel(): THREE.BufferGeometry {
   return model(parts);
 }
 
-/** Abstract sculptures on granite plinths. Generic forms (no real artwork's shape). */
-function artModel(kind: 'artStack' | 'artRing' | 'artTwist' | 'artOrb'): THREE.BufferGeometry {
-  const parts: Part[] = [];
-  const granite = 0xb8b2a6;
-  if (kind === 'artTwist') {
-    parts.push([cylAt(0.75, 0.75, 0.4, 0, 0, 0, 16), granite]);
-    for (let i = 0; i < 9; i++) {
-      const g = boxAt(0.7 - i * 0.03, 0.26, 0.24, 0, 0.53 + i * 0.27, 0);
-      g.rotateY(i * 0.24);
-      parts.push([g, 0xffffff, 1]);
-    }
-    return model(parts);
-  }
-  parts.push([boxAt(1.2, 1.0, 1.2, 0, 0.5, 0), granite]);
-  parts.push([boxAt(1.3, 0.06, 1.3, 0, 1.0, 0), 0xc8c2b6]);
-  if (kind === 'artStack') {
-    const blocks: [number, number, number, number, number, number][] = [[0.8, 0.45, 0.6, 0.05, 0, 0.1], [0.6, 0.4, 0.55, -0.12, 0.45, -0.05], [0.5, 0.55, 0.4, 0.1, 0.85, 0.08], [0.32, 0.3, 0.32, -0.05, 1.4, -0.02]];
-    for (const [w, h, d, x, y, z] of blocks) {
-      const g = boxAt(w, h, d, x, 1.03 + y + h / 2, z);
-      g.rotateY(y * 0.6);
-      parts.push([g, 0xffffff, 1]);
-    }
-  } else if (kind === 'artRing') {
-    const ring = new THREE.TorusGeometry(0.75, 0.14, 8, 28);
-    ring.translate(0, 1.03 + 0.75 + 0.12, 0);
-    parts.push([ring, 0xffffff, 1]);
-    parts.push([boxAt(0.3, 0.14, 0.3, 0, 1.1, 0), 0xffffff, 1]);
-  } else {
-    parts.push([cylAt(0.12, 0.08, 0.9, 0, 1.03, 0, 10), 0xffffff, 1]);
-    const orb = new THREE.IcosahedronGeometry(0.42, 2);
-    orb.translate(0, 1.03 + 0.9 + 0.38, 0);
-    parts.push([orb, 0xffffff, 1]);
-  }
-  return model(parts);
-}
-
-/** A generic standing four-legged animal in bronze (painted) on a low granite plinth, ~1.5 m long. */
-function bearModel(): THREE.BufferGeometry {
-  const parts: Part[] = [];
-  const P = 0.55;
-  parts.push([boxAt(1.9, P, 1.0, 0, P / 2, 0), 0xb8b2a6]);
-  parts.push([boxAt(2.0, 0.05, 1.1, 0, P, 0), 0xc8c2b6]);
-  const blob = (rx: number, ry: number, rz: number, x: number, y: number, z: number, d = 1) => {
-    const g = new THREE.IcosahedronGeometry(1, d);
-    g.scale(rx, ry, rz);
-    g.translate(x, y, z);
-    return g;
-  };
-  const y0 = P + 0.05;
-  // Body (heavier at the shoulder hump), head, snout, ears, four legs.
-  parts.push([blob(0.68, 0.38, 0.34, 0, y0 + 0.72, 0), 0xffffff, 1]);
-  parts.push([blob(0.32, 0.3, 0.3, 0.32, y0 + 0.86, 0), 0xffffff, 1]);
-  parts.push([blob(0.2, 0.19, 0.18, 0.82, y0 + 0.78, 0), 0xffffff, 1]);
-  parts.push([blob(0.12, 0.08, 0.08, 1.0, y0 + 0.73, 0, 0), 0xffffff, 1]);
-  for (const s of [-1, 1]) parts.push([blob(0.06, 0.07, 0.04, 0.78, y0 + 0.97, s * 0.11, 0), 0xffffff, 1]);
-  for (const [x, z] of [[0.42, 0.17], [0.42, -0.17], [-0.42, 0.17], [-0.42, -0.17]]) {
-    parts.push([cylAt(0.1, 0.12, 0.62, x, y0, z, 7), 0xffffff, 1]);
-    parts.push([blob(0.13, 0.05, 0.11, x + 0.04, y0 + 0.03, z, 0), 0xffffff, 1]);
-  }
-  return model(parts);
-}
-
-/** A stone garden lantern: base, post, light box with openings, wide cap and finial (granite grey). */
-function lanternModel(): THREE.BufferGeometry {
-  const parts: Part[] = [];
-  const stone = 0x9d978c, dark = 0x2e2b27;
-  parts.push([cylAt(0.42, 0.38, 0.22, 0, 0, 0, 6), stone]);
-  parts.push([cylAt(0.13, 0.13, 0.75, 0, 0.22, 0, 6), stone]);
-  parts.push([cylAt(0.3, 0.36, 0.16, 0, 0.97, 0, 6), stone]);
-  parts.push([cylAt(0.26, 0.26, 0.36, 0, 1.13, 0, 6), stone]);
-  for (let k = 0; k < 3; k++) {
-    const g = boxAt(0.16, 0.2, 0.03, 0, 1.31, 0.255);
-    g.rotateY((k / 3) * Math.PI * 2);
-    parts.push([g, dark]);
-  }
-  const cap = new THREE.ConeGeometry(0.55, 0.32, 6);
-  cap.translate(0, 1.65, 0);
-  parts.push([cap, stone]);
-  parts.push([cylAt(0.06, 0.06, 0.12, 0, 1.81, 0, 6), stone]);
-  const top = new THREE.SphereGeometry(0.09, 6, 4);
-  top.translate(0, 1.98, 0);
-  parts.push([top, stone]);
-  return model(parts);
-}
-
 /**
  * Street-vendor stall: a folding table under a market umbrella (painted), with goods (A: jewellery trays and a
  * rack of tie-dye shirts; B: stacked prints and stickers on a board), a stool and a crate behind.
@@ -790,17 +759,14 @@ function vendorModel(variant: 'A' | 'B'): THREE.BufferGeometry {
   return model(parts);
 }
 
-/** A pair of plain cloth banners on brackets either side of a lamp post (painted Berkeley blue or gold). */
+/** A plain cloth banner between two brackets on one side of a street mast (painted yellow or teal). */
 function bannerModel(): THREE.BufferGeometry {
   const parts: Part[] = [];
-  const y0 = 2.35, y1 = 3.55;
-  for (const sx of [-1, 1]) {
-    parts.push([rod([sx * 0.06, y1 + 0.05, 0], [sx * 0.62, y1 + 0.05, 0], 0.014, 4), 0x1e2124]);
-    parts.push([rod([sx * 0.06, y0 + 0.05, 0], [sx * 0.62, y0 + 0.05, 0], 0.014, 4), 0x1e2124]);
-    // The cloth, a hair off the brackets, with a pale band near the foot (no lettering).
-    parts.push([boxAt(0.52, y1 - y0, 0.012, sx * 0.36, (y0 + y1) / 2, 0), 0xffffff, 1]);
-    parts.push([boxAt(0.52, 0.07, 0.014, sx * 0.36, y0 + 0.2, 0), 0xf1ece0]);
-  }
+  const y0 = 4.5, y1 = 6.4;
+  for (const y of [y0, y1]) parts.push([rod([0.05, y + 0.05, 0], [0.84, y + 0.05, 0], 0.016, 4), 0x2a211c]);
+  // The cloth, a hair off the brackets, with a pale band near the foot (no lettering).
+  parts.push([boxAt(0.68, y1 - y0, 0.012, 0.48, (y0 + y1) / 2 + 0.05, 0), 0xffffff, 1]);
+  parts.push([boxAt(0.68, 0.3, 0.014, 0.48, y0 + 0.45, 0), 0xf1ece0]);
   return model(parts);
 }
 
@@ -810,8 +776,7 @@ export function propModels(): Record<PropKind, THREE.BufferGeometry> {
     clubA: clubModel(0x1c1c1e, 'A'), clubB: clubModel(0x1f2f57, 'B'), clubC: clubModel(0xe9e6de, 'C'),
     cafeRound: cafeModel('round'), cafeUmbrella: cafeModel('umbrella'), cafeSquare: cafeModel('square'),
     kiosk: kioskModel(), newsBoxes: newsBoxesModel(),
-    artStack: artModel('artStack'), artRing: artModel('artRing'), artTwist: artModel('artTwist'), artOrb: artModel('artOrb'),
-    artBear: bearModel(), artLantern: lanternModel(),
+    ...artModels(), ...memoModels(),
     vendorA: vendorModel('A'), vendorB: vendorModel('B'), banner: bannerModel(),
   };
 }

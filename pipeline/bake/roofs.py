@@ -108,6 +108,10 @@ class Mesh:
         self.uv: list[tuple] = []
         self.part: list[int] = []
         self.tri: list[tuple] = []
+        # per vertex, from `at` when it was added: the building's zone, and a key that keeps quads with different
+        # bottoms from sharing vertices
+        self.at: tuple[int, float] = (0, 0.0)
+        self.mark: list[tuple[int, float]] = []
 
     def add_tri(self, a, b, c, part: int, facing=None, uvs=None):
         """Adds a triangle wound so its front faces `facing`; the stored normal is the true face normal."""
@@ -131,6 +135,7 @@ class Mesh:
             self.nor.append(tuple(nn))
             self.uv.append(tuple(t))
             self.part.append(part)
+            self.mark.append(self.at)
         self.tri.append((i0, i0 + 1, i0 + 2))
 
     def add_quad(self, a, b, c, d, part, normal, uvs):
@@ -143,6 +148,7 @@ class Mesh:
             self.nor.append(tuple(n))
             self.uv.append(tuple(t))
             self.part.append(part)
+            self.mark.append(self.at)
         for tri in ((0, 1, 2), (0, 2, 3)):
             p0, p1, p2 = (pts[k] for k in tri)
             cr = np.cross(p1 - p0, p2 - p0)
@@ -337,3 +343,155 @@ def parapet(mesh: Mesh, poly: Polygon, eave: float, height: float, inset: float 
             inward = np.array([-d[1] / ln, 0.0, d[0] / ln])
             mesh.add_quad((rb[i, 0], eave, rb[i, 1]), (rb[j, 0], eave, rb[j, 1]), (rb[j, 0], y1, rb[j, 1]), (rb[i, 0], y1, rb[i, 1]),
                           part, inward, ((rb[i, 0], rb[i, 1]), (rb[j, 0], rb[j, 1]), (rb[j, 0], rb[j, 1]), (rb[i, 0], rb[i, 1])))
+
+
+# ---------------------------------------------------------------- pitched roofs as faces
+#
+# A face is (polygon, (a, b, c)): the roof plane y = a x + b z + c over that polygon. Faces of one roof tile its plan.
+
+def ring_edges(poly: Polygon) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Every edge of the polygon, interior on the left, rings in order (exterior first)."""
+    return [(r[i], r[(i + 1) % len(r)]) for r in _rings(poly) for i in range(len(r))]
+
+
+def open_ends(poly: Polygon, eaves, reach: float) -> Polygon:
+    """The outline a pitched roof is computed on: edges that are not eaves (gable ends, ends that run into a taller
+    wall) are pushed `reach` metres out along the eaves next to them, so the ridge runs level through them."""
+    eaves = set(eaves)
+    add = []
+    k = 0
+    for r in _rings(poly):
+        n = len(r)
+        E = [(r[i], r[(i + 1) % n]) for i in range(n)]
+        D = [(b - a) / max(float(np.hypot(*(b - a))), 1e-9) for a, b in E]
+        N = [np.array([d[1], -d[0]]) for d in D]  # outward
+        is_open = [k + i not in eaves for i in range(n)]
+        for i in range(n):
+            if not is_open[i]:
+                continue
+            a, b = E[i]
+            p, q = (i - 1) % n, (i + 1) % n
+
+            def push(v, d, nb_open):
+                if nb_open:
+                    return v + N[i] * reach
+                c = float(d @ N[i])
+                return v + d * (reach / c) if c > 0.35 else v + N[i] * reach
+
+            pa, pb = push(a, D[p], is_open[p]), push(b, -D[q], is_open[q])
+            add.append(Polygon([a, b, pb, pa]).buffer(0))
+            if is_open[q]:  # the corner between two open edges
+                add.append(shapely.MultiPoint([b, b + N[i] * reach, b + (N[i] + N[q]) * reach, b + N[q] * reach]).convex_hull)
+        k += n
+    if not add:
+        return poly
+    g = shapely.union_all([poly.buffer(1e-4, join_style="mitre")] + [a.buffer(1e-4, join_style="mitre") for a in add if a.area > 1e-6])
+    g = max(_polys(g), key=lambda p: p.area)
+    return g.simplify(0.01)
+
+
+def _merge_faces(tris, planes):
+    out = []
+    groups: dict[int, list] = {}
+    for t, i in tris:
+        groups.setdefault(i, []).append(t)
+    for i, ts in groups.items():
+        g = shapely.union_all([t.buffer(0) for t in ts], grid_size=1e-5)
+        out.append((g, planes[i]))
+    return out
+
+
+def pitched_faces(poly: Polygon, outline: Polygon, eaves, eave: float, slope: float, cap: float, reach: float):
+    """Faces of a pitched roof over `poly`: it rises from the eave edges of `outline` at `slope` (rise per metre) and
+    is cut flat at `cap`."""
+    ext = open_ends(outline, eaves, reach)
+    m = Mesh()
+    hipped_roof(m, ext, eave, slope, top=cap if math.isfinite(cap) else None)
+    planes, keys = [], {}
+    for a, b in ring_edges(ext):
+        d = b - a
+        ln = float(np.hypot(*d))
+        if ln < 1e-6:
+            continue
+        nin = np.array([-d[1], d[0]]) / ln  # inward
+        p = (slope * nin[0], slope * nin[1], eave - slope * float(a @ nin))
+        key = tuple(round(v, 3) for v in p[:2]) + (round(p[2], 2),)
+        if key in keys:
+            continue
+        keys[key] = len(planes)
+        planes.append(p)
+    if math.isfinite(cap):
+        planes.append((0.0, 0.0, cap))
+    A = np.array(planes)
+    P = np.asarray(m.pos)
+    tris = []
+    for t in m.tri:
+        v = P[list(t)]
+        err = np.abs(A[:, :1] * v[:, 0] + A[:, 1:2] * v[:, 2] + A[:, 2:] - v[:, 1]).max(1)
+        g = Polygon(v[:, [0, 2]])
+        if g.area > 1e-9:
+            tris.append((g, int(err.argmin())))
+    out = []
+    left = poly
+    for g, pl in _merge_faces(tris, planes):
+        for p in _polys(g.simplify(2e-3).intersection(poly)):
+            if p.area > 1e-3:
+                out.append((p, pl))
+    if out:
+        left = poly.difference(shapely.union_all([p.buffer(1e-4, join_style="mitre") for p, _ in out]))
+        for p in _polys(left):
+            if p.area > 0.02:
+                out.append((p, (0.0, 0.0, eave)))
+    return out or [(poly, (0.0, 0.0, eave))]
+
+
+def plane_at(pl, x, z):
+    return pl[0] * x + pl[1] * z + pl[2]
+
+
+def edge_profile(faces, a, b) -> list[tuple[float, float]]:
+    """Roof height along the segment a-b: [(t in 0..1, y)], straight in between."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    if len(faces) == 1:
+        pl = faces[0][1]
+        return [(0.0, plane_at(pl, *a)), (1.0, plane_at(pl, *b))]
+    d = b - a
+    ln = float(np.hypot(*d))
+    # a hair inside the zone (interior on the left), so the faces that own the edge are found
+    nin = np.array([-d[1], d[0]]) / ln
+    seg = shapely.LineString([a + nin * 0.004, b + nin * 0.004])
+    spans = []
+    for p, pl in faces:
+        g = seg.intersection(p)
+        for part in getattr(g, "geoms", [g]):
+            if part.geom_type != "LineString" or part.length < 0.01:
+                continue
+            c = np.asarray(part.coords)
+            t = np.clip((c[[0, -1]] - a) @ d / (ln * ln), 0, 1)
+            spans.append((float(t.min()), float(t.max()), pl))
+    if not spans:
+        p = min(faces, key=lambda f: f[0].distance(shapely.Point((a + b) / 2)))[1]
+        return [(0.0, plane_at(p, *a)), (1.0, plane_at(p, *b))]
+    spans.sort(key=lambda s: s[0])
+    out = []
+    for i, (t0, t1, pl) in enumerate(spans):
+        t0 = 0.0 if i == 0 else t0
+        t1 = 1.0 if i == len(spans) - 1 else t1
+        y0, y1 = plane_at(pl, *(a + d * t0)), plane_at(pl, *(a + d * t1))
+        if out and t0 - out[-1][0] < 0.002:
+            if abs(out[-1][1] - y0) < 0.05:
+                out[-1] = (out[-1][0], max(out[-1][1], y0))
+            else:
+                out.append((out[-1][0], y0))
+        else:
+            out.append((t0, y0))
+        out.append((t1, y1))
+    # drop points that lie on the line between their neighbours
+    i = 1
+    while i < len(out) - 1:
+        (t0, y0), (t1, y1), (t2, y2) = out[i - 1:i + 2]
+        if t2 - t0 > 1e-9 and t1 > t0 and t2 > t1 and abs(y0 + (y2 - y0) * (t1 - t0) / (t2 - t0) - y1) < 0.02:
+            out.pop(i)
+        else:
+            i += 1
+    return out

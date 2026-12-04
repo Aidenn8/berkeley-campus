@@ -19,7 +19,9 @@ import { createLampMap } from './lampLight';
 import { createBuildings } from './buildings';
 import { createBuildingDetail, type BuildingDetailStats } from './buildingDetail';
 import { createTrees } from './trees';
-import { createProps } from './props';
+import { createSites } from './sites';
+import { createTerraces } from './terraces';
+import { createProps, MAST_REACH } from './props';
 import { createWater } from './water';
 import { createHorizon } from './horizon';
 import { createSuburbs, type SuburbTree } from './suburbs';
@@ -34,6 +36,7 @@ import { createGrass } from './grass';
 import type { LandmarkCover } from './landmarkCover';
 import { createPlants, solidAt, type PlantsView } from './plants';
 import { LANDMARKS } from '../landmarks/registry';
+import { createRoofFields } from './roofFields';
 import { berkeleyToday, createCampusProps, type CampusPropsView } from './campusProps';
 import { treeColliders } from './colliders';
 import { uploadBatched } from './batched';
@@ -158,7 +161,9 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
   for (const v of world.terrain.data) if (Number.isFinite(v)) { y0 = Math.min(y0, v); y1 = Math.max(y1, v); }
   if (!(y1 > y0)) { y0 = 0; y1 = 512; }
   const lampMap = createLampMap(terrain.coreRect, 1.25, terrain.heights.at, [y0 - 2, y1 + 2]);
-  lampMap.add(points.lamps.map(([x, z]) => ({ x, z })));
+  // (a street mast lights a wider pool, out over the road)
+  lampMap.add(points.lamps.map(([x, z, arm]) => (arm === undefined ? { x, z }
+    : { x: x - Math.sin(arm) * MAST_REACH, z: z - Math.cos(arm) * MAST_REACH, radius: 14 })));
   shared.uLampMap.value = lampMap.texture;
   shared.uLampRect.value.copy(lampMap.rect);
   shared.uLampRange.value.copy(lampMap.range);
@@ -167,6 +172,9 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
   const shopLines = world.shops ? frontLines(world.shops, world.buildings, terrain.heights.at) : [];
   // Residential houses and apartment blocks (houses.ts): styles, fitted roofs, porches. Re-clads the houses.
   const houses = planHouses(world, { shops: new Set(shopLines.map((l) => l.building)), heightAt: terrain.heights.at });
+  // Maxwell and Underhill fields lie on garage roofs (takes the survey's roof units off them first).
+  const roofFields = createRoofFields(world);
+  if (roofFields) group.add(roofFields);
   const buildings = createBuildings(world, shared, { rooftops: true, shopFronts: shopLines, houses });
   if (buildings.rooftops) buildings.rooftops.visible = tier.rooftops;
   group.add(buildings.group);
@@ -181,7 +189,7 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
   lampMap.add(shopfronts.lightPools());
 
   // Generated suburbs around the core (houses + trees), so the city continues past the data.
-  const suburbs = createSuburbs(terrain.heights.at, terrain.coreRect, core, 1300, buildings.material, world.paths as { width: number; points: [number, number][] }[]);
+  const suburbs = createSuburbs(terrain.heights.at, terrain.coreRect, core, 1300, buildings.material, world.paths as { width: number; points: [number, number][] }[], world.traffic, world.buildings);
   suburbs.group.visible = tier.suburbs;
   group.add(suburbs.group);
 
@@ -207,11 +215,19 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
   const gp = grovePlace?.polygon;
   let cover: LandmarkCover | null = null;
   const grass = createGrass(world.ground, shared, terrain.heights.at,
-    (x, z) => (gp ? pointInPolygon(x, z, gp) : false) || (cover ? cover.covered(x, z) : false));
+    (x, z) => (gp ? pointInPolygon(x, z, gp) : false) || (cover ? cover.covered(x, z) : false) || suburbs.onStreet(x, z));
   group.add(grass.mesh);
 
   const props = createProps(world, shared, materials.granite, points);
   group.add(props.group);
+
+  // Fences, containers and tower cranes of the building sites. Their colliders go in before plants and props plan.
+  const sites = createSites(world.buildings, terrain.heights.at);
+  group.add(sites.group);
+  // Walls of the raised decks and their footbridges, likewise.
+  const terraces = createTerraces(world.groundDetail?.terraces);
+  group.add(terraces.group);
+  const siteHandles = [...sites.colliders, ...terraces.colliders].map((c) => engine.physics.addCollider(c));
 
   // Plants (hedges, shrubs, flower beds, brush) and campus props (bins, bikes, club tables, café sets, art).
   // Both place themselves from the first update on, once the landmarks' colliders exist to keep clear of.
@@ -256,6 +272,7 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
 
   // Colliders.
   const { handles, counts } = registerColliders(world, engine.physics, points);
+  handles.push(...siteHandles);
   for (const c of treeColliders(grove)) handles.push(engine.physics.addCollider(c));
   for (const c of houses.colliders) handles.push(engine.physics.addCollider(c));
   for (const rm of buildings.roofMeshes) {
@@ -268,6 +285,7 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
   terrain.settle(engine.camera, tier);
   trees.update(engine.camera, tier, true);
   props.update(engine.camera, tier, engine.env.night, true);
+  sites.update(engine.camera);
   detail.update(engine.camera, DETAIL_TIERS[quality], true);
 
   engine.scene.add(group);
@@ -293,6 +311,7 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
     trees.update(engine.camera, tier);
     grass.update(engine.camera, tier.detail);
     props.update(engine.camera, tier, engine.env.night);
+    sites.update(engine.camera);
     detail.update(engine.camera, DETAIL_TIERS[quality]);
     shopfronts.update(engine.camera, SHOP_TIERS[quality], hours, berkeleyToday().weekday, engine.env.night);
     // Props first: their colliders (bins, tables) are then there for the plants to keep clear of.
@@ -349,12 +368,15 @@ export async function buildWorld(engine: Engine, world: World, mats?: SharedMate
       lampMap.dispose();
       if (shared.uLitterMap.value.name === 'grove litter') shared.uLitterMap.value.dispose();
       buildings.dispose();
+      if (roofFields) { roofFields.geometry.dispose(); for (const m of roofFields.material as THREE.Material[]) m.dispose(); }
       detail.dispose();
       shopfronts.dispose();
       suburbs.dispose();
       trees.dispose();
       grass.dispose();
       props.dispose();
+      sites.dispose();
+      terraces.dispose();
       plants.dispose();
       campusProps.dispose();
       water.dispose();

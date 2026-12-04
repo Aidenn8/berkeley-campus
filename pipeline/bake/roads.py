@@ -303,8 +303,8 @@ def _signal_like(t: dict) -> bool:
     return t.get("highway") == "crossing" and (t.get("crossing") == "traffic_signals" or t.get("crossing:signals") == "yes")
 
 
-def build_graph(osm, bounds, margin: float = 60.0) -> RoadGraph:
-    """Road graph for ways in bounds (minx, maxx, minz, maxz) + margin."""
+def build_graph(osm, bounds, margin: float = 60.0, kerbs: dict | None = None) -> RoadGraph:
+    """Road graph for ways in bounds (minx, maxx, minz, maxz) + margin. kerbs: measured kerb lines (kerbs.load)."""
     minx, maxx, minz, maxz = bounds
     clip = box(minx - margin, minz - margin, maxx + margin, maxz + margin)
     ways = {}
@@ -481,6 +481,10 @@ def build_graph(osm, bounds, margin: float = 60.0) -> RoadGraph:
     edges = keep
     g = RoadGraph(nodes, edges, {}, {}, [], {"merged": merged, "clippedEdges": cut, "droppedFragmentEdges": dropped_edges},
                   forced=set(forced))
+    if kerbs:
+        from .kerbs import apply
+
+        g.report["kerbs"] = apply(g, kerbs, ways)
     _attach_control(g, osm, ways)
     _crossings(g, osm)
     return g
@@ -642,12 +646,25 @@ def _crossings(g: RoadGraph, osm):
         e = g.edges[ei]
         x, z = osm.xz(nid)
         add_crossing(g, ei, x, z, signal=t.get("crossing") == "traffic_signals" or t.get("crossing:signals") == "yes",
-                     osm_id=nid, inc=inc)
+                     osm_id=nid, inc=inc, paint=paint_of(t))
     g.report["crossingsAtJunctionNodesSkipped"] = skipped
 
 
+PAINT = ("", "none", "lines", "bars", "ladder")
+
+
+def paint_of(tags: dict | None) -> str:
+    """What is painted at a crossing: "" where it is marked and nobody says how. Where OpenStreetMap has no crossing at
+    all there is none: in the aerial of 2022 those 180 places are no brighter than the asphalt beside them, like the ones
+    tagged unmarked, while marked ones are."""
+    if not tags or tags.get("crossing") in ("unmarked", "no") or tags.get("crossing:markings") == "no":
+        return "none"
+    m = tags.get("crossing:markings", "")
+    return "ladder" if m.startswith("ladder") else "bars" if "zebra" in m else "lines" if m.startswith("lines") else ""
+
+
 def add_crossing(g: RoadGraph, ei: int, x: float, z: float, *, signal: bool = False, width: float = 3.0, osm_id=None,
-                 inc=None, generated=False) -> int:
+                 inc=None, generated=False, paint="none") -> int:
     e = g.edges[ei]
     ln = e.line
     s = ln.project(Point(x, z))
@@ -659,7 +676,8 @@ def add_crossing(g: RoadGraph, ei: int, x: float, z: float, *, signal: bool = Fa
             if g.nodes[end].control == "signal" and d <= 30.0:
                 signal = True
     g.crossings.append({"x": float(x), "z": float(z), "edge": ei, "t": float(t), "signal": bool(signal),
-                        "width": float(width), "osm": osm_id, "generated": generated})
+                        "width": float(width), "osm": osm_id, "generated": generated,
+                        "paint": "" if signal and osm_id is None and paint == "none" else paint})
     return len(g.crossings) - 1
 
 

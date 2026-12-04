@@ -7,10 +7,11 @@
  * Height grids use "pred16": planar-predictor residuals, zigzag-mapped, split into low/high byte planes.
  */
 import type {
-  Building, BusStop, Creek, Crossing, Details, Entrance, GroundTile, HeightGrid, LoadWorld, MeshChunk, PathLine, Place,
-  Points, Pond, RoadControl, RoadEdge, RoadNode, ShopCategory, Shops, Traffic, Trees, World, WorldMeta, XZ, MatId, RoofId,
+  Building, BuildingZone, BusStop, Creek, Crossing, Details, Entrance, Facade, FlatsType, GroundDetail, GroundTile, HeightGrid, HouseStyleId, LoadWorld, MeshChunk, PathLine, Place,
+  FacadeLook, Points, Pond, RoadControl, RoadEdge, RoadNode, RoofKindId, RoofUnit, ShopCategory, Shops, StoreStyle, Traffic, Trees, Understorey, World, WorldMeta, XZ, MatId, RoofId,
 } from './types';
 import { fillPits } from './pits';
+import { terraceHeights } from './terraces';
 
 type ArrayType = 'u8' | 'i8' | 'u16' | 'i16' | 'u32' | 'f32';
 export interface ArrayDesc { type: ArrayType; offset: number; length: number }
@@ -22,10 +23,19 @@ export interface GridDesc {
 export interface ShellDesc {
   min: [number, number, number]; max: [number, number, number]; vertices: number; indices: number; uStep: number;
   position: string; normal: string; u: string; part: string; bid: string; index: string;
+  /** u8 per vertex: zone of the building (optional). */
+  zone?: string;
+  /** u16 per vertex: roof tint (optional). */
+  tint?: string;
 }
+/** [roof, eave, top, flags (1 blank, 2 open), lo, mat, wallColor, rings in cm from the building's centre]. */
+export type ZoneJson = [number, number, number, number, number | null, number | null, number | null, number[][]];
 export interface BuildingJson {
   index: number; id: string; name?: string; mat: number; roof: number; roofColor: number; wallColor: number;
   base: number; eave: number; top: number; levels: number; footprint: XZ[]; holes: XZ[][]; center: XZ;
+  /** Roof covering (RoofKindId), and index into the file's "looks". */
+  rk?: number; look?: number; ws?: number; ft?: FlatsType; pt?: string; hs?: HouseStyleId; yr?: number;
+  zones?: ZoneJson[]; floor?: number;
 }
 /** world.json "traffic": counts and small lists; the big arrays live in its pack (see pipeline/bake/world.py). */
 export interface TrafficJson {
@@ -39,7 +49,7 @@ export interface TrafficJson {
   /** Street names; edge name index n refers to names[n - 1] (0 = unnamed). */
   names: string[];
   busStops: BusStop[];
-  busRoutes: { ref: string; edges: number[]; reversed: (0 | 1)[]; stops: number[] }[];
+  busRoutes: { ref: string; edges: number[]; reversed: (0 | 1)[]; stops: number[]; trips?: number[] }[];
   ped: { nodes: number; edges: number };
   entrances: number;
   /**
@@ -50,12 +60,16 @@ export interface TrafficJson {
 }
 /** world.json "shops" (pipeline/bake/shops.py). */
 export interface ShopsJson {
-  fronts: { b: number; a: XZ; c: XZ; n: XZ; street: string }[];
+  /** units: [s0, s1, 1 empty | 2 lobby | 3 quiet | 4 wall]. */
+  fronts: { b: number; a: XZ; c: XZ; n: XZ; street: string; units?: [number, number, number][]; style?: StoreStyle }[];
+  facades?: (Pick<Facade, 'a' | 'c' | 'n'> & Partial<Pick<Facade, 'boxes' | 'fine' | 'quads' | 'polys' | 'signs'>> & { b: number; clear?: number })[];
   list: {
     name: string; cat: ShopCategory; f: number; s0: number; s1: number; bg: number; fg: number; key: number;
-    aw?: number; brand?: 1; hours?: ([number, number] | 0)[]; seats?: 1;
+    aw?: number; awn?: 1; brand?: 1; hours?: ([number, number] | 0)[]; seats?: 1;
   }[];
 }
+
+const UNIT_KINDS = ['empty', 'lobby', 'quiet', 'wall'] as const;
 
 /** Decodes world.json "shops"; fronts on buildings that are not in the table are dropped with their shops. */
 export function decodeShops(j: ShopsJson, buildingCount: number): Shops {
@@ -64,7 +78,11 @@ export function decodeShops(j: ShopsJson, buildingCount: number): Shops {
   j.fronts.forEach((f, i) => {
     if (!(f.b >= 0 && f.b < buildingCount)) return;
     remap[i] = fronts.length;
-    fronts.push({ building: f.b, a: f.a, c: f.c, n: f.n, street: f.street });
+    fronts.push({
+      building: f.b, a: f.a, c: f.c, n: f.n, street: f.street,
+      ...(f.units ? { units: f.units.map(([s0, s1, k]) => ({ s0, s1, kind: UNIT_KINDS[k - 1] ?? 'quiet' })) } : {}),
+      ...(f.style ? { style: f.style } : {}),
+    });
   });
   const list: Shops['list'] = [];
   for (const s of j.list) {
@@ -74,10 +92,13 @@ export function decodeShops(j: ShopsJson, buildingCount: number): Shops {
       name: s.name, cat: s.cat, front, s0: s.s0, s1: s.s1, bg: s.bg, fg: s.fg, key: s.key, brand: s.brand === 1,
       seats: s.seats === 1,
       ...(s.aw !== undefined ? { awning: s.aw } : {}),
+      ...(s.awn ? { awningSeen: true } : {}),
       ...(s.hours ? { hours: s.hours.map((h) => (h === 0 ? null : h)) } : {}),
     });
   }
-  return { fronts, list };
+  const facades = (j.facades ?? []).filter((f) => f.b >= 0 && f.b < buildingCount)
+    .map(({ b, clear, ...f }): Facade => ({ boxes: [], fine: [], quads: [], polys: [], signs: [], ...f, ...(clear ? { clear: true } : {}), building: b }));
+  return { fronts, list, ...(facades.length ? { facades } : {}) };
 }
 
 export interface WorldFile {
@@ -86,9 +107,16 @@ export interface WorldFile {
   terrain: GridDesc;
   outer: GridDesc;
   ground: GroundTile[];
+  groundDetail?: GroundDetail;
   buildings: BuildingJson[];
+  /** Curated facades, shared by index. */
+  looks?: FacadeLook[];
+  /** [0xRRGGBB, RoofKindId] per roof tint. */
+  roofTints?: [number, number][];
   shells: { pack: string; chunks: ShellDesc[] };
-  trees: { pack: string; count: number; x0: number; x1: number; z0: number; z1: number; yBase: number };
+  /** 8 integers per unit: building, x, y, z, along, height, across (dm), yaw (hundredths of a radian). */
+  units?: number[];
+  trees: { pack: string; count: number; x0: number; x1: number; z0: number; z1: number; yBase: number; under?: Omit<Understorey, 'height'> };
   points: Points;
   creeks: (Creek & { name?: string })[];
   ponds: (Pond & { name?: string })[];
@@ -166,6 +194,7 @@ function shells(packs: Record<string, ArrayBuffer>, json: WorldFile, buildings: 
     const u16 = get(c.u) as Uint16Array;
     const part = new Uint8Array(get(c.part) as Uint8Array);
     const bid = new Uint16Array(get(c.bid) as Uint16Array);
+    const zone = c.zone ? new Uint8Array(get(c.zone) as Uint8Array) : undefined;
     const idx = get(c.index);
     const nv = c.vertices;
     const position = new Float32Array(nv * 3);
@@ -183,7 +212,7 @@ function shells(packs: Record<string, ArrayBuffer>, json: WorldFile, buildings: 
       nx /= len; ny /= len; nz /= len;
       normal[v * 3] = nx; normal[v * 3 + 1] = ny; normal[v * 3 + 2] = nz;
       const b = buildings[bid[v]];
-      mat[v] = b ? b.mat : 6;
+      mat[v] = b ? b.zones?.[zone?.[v] ?? 0]?.mat ?? b.mat : 6;
       if (part[v] === 0) {
         uv[v * 2] = u16[v] * c.uStep;
         uv[v * 2 + 1] = y - (b ? b.base : 0);
@@ -195,6 +224,8 @@ function shells(packs: Record<string, ArrayBuffer>, json: WorldFile, buildings: 
     out.push({
       min: [c.min[0], c.min[1], c.min[2]], max: [c.max[0], c.max[1], c.max[2]], position, normal, uv, mat, part, bid,
       index: idx instanceof Uint32Array ? new Uint32Array(idx) : Uint32Array.from(idx as Uint16Array),
+      ...(zone ? { zone } : {}),
+      ...(c.tint ? { tint: new Uint16Array(get(c.tint) as Uint16Array) } : {}),
     });
   }
   return out;
@@ -218,11 +249,13 @@ function trees(packs: Record<string, ArrayBuffer>, json: WorldFile): Trees {
     out.height[i] = qh[i] / 100;
     out.radius[i] = qr[i] / 10;
   }
+  if (t.under) out.under = { ...t.under, height: new Uint8Array(get('under') as Uint8Array) };
   return out;
 }
 
 const CONTROLS: readonly RoadControl[] = ['none', 'signal', 'stop', 'yield'];
 const ROAD_KINDS: readonly RoadEdge['kind'][] = ['major', 'road', 'service'];
+const CROSSING_PAINT: readonly Crossing['paint'][] = [undefined, 'none', 'lines', 'bars', 'ladder'];
 
 /** Road graph, crossings, bus lines, walking graph and doors (quantised in the pack: decimetres, cm heights). */
 function traffic(packs: Record<string, ArrayBuffer>, json: WorldFile, t: TrafficJson): Traffic {
@@ -252,7 +285,8 @@ function traffic(packs: Record<string, ArrayBuffer>, json: WorldFile, t: Traffic
   const cT = get('cT') as Uint16Array, cS = get('cS') as Uint8Array, cW = get('cW') as Uint8Array;
   const crossings: Crossing[] = [];
   for (let i = 0; i < t.crossings; i++) {
-    crossings.push({ x: cX[i] / 10, z: cZ[i] / 10, edge: cE[i], t: cT[i] / 65535, signal: cS[i] === 1, width: cW[i] / 10 });
+    const paint = CROSSING_PAINT[cS[i] >> 1];
+    crossings.push({ x: cX[i] / 10, z: cZ[i] / 10, edge: cE[i], t: cT[i] / 65535, signal: (cS[i] & 1) === 1, width: cW[i] / 10, ...(paint ? { paint } : {}) });
   }
   const pnX = get('pnX') as Int16Array, pnZ = get('pnZ') as Int16Array, pnY = get('pnY') as Uint16Array;
   const pn = new Float32Array(t.ped.nodes * 3);
@@ -282,6 +316,7 @@ function traffic(packs: Record<string, ArrayBuffer>, json: WorldFile, t: Traffic
     busStops: t.busStops.map((s) => ({ ...s })),
     busRoutes: t.busRoutes.map((r) => ({
       ref: r.ref, edges: r.edges.slice(), reversed: r.reversed.map((v) => v === 1), stops: r.stops.slice(),
+      ...(r.trips ? { trips: r.trips.slice() } : {}),
     })),
     ped: { nodes: pn, edges: pe, kind: new Uint8Array(get('peK') as Uint8Array) },
     entrances,
@@ -299,6 +334,28 @@ export function resolveUrl(base: string, path: string): string {
   }
 }
 
+function decodeZone(z: ZoneJson, center: XZ): BuildingZone {
+  const ring = (r: number[]): XZ[] => {
+    const out: XZ[] = [];
+    for (let i = 0; i + 1 < r.length; i += 2) out.push([center[0] + r[i] / 100, center[1] + r[i + 1] / 100]);
+    return out;
+  };
+  const [roof, eave, top, flags, lo, mat, wallColor, rings] = z;
+  return {
+    roof: roof as RoofId, eave, top, ring: ring(rings[0]), holes: rings.slice(1).map(ring),
+    ...(flags & 1 ? { blank: true } : {}), ...(flags & 2 ? { open: true } : {}),
+    ...(lo !== null ? { lo } : {}), ...(mat !== null ? { mat: mat as MatId } : {}), ...(wallColor !== null ? { wallColor } : {}),
+  };
+}
+
+function roofUnits(v: number[]): RoofUnit[] {
+  const out: RoofUnit[] = [];
+  for (let i = 0; i + 7 < v.length; i += 8) {
+    out.push({ building: v[i], x: v[i + 1] / 10, y: v[i + 2] / 10, z: v[i + 3] / 10, sx: v[i + 4] / 10, sy: v[i + 5] / 10, sz: v[i + 6] / 10, yaw: v[i + 7] / 100 });
+  }
+  return out;
+}
+
 /** Pure decode of world.json + decompressed packs into the World contract. */
 export function decodeWorld(json: WorldFile, packs: Record<string, ArrayBuffer>, base = ''): World {
   if (json.format !== 1) throw new Error(`world data: unsupported format ${json.format}`);
@@ -311,15 +368,29 @@ export function decodeWorld(json: WorldFile, packs: Record<string, ArrayBuffer>,
     mat: b.mat as MatId, roof: b.roof as RoofId, roofColor: b.roofColor, wallColor: b.wallColor,
     base: b.base, eave: b.eave, top: b.top, levels: b.levels,
     footprint: b.footprint, holes: b.holes, center: b.center,
+    ...(b.zones ? { zones: b.zones.map((z) => decodeZone(z, b.center)) } : {}),
+    ...(b.floor !== undefined ? { floor: b.floor } : {}),
+    ...(b.rk !== undefined ? { roofKind: b.rk as RoofKindId } : {}),
+    ...(b.look !== undefined && json.looks?.[b.look] ? { look: json.looks[b.look] } : {}),
+    ...(b.ws ? { wallSeen: true } : {}),
+    ...(b.ft ? { flats: b.ft } : {}),
+    ...(b.pt ? { flatsParts: b.pt } : {}),
+    ...(b.hs ? { house: b.hs } : {}),
+    ...(b.yr ? { year: b.yr } : {}),
   }));
-  const ground: GroundTile[] = json.ground.map((g) => ({ ...g, url: resolveUrl(base, g.url) }));
+  const ground: GroundTile[] = json.ground.map((g) => ({ ...g, url: resolveUrl(base, g.url), ...(g.surface ? { surface: resolveUrl(base, g.surface) } : {}) }));
+  const gd = json.groundDetail;
+  const terraceAt = gd?.terraces ? terraceHeights(gd.terraces) : null;
   const world: World = {
     meta: json.meta,
     terrain,
     outer,
     ground,
+    ...(gd ? { groundDetail: { ...gd, tint: { ...gd.tint, url: resolveUrl(base, gd.tint.url) } } } : {}),
     buildings,
+    ...(json.roofTints ? { roofTints: json.roofTints.map(([color, kind]) => ({ color, kind: kind as RoofKindId })) } : {}),
     shells: shells(packs, json, buildings),
+    ...(json.units ? { roofUnits: roofUnits(json.units) } : {}),
     trees: trees(packs, json),
     points: json.points,
     creeks: json.creeks,
@@ -331,7 +402,7 @@ export function decodeWorld(json: WorldFile, packs: Record<string, ArrayBuffer>,
     ...(json.shops ? { shops: decodeShops(json.shops, buildings.length) } : {}),
     heightAt(x: number, z: number): number {
       const h = sampleHeight(terrain, x, z);
-      if (!Number.isNaN(h)) return h;
+      if (!Number.isNaN(h)) return terraceAt ? Math.max(h, terraceAt(x, z)) : h;
       const o = sampleHeight(outer, x, z);
       return Number.isNaN(o) ? 0 : o;
     },

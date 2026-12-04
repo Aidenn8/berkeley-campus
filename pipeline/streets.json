@@ -1,0 +1,59 @@
+{
+ "about": "What photos and the aerial say about streets that OpenStreetMap does not: the surface between the two carriageways of divided streets, and streets whose trees the lidar takes for overhead wires (`underground`). `arms`: traffic signals on long arms, seen in the 2021 lidar survey as thin lines 6 to 7 m over the road (foot x, z and tip x, z); the other signals show none. `in` (x0, z0, x1, z1, world metres) limits an entry to a part of the street; the first that fits counts. `chain`: posts with a chain along the kerb. Streets without an entry keep what the aerial classifier sees. `kerbs`: hill streets where the lidar measurement (kerbs.py) took a wall, a garage drive or the next road for the kerb; metres left and right of the mapped line, from the aerial and the lidar cross-sections. `nodes`: points of mapped ways that the lidar shows elsewhere (OpenStreetMap node: x, z).",
+ "sources": {
+  "naip": "NAIP aerial of 2022-05-18, 0.6 m",
+  "lidar": "ground points of the 2021 lidar: treads and landings in sections across the stairs",
+  "hals": "Historic American Landscapes Survey CA-2, Piedmont Way and the Berkeley Property Tract, photos 8, 13, 15, 16 (Library of Congress): grass up to a low kerb, round wooden posts with a chain along it, in the circle at Channing Way too",
+  "piedmont": "https://commons.wikimedia.org/wiki/File:Berkeley_-_panoramio_(6).jpg (2013, Piedmont Avenue at Durant Avenue): the same posts and chain, green grass",
+  "haze": "https://commons.wikimedia.org/wiki/File:Downtown_Berkeley_Camp_Fire_Haze_2.jpg (2018, from above University Avenue at Shattuck): no wires",
+  "university": "photo of University Avenue at (-838, -18) and the aerial: red brick between the carriageways, round planters, young trees",
+  "shattuck": "https://commons.wikimedia.org/wiki/File:AC_Transit_Bus_No._8020.jpg (2025, Shattuck Avenue at Bancroft Way) and photos of 2319 Shattuck and the United Artists theatre: grass, parched in summer, behind concrete kerbs"
+ },
+ "arms": [
+  {"at": "Shattuck & Dwight", "line": [-832.7, 914.8, -839.7, 915.8]},
+  {"at": "Shattuck & Durant", "line": [-862.2, 614.2, -869.8, 615.1]},
+  {"at": "Shattuck & University", "line": [-945.3, -3.7, -945.9, -8.2]},
+  {"at": "Shattuck & University", "line": [-917.0, 5.8, -918.8, -3.4]},
+  {"at": "Shattuck & Addison", "line": [-912.8, 92.1, -916.8, 93.0]},
+  {"at": "Shattuck & Addison", "line": [-926.7, 118.0, -921.7, 117.3]},
+  {"at": "Oxford & Berkeley Way", "line": [-727.8, -149.8, -732.3, -149.4]},
+  {"at": "Oxford & Berkeley Way", "line": [-745.7, -126.0, -740.7, -127.0]},
+  {"at": "Dana & Dwight", "line": [-265.2, 812.9, -260.2, 812.4]}
+ ],
+ "underground": [
+  {"street": "Kala Bagai Way", "src": "haze"}
+ ],
+ "kerbs": [
+  {"street": "Gayley Road", "edges": ["6562055675-53034977"], "left": 4.2, "right": 4.6, "src": "naip"},
+  {"street": "Wickson Road", "edges": ["2438953053-260908787"], "left": 4.1, "right": 6.4, "src": "naip"},
+  {"street": "Oxford Street", "edges": ["4168207050-53050572"], "left": 6.2, "right": 4.9, "src": "naip"},
+  {"street": "Oxford Street", "edges": ["4168207055-53115332"], "left": 6.2, "right": 7.1, "src": "naip"},
+  {"street": "Oxford Street", "edges": ["52987686-4168207052"], "left": 7.1, "right": 6.2, "src": "naip"},
+  {"street": "University Drive", "edges": ["234653417-260544565"], "left": 3.2, "right": 3.0, "src": "naip"},
+  {"street": "Stadium Rim Way", "edges": ["35719115-3166077139"], "left": 4.6, "right": 6.3, "src": "naip"},
+  {"street": "Stadium Rim Way", "edges": ["35719112-35719115"], "left": 5.2, "right": 6.3, "src": "naip"},
+  {"street": "Stadium Rim Way", "edges": ["3166077139-52980317"], "left": 4.4, "right": 4.0, "src": "naip"},
+  {"street": "North Street", "edges": ["1419660774-1419660758"], "left": 3.1, "right": 2.9, "src": "naip"},
+  {"street": "Canyon Road", "edges": ["760874929-35719112"], "left": 2.5, "right": 5.0, "src": "naip"},
+  {"street": "Hillside Avenue", "edges": ["35719098-760874904", "760874904-8166321938", "8166321938-35719102", "35719102-35719103"], "left": 4.3, "right": 4.3, "src": "naip"},
+  {"street": "Dwight Way", "edges": ["34485314-34351114"], "left": 3.2, "right": 3.2, "src": "naip"},
+  {"street": "Chilton Way", "edges": ["53082749-53085620"], "left": 4.8, "right": 3.4, "src": "naip"},
+  {"street": "La Loma Avenue", "edges": ["280430166-4294455616"], "left": 4.0, "right": 6.2, "src": "naip"},
+  {"street": "Panoramic Way", "edges": ["11374955264-11374955262"], "left": 2.6, "right": 3.1, "src": "naip"},
+  {"street": "Panoramic Way", "edges": ["35719109-11374955264"], "left": 3.2, "right": 2.6, "src": "naip"},
+  {"street": "Panoramic Way", "edges": ["53147743-35719172"], "left": 2.7, "right": 2.7, "src": "naip"}
+ ],
+ "nodes": [
+  {"way": "Orchard Lane", "at": {"13298587797": [727.5, 332.8], "13298587798": [742.9, 329.6], "13298533378": [743.4, 329.5], "53057813": [749.6, 327.9], "760668303": [752.6, 322.4], "11374955280": [755.7, 323.3], "760668305": [758.9, 324.1], "760874891": [764.6, 324.7]}, "src": "lidar"}
+ ],
+ "medians": [
+  {"street": "Piedmont Avenue", "in": [470, 270, 620, 660], "kind": "lawn", "chain": true, "src": "hals piedmont naip"},
+  {"street": null, "in": [500, 440, 550, 495], "kind": "lawn", "chain": true, "src": "hals naip"},
+  {"street": "University Avenue", "kind": "brick", "src": "university naip"},
+  {"street": "Shattuck Avenue", "in": [-1030, -900, -900, -60], "kind": "planting", "src": "naip"},
+  {"street": "Shattuck Avenue", "in": [-905, 410, -800, 1030], "kind": "lawn", "src": "shattuck naip"},
+  {"street": "Oxford Street", "in": [-760, -190, -680, 290], "kind": "mulch", "src": "naip"},
+  {"street": "Hearst Avenue", "kind": "mulch", "src": "naip"},
+  {"street": "Telegraph Avenue", "kind": "planting", "src": "naip"}
+ ]
+}

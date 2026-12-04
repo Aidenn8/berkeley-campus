@@ -33,6 +33,7 @@ export const startVehicles: StartVehicles = (engine, world, shared, density) => 
     heightAt: (x, z) => world.heightAt(x, z),
     crossingUse: shared.crossingUse,
     crossingTraffic: shared.crossingTraffic,
+    bays: [...(world.details?.aisles?.flatMap((a) => a.bays) ?? []), ...triples(world.groundDetail?.bays)],
   });
   shared.signals = sim.signals;
   keepViewsClear(sim, (x, z) => world.heightAt(x, z));
@@ -88,6 +89,9 @@ export const startVehicles: StartVehicles = (engine, world, shared, density) => 
   };
   return view0;
 };
+
+/** x, z and yaw in turn as triples. */
+const triples = (v: readonly number[] = []) => Array.from({ length: Math.floor(v.length / 3) }, (_, i) => [v[3 * i], v[3 * i + 1], v[3 * i + 2]] as const);
 
 /**
  * The landmarks' camera views (title flyover, photo angles) near the ground open without a parked car in the

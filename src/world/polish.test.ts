@@ -5,10 +5,10 @@ import { SPECIES } from '../data/types';
 import type { Engine } from '../engine/types';
 import { creekLevels, ribbonGeometry } from './water';
 import { distToPolygonEdge, groveTrees, pointInPolygon, polygonMask } from './grove';
-import { isLawnTexel, tuftCandidates } from './grass';
+import { tuftCandidates } from './grass';
 import { splatLamps } from './lampLight';
 import { createSharedUniforms } from './uniforms';
-import { ATLAS_COLS, ATLAS_H, ATLAS_W, cellRect, LEAF_CELL, leafAtlas, treeModels } from './treeShapes';
+import { ATLAS_COLS, ATLAS_H, ATLAS_W, cellBox, cellRect, farGeometry, farLook, instanceTint, LEAF_CELL, leafAtlas, MODEL, MODEL_IDS, modelOf, treeModels } from './treeShapes';
 import { treeColliders } from './colliders';
 
 /** A creek profile: stations every 1.5 m, falling 2 cm per metre, with a road fill across it. */
@@ -149,12 +149,6 @@ describe('grass tufts', () => {
     expect(shared.length).toBeGreaterThan(a.length * 0.4);
     for (const t of a) expect(Math.hypot(t.x - 10, t.z - 10)).toBeLessThanOrEqual(6);
   });
-
-  it('grow only on lawn-green ground-map texels', () => {
-    const hex = (h: string) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)] as const;
-    for (const c of ['#86b552', '#74ad47', '#7fb94f']) expect(isLawnTexel(...hex(c))).toBe(true);
-    for (const c of ['#e6dccb', '#ddd3c1', '#5a5d63', '#cbc5b6', '#a9b17f', '#b99a6c']) expect(isLawnTexel(...hex(c))).toBe(false);
-  });
 });
 
 describe('lamp map heights and shared uniforms', () => {
@@ -181,18 +175,56 @@ describe('lamp map heights and shared uniforms', () => {
 });
 
 describe('tree models', () => {
-  it('close, near and far levels get cheaper, and close stays modest', () => {
-    for (const sp of [SPECIES.oak, SPECIES.eucalyptus, SPECIES.redwood, SPECIES.plane, SPECIES.broadleaf, SPECIES.pine, SPECIES.palm]) {
-      const m = treeModels(sp);
+  it('the close level is richer than the near one and stays modest, and every crown fills its measured box', () => {
+    for (const id of MODEL_IDS) {
+      const m = treeModels(id);
       const tris = (g: THREE.BufferGeometry) => g.getAttribute('position').count / 3;
       expect(tris(m.close)).toBeGreaterThan(tris(m.near));
-      expect(tris(m.near)).toBeGreaterThan(tris(m.far));
       expect(tris(m.close)).toBeLessThan(6000);
-      for (const g of [m.close, m.near, m.far]) {
-        const P = g.getAttribute('position').array as Float32Array;
-        for (let i = 0; i < P.length; i++) expect(Number.isFinite(P[i])).toBe(true);
+      for (const g of [m.close, m.near]) {
+        const P = g.getAttribute('position'), L = g.getAttribute('aLeaf');
+        let wide = 0, high = 0;
+        for (let i = 0; i < P.count; i++) {
+          for (const v of [P.getX(i), P.getY(i), P.getZ(i)]) expect(Number.isFinite(v)).toBe(true);
+          if (L.getX(i) > 0) { wide = Math.max(wide, Math.hypot(P.getX(i), P.getZ(i))); high = Math.max(high, P.getY(i)); }
+        }
+        // crown radius and height come from the lidar: the model has to reach them, and not much more
+        expect(wide).toBeGreaterThan(0.85);
+        expect(wide).toBeLessThan(1.25);
+        expect(high).toBeGreaterThan(0.88);
+        expect(high).toBeLessThan(1.12);
         g.dispose();
       }
+    }
+  });
+
+  it('every species has a model and a colour; a tall plane is a grown-out round tree, a low one a pollard', () => {
+    const c = new THREE.Color();
+    for (const sp of Object.values(SPECIES)) {
+      const m = modelOf(sp, 9);
+      expect(MODEL_IDS).toContain(m);
+      for (const h of [0, 0.5, 1]) {
+        instanceTint(sp, m, h, h, c);
+        for (const v of [c.r, c.g, c.b]) { expect(v).toBeGreaterThan(0.05); expect(v).toBeLessThan(20); }
+      }
+    }
+    expect(modelOf(SPECIES.plane, 7)).toBe(MODEL.plane);
+    expect(modelOf(SPECIES.plane, 18)).toBe(MODEL.broadleaf);
+    expect(modelOf(SPECIES.streetPlane, 7)).toBe(MODEL.broadleaf); // only the campus cuts its planes back
+  });
+
+  it('a far tree is two cards for any species, placed over the real crown', () => {
+    const g = farGeometry();
+    expect(g.index!.count / 3).toBe(4);
+    for (const id of MODEL_IDS) {
+      const f = farLook(id);
+      const [x0, y0, x1, y1] = cellBox(f.cell);
+      expect((x1 - x0) * f.hx).toBeCloseTo(1, 5); // drawn half width = the crown radius
+      const top = f.cy - f.hy + 2 * f.hy * y1, bottom = f.cy - f.hy + 2 * f.hy * y0;
+      expect(top).toBeGreaterThan(0.9);
+      expect(top).toBeLessThan(1.1);
+      expect(bottom).toBeGreaterThan(0.05);
+      expect(bottom).toBeLessThan(0.75);
     }
   });
 
@@ -235,14 +267,15 @@ describe('leaf cards', () => {
     }
   });
 
-  it('near and close crowns are leaf cards over a shell; far crowns are a single impostor card', () => {
-    for (const sp of [SPECIES.oak, SPECIES.plane, SPECIES.eucalyptus, SPECIES.redwood, SPECIES.broadleaf, SPECIES.pine]) {
-      const m = treeModels(sp);
-      const cards = (g: THREE.BufferGeometry, code: number) => {
+  it('near and close crowns are leaf cards over a shell', () => {
+    for (const id of MODEL_IDS) {
+      if (id === MODEL.palm || id === MODEL.fanPalm) continue; // fronds
+      const m = treeModels(id);
+      const cards = (g: THREE.BufferGeometry) => {
         const L = g.getAttribute('aLeaf'), P = g.getAttribute('position'), C = g.getAttribute('aCard');
         let n = 0;
         for (let i = 0; i < L.count; i += 3) {
-          if (L.getX(i) !== code) continue;
+          if (L.getX(i) < 1.5) continue;
           n++;
           // A card's corners all sit at its centre; the corner offsets and uvs live in aCard.
           if (i % 6 === 0) for (let k = 1; k < 6; k++) expect(P.getX(i + k)).toBe(P.getX(i));
@@ -250,11 +283,9 @@ describe('leaf cards', () => {
         }
         return n / 2;
       };
-      expect(cards(m.close, 2)).toBeGreaterThan(cards(m.near, 2));
-      expect(cards(m.near, 2)).toBeGreaterThan(40);
-      expect(cards(m.far, 2)).toBe(0);
-      expect(cards(m.far, 3)).toBe(1);
-      for (const g of [m.close, m.near, m.far]) g.dispose();
+      expect(cards(m.close)).toBeGreaterThan(cards(m.near));
+      expect(cards(m.near)).toBeGreaterThan(id === MODEL.plane ? 20 : 40); // a pollard is wood and a few shoots
+      for (const g of [m.close, m.near]) g.dispose();
     }
   });
 });

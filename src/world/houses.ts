@@ -1,7 +1,12 @@
 /**
  * Residential houses: a procedural house kit for the small unnamed buildings of Southside, Northside and the
- * hills (Berkeley brown shingles, painted Craftsman bungalows, Victorian / Edwardian clapboard, a few stucco
- * Mediterranean houses), and better fronts for the flat-roofed apartment blocks between them.
+ * hills (Berkeley brown shingles, painted Craftsman bungalows, Victorians, Colonial Revival boxes, plastered
+ * Mediterranean and half-timbered houses). The blocks of flats between them are flats.ts.
+ *
+ * Which house gets which style: by the year it was built where that is known (north of campus: most of it burned in
+ * 1923 and was rebuilt in plaster and tile), else by its roof (form, covering and colour in the aerial photo), the
+ * wall where the photo shows it, and the part of town. The types and their years are those of the Berkeley
+ * Architectural Heritage Association's handbook (berkeleyheritage.com, 2026).
  *
  * - classify: which buildings are houses (small, low, unnamed, stucco / wood / generic, off campus and off the
  *   commercial streets), outbuildings, or apartment blocks;
@@ -19,18 +24,19 @@
  * shader, building detail and the colliders all agree. Call planHouses() before createBuildings().
  */
 import * as THREE from 'three';
-import { MAT, PART, ROOF, type Building, type MeshChunk, type PathLine, type World } from '../data/types';
+import { MAT, PART, ROOF, ROOF_KIND, type Building, type HouseStyleId, type MeshChunk, type PathLine, type World } from '../data/types';
 import type { Collider } from '../engine/types';
 import { hash1, linearRGB } from './glsl';
 import { buildingSeed } from './shellFilter';
 import { WALK_RES } from './streetsPlan';
+import { flatsPieces, streetSides, type FlatsPlan, type PieceApi } from './flats';
 import {
   BAND, SURF, extractWalls, facadeParams, placeDoor, runPoint, runWindows, RISER, SegmentGrid,
-  type BuildingStyle, type DoorSpec, type FacadeParams, type PieceList, type RGB, type ShellWalls, type WallRun, type WindowCell,
+  type BuildingStyle, type DoorSpec, type FacadeParams, type RGB, type ShellWalls, type WallRun, type WindowCell,
 } from './buildingDetail';
 
 export type HouseKind = 'house' | 'shed' | 'apartment';
-export type HouseStyle = 'shingle' | 'craftsman' | 'victorian' | 'stucco' | 'apartment';
+export type HouseStyle = HouseStyleId | 'apartment';
 
 /** A roof volume over a rectangle of the footprint. */
 export interface RoofRect {
@@ -66,6 +72,8 @@ export interface HousePlan {
   style: HouseStyle;
   /** sRGB hex colours. */
   wall: number; trim: number; roof: number;
+  /** Clay tile roof (else composition shingle). */
+  tiled?: boolean;
   mat: number;
   roofs: RoofRect[];
   slope: number;
@@ -76,6 +84,10 @@ export interface HousePlan {
   balconies: boolean;
   /** Rafter tails under the eaves and outriggers under gable rakes (Craftsman). */
   tails: boolean;
+  /** A dormer on the main roof: width, and whether it has a hipped roof of its own. */
+  dormer?: { w: number; hip: boolean };
+  /** Blocks of flats: their type and street sides. */
+  flats?: FlatsPlan;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -265,7 +277,9 @@ export interface ClassifyContext {
 }
 
 export function classify(b: Building, ctx: ClassifyContext = {}): HouseKind | null {
-  if (b.landmark || b.name || b.footprint.length < 3) return null;
+  if (b.flats && !b.landmark && b.footprint.length >= 3) return 'apartment';
+  if (b.house && !b.landmark && b.footprint.length >= 3) return 'house';
+  if (b.landmark || b.name || b.look || b.footprint.length < 3) return null;
   if (b.mat !== MAT.stucco && b.mat !== MAT.wood && b.mat !== MAT.generic) return null;
   if (ctx.shops?.has(b.index)) return null;
   const [x, z] = b.center;
@@ -286,14 +300,18 @@ export function classify(b: Building, ctx: ClassifyContext = {}): HouseKind | nu
 // Styles.
 
 export const SHINGLE_WALLS = [0x6b4a2f, 0x7a5636, 0x5e4029, 0x86603d, 0x54402e, 0x74533a, 0x8a6b4a];
-export const CRAFTSMAN_WALLS = [0x8f9c7c, 0x6f7d5c, 0x5c6b55, 0xd9cfae, 0xc9b98a, 0x7d8f99, 0x9a8468, 0xb7a77a, 0x6e7f8a, 0xa3a98c, 0xc79a6a];
-export const VICTORIAN_WALLS = [0x8fa6b8, 0xe6dcc0, 0xe8d08a, 0xefece4, 0xa7b6a2, 0xc2a2a0, 0x9aa3a8, 0x7b95a6, 0xd7c49b, 0xb6c4c9];
+export const CRAFTSMAN_WALLS = [0x8f9c7c, 0x6f7d5c, 0x5c6b55, 0xd9cfae, 0xc9b98a, 0x7d8f99, 0x9a8468, 0xb7a77a, 0x6e7f8a, 0xa3a98c, 0xb89066];
+export const VICTORIAN_WALLS = [0x93a6b4, 0xe6dcc0, 0xdfcd9c, 0xefece4, 0xa7b6a2, 0xc4aba2, 0x9aa3a8, 0x8296a2, 0xd7c49b, 0xb6c4c9];
+export const REVIVAL_WALLS = [0xefe8d4, 0xe6d9b0, 0xd9d4c4, 0xb9c2c4, 0xd8cdb0, 0xf1eee4, 0xc8cbb8, 0xd3bf94, 0xa9b1a6];
+export const TUDOR_WALLS = [0xeee6d4, 0xe6dac0, 0xf2ede0, 0xdccfb4];
 export const STUCCO_WALLS = [0xe8dcc3, 0xefe2c8, 0xe3c9a8, 0xd9b99a, 0xf2ece0, 0xe7d3b3];
 export const TRIMS: Record<HouseStyle, number[]> = {
   shingle: [0xf0ebdc, 0xe8dcc0, 0x3d4a38, 0x6e2f28, 0xf0ebdc, 0x2f2a24],
   craftsman: [0xf0ebdc, 0xf0ebdc, 0xe8dcc0, 0x4a3a2a, 0x3d4a38, 0x7b3a2c],
   victorian: [0xf4f1ea, 0xf4f1ea, 0xece3cc, 0x5a3b3b, 0x34465a],
+  revival: [0xf4f1ea, 0xf4f1ea, 0xf0ebdc],
   stucco: [0xf2ece0, 0x6b4a33, 0x4a5a48],
+  tudor: [0x4a3626, 0x3b2c20, 0x55402c],
   apartment: [0xf2ece0],
 };
 export const COMP_ROOFS = [0x4a4744, 0x55504b, 0x625a52, 0x3e3c3b, 0x6f675f, 0x5a4a40, 0x4d5350];
@@ -301,41 +319,106 @@ export const TILE_ROOFS = [0xa8533a, 0xb0603f, 0x9a4b36];
 
 const pick = <T,>(a: readonly T[], r: number): T => a[Math.min(a.length - 1, Math.floor(r * a.length))];
 
+const luma = (c: number) => 0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 255) + 0.0722 * (c & 255);
+const warmth = (c: number) => ((c >> 16) & 255) - (c & 255);
+const mix = (a: number, b: number, t: number) => {
+  const ch = (s: number) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t) << s;
+  return ch(16) | ch(8) | ch(0);
+};
+
+/**
+ * What kind of house the aerial photo suggests: a tile roof goes with plastered Mediterranean walls, a brown roof with
+ * brown shingles, a pale one with painted boards; a wall seen from the side settles it. `q` in 0..1 picks among what fits.
+ */
+export function styleFromPhoto(b: Pick<Building, 'roofKind' | 'roofColor' | 'wallSeen' | 'wallColor' | 'mat'>, north: boolean, q: number): HouseStyle | null {
+  const tile = b.roofKind === ROOF_KIND.tile;
+  if (b.wallSeen) {
+    const L = luma(b.wallColor);
+    if (L < 125 && warmth(b.wallColor) > 14) return q < 0.8 ? 'shingle' : 'craftsman';
+    if (tile) return 'stucco';
+    return L > 170 ? (q < 0.5 ? 'victorian' : q < 0.8 ? 'craftsman' : 'stucco') : q < 0.75 ? 'craftsman' : 'victorian';
+  }
+  if (b.roofKind === undefined) return null;
+  if (tile) return q < 0.86 ? 'stucco' : 'craftsman';
+  if (b.mat === MAT.wood) return q < 0.8 ? 'shingle' : 'craftsman';
+  const L = luma(b.roofColor), shingle = north ? 0.16 : 0;
+  if (warmth(b.roofColor) > 20 && L < 130) return q < 0.5 + shingle ? 'shingle' : q < 0.86 ? 'craftsman' : 'victorian';
+  if (L < 120) return q < 0.3 + shingle ? 'shingle' : q < 0.64 + shingle / 2 ? 'craftsman' : q < 0.95 ? 'victorian' : 'stucco';
+  return q < 0.12 + shingle ? 'shingle' : q < 0.42 ? 'craftsman' : q < 0.82 ? 'victorian' : 'stucco';
+}
+
+/** House styles by year built, in the shares of the types' heydays. */
+export function styleFromYear(year: number, tile: boolean, q: number): HouseStyle {
+  if (tile && year >= 1905) return 'stucco';
+  if (year < 1893) return q < 0.8 ? 'victorian' : 'shingle';
+  if (year < 1905) return q < 0.3 ? 'victorian' : q < 0.62 ? 'revival' : q < 0.95 ? 'shingle' : 'craftsman';
+  if (year < 1915) return q < 0.38 ? 'shingle' : q < 0.7 ? 'craftsman' : q < 0.95 ? 'revival' : 'tudor';
+  if (year < 1924) return q < 0.48 ? 'craftsman' : q < 0.64 ? 'shingle' : q < 0.76 ? 'revival' : q < 0.95 ? 'stucco' : 'tudor';
+  if (year < 1941) return q < 0.6 ? 'stucco' : q < 0.8 ? 'tudor' : q < 0.92 ? 'revival' : 'craftsman';
+  return q < 0.75 ? 'stucco' : 'craftsman';
+}
+
+/** Painted houses under a hipped roof are mostly Colonial Revival boxes, plastered ones under a steep gable mostly half-timbered. */
+function byRoofForm(style: HouseStyle, b: Building, tile: boolean, q: number): HouseStyle {
+  const hip = b.roof === ROOF.hipped || b.roof === ROOF.pyramid;
+  if (hip && (style === 'victorian' ? q < 0.65 : style === 'craftsman' && q < 0.4)) return 'revival';
+  if (b.roof === ROOF.gabled && style === 'victorian' && q < 0.15) return 'revival';
+  if (b.roof === ROOF.gabled && style === 'stucco' && !tile && q < 0.5) return 'tudor';
+  return style;
+}
+
 /** Style choices for one house (deterministic per building). */
 export function houseStyle(b: Building, kind: HouseKind): Omit<HousePlan, 'bid' | 'kind' | 'roofs' | 'porch'> {
   const s = Math.floor(buildingSeed(b) * 1e7);
   const r = (k: number) => hash1(s * 31 + k * 977);
   if (kind === 'apartment') {
-    return { style: 'apartment', wall: b.wallColor, trim: 0xf2ece0, roof: b.roofColor, mat: b.mat, slope: 0, overhang: 0, bay: false, chimney: false, balconies: r(1) < 0.5, tails: false };
+    return { style: 'apartment', wall: b.wallColor, trim: 0xf2ece0, roof: b.roofColor, tiled: false, mat: b.mat, slope: 0, overhang: 0, bay: false, chimney: false, balconies: r(1) < 0.5, tails: false };
   }
   const north = b.center[1] < lineZ(HEARST, b.center[0]);
   const tileHint = ((b.roofColor >> 16) & 255) > ((b.roofColor >> 8) & 255) * 1.35;
   let style: HouseStyle;
   const q = r(2);
-  if (b.mat === MAT.wood) style = q < 0.8 ? 'shingle' : 'craftsman';
+  const seen = styleFromPhoto(b, north, q);
+  if (seen) style = seen;
+  else if (b.mat === MAT.wood) style = q < 0.8 ? 'shingle' : 'craftsman';
   else if (tileHint && q < 0.6) style = 'stucco';
   else if (north) style = q < 0.45 ? 'shingle' : q < 0.75 ? 'craftsman' : q < 0.92 ? 'victorian' : 'stucco';
   else style = q < 0.3 ? 'shingle' : q < 0.62 ? 'craftsman' : q < 0.9 ? 'victorian' : 'stucco';
+  const tile = b.roofKind === ROOF_KIND.tile;
+  if (b.year && !(b.wallSeen && style === 'shingle')) {
+    style = styleFromYear(b.year, tile, r(12));
+    if (style === 'shingle' && b.wallSeen) style = 'craftsman'; // (painted, the photo says)
+  } else style = byRoofForm(style, b, tile, r(13));
+  if (b.house) style = b.house;
   if (kind === 'shed') style = q < 0.5 ? 'shingle' : 'craftsman';
-  const wall = style === 'shingle' ? pick(SHINGLE_WALLS, r(3)) : style === 'craftsman' ? pick(CRAFTSMAN_WALLS, r(3))
-    : style === 'victorian' ? pick(VICTORIAN_WALLS, r(3)) : pick(STUCCO_WALLS, r(3));
+  const WALLS: Record<HouseStyle, number[]> = {
+    shingle: SHINGLE_WALLS, craftsman: CRAFTSMAN_WALLS, victorian: VICTORIAN_WALLS, revival: REVIVAL_WALLS, stucco: STUCCO_WALLS, tudor: TUDOR_WALLS, apartment: STUCCO_WALLS,
+  };
+  const wall = b.wallSeen ? b.wallColor : pick(WALLS[style], r(3));
   const trim = pick(TRIMS[style], r(4));
-  const roof = style === 'stucco' ? pick(TILE_ROOFS, r(5)) : pick(COMP_ROOFS, r(5));
-  const baseSlope = { shingle: 0.95, craftsman: 0.62, victorian: 1.05, stucco: 0.42, apartment: 0 }[style];
+  const tiled = b.roofKind === undefined ? style === 'stucco' : b.roofKind === ROOF_KIND.tile;
+  const comp = pick(COMP_ROOFS, r(5));
+  // The roof in the photo; a pale flat one becomes the greyer shingles of the pitched roof drawn here.
+  const roof = tiled ? (b.roofKind === undefined ? pick(TILE_ROOFS, r(5)) : b.roofColor)
+    : b.roofKind === undefined ? comp : mix(b.roofColor, comp, luma(b.roofColor) < 130 ? 0.1 : b.roof === ROOF.flat ? 0.7 : 0.45);
+  const baseSlope = { shingle: 0.95, craftsman: 0.62, victorian: 1.05, revival: 0.7, stucco: 0.42, tudor: 1.2, apartment: 0 }[style];
+  const plaster = style === 'stucco' || style === 'tudor';
+  const dormers: Partial<Record<HouseStyle, number>> = { shingle: 0.5, craftsman: 0.45, victorian: 0.2, revival: 0.7, tudor: 0.45 };
   return {
-    style, wall, trim, roof,
-    mat: style === 'stucco' ? MAT.stucco : MAT.wood,
+    style, wall, trim, roof, tiled,
+    mat: plaster ? MAT.stucco : MAT.wood,
     slope: baseSlope * (0.88 + 0.24 * r(6)),
-    overhang: style === 'victorian' ? 0.42 : style === 'stucco' ? 0.32 : 0.68,
-    bay: kind === 'house' && (style === 'victorian' ? r(7) < 0.75 : style === 'stucco' ? false : r(7) < 0.3),
+    overhang: style === 'victorian' ? 0.42 : plaster ? 0.32 : style === 'revival' ? 0.5 : 0.68,
+    bay: kind === 'house' && (style === 'victorian' ? r(7) < 0.75 : plaster ? false : r(7) < 0.3),
     chimney: kind === 'house' && r(8) < 0.6,
     balconies: false,
     tails: style === 'shingle' || style === 'craftsman',
+    ...(kind === 'house' && r(14) < (dormers[style] ?? 0) ? { dormer: { w: style === 'craftsman' ? 3.1 : 2 + 0.6 * r(15), hip: style === 'revival' } } : {}),
   };
 }
 
 const SLOPE_RANGE: Record<HouseStyle, [number, number]> = {
-  shingle: [0.6, 1.25], craftsman: [0.45, 0.95], victorian: [0.75, 1.35], stucco: [0.32, 0.62], apartment: [0, 0],
+  shingle: [0.6, 1.25], craftsman: [0.45, 0.95], victorian: [0.75, 1.35], revival: [0.5, 0.95], stucco: [0.32, 0.62], tudor: [0.85, 1.4], apartment: [0, 0],
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -379,6 +462,7 @@ function planHousesOnce(world: World, opts: PlanOptions): HousePlans {
   const counts = { houses: 0, sheds: 0, apartments: 0, porches: 0 };
   const commercialRoads = world.paths.filter((p) => p.name && COMMERCIAL.test(p.name));
   const comm = new SegmentGrid(commercialRoads, 60);
+  const streets = new SegmentGrid(world.paths.filter((p) => p.name && (p.kind === 'road' || p.kind === 'major')), 60);
   const ctx: ClassifyContext = { shops: opts.shops, commercial: (x, z) => comm.nearest(x, z, 30) < 18 };
 
   for (const b of world.buildings) {
@@ -390,8 +474,8 @@ function planHousesOnce(world: World, opts: PlanOptions): HousePlans {
       const pitched = b.roof !== ROOF.flat;
       const dataRise = b.top - b.eave;
       const wantHip = b.roof === ROOF.hipped || b.roof === ROOF.pyramid
-        ? !(st.style === 'craftsman' || st.style === 'shingle') || hash1(b.index * 7 + 3) < 0.45
-        : !pitched && (st.style === 'stucco' ? hash1(b.index * 7 + 5) < 0.7 : st.style === 'victorian' && hash1(b.index * 7 + 5) < 0.5);
+        ? !(st.style === 'craftsman' || st.style === 'shingle' || st.style === 'tudor') || hash1(b.index * 7 + 3) < 0.45
+        : !pitched && (st.style === 'stucco' || st.style === 'revival' ? hash1(b.index * 7 + 5) < 0.7 : st.style === 'victorian' && hash1(b.index * 7 + 5) < 0.5);
       // Fit the slope to the lidar ridge when the data has a pitched roof.
       let slope = st.slope;
       const probe = roofRects(b.footprint, 1, wantHip);
@@ -402,15 +486,22 @@ function planHousesOnce(world: World, opts: PlanOptions): HousePlans {
       }
       if (kind === 'shed') slope = Math.min(slope, 0.6);
       plan.slope = slope;
-      plan.roofs = probe.map((r) => ({ ...r, rise: Math.min(4.6, slope * r.hw) }));
-      roofless[b.index] = 1;
       b.mat = st.mat as Building['mat'];
-      b.roof = (wantHip ? ROOF.hipped : ROOF.gabled) as Building['roof'];
-      b.top = b.eave + Math.max(...plan.roofs.map((r) => r.rise));
       b.wallColor = st.wall;
       b.roofColor = st.roof;
+      b.roofKind = st.tiled ? ROOF_KIND.tile : ROOF_KIND.shingle;
       if (kind === 'house') counts.houses++; else counts.sheds++;
-    } else counts.apartments++;
+      plans.set(b.index, plan);
+      // A house of several masses (a lower wing, a sun room) keeps the roofs of the survey.
+      if (b.zones) continue;
+      plan.roofs = probe.map((r) => ({ ...r, rise: Math.min(4.6, slope * r.hw) }));
+      roofless[b.index] = 1;
+      b.roof = (wantHip ? ROOF.hipped : ROOF.gabled) as Building['roof'];
+      b.top = b.eave + Math.max(...plan.roofs.map((r) => r.rise));
+      continue;
+    }
+    counts.apartments++;
+    if (b.flats) plan.flats = { type: b.flats, parts: b.flatsParts, sides: streetSides(b.footprint, streets) };
     plans.set(b.index, plan);
   }
 
@@ -446,8 +537,8 @@ export function porchFor(b: Building, p: FacadeParams, runs: readonly WallRun[],
     room = o;
   }
   if (room < 2.2) return null;
-  const style = plan.style;
-  const baseDeck = style === 'victorian' ? 0.75 + 0.3 * rr(1) : style === 'stucco' ? 0.35 + 0.2 * rr(1) : 0.5 + 0.35 * rr(1);
+  const style = plan.style, plaster = style === 'stucco' || style === 'tudor';
+  const baseDeck = style === 'victorian' || style === 'revival' ? 0.75 + 0.3 * rr(1) : plaster ? 0.35 + 0.2 * rr(1) : 0.5 + 0.35 * rr(1);
   // Where the door goes: off to one side for most houses, centred on narrow fronts.
   const side = rr(2) < 0.5 ? -1 : 1;
   const uWant = len < 7 ? (r.u0 + r.u1) / 2 : (r.u0 + r.u1) / 2 + side * (len / 2 - 1.9);
@@ -457,7 +548,7 @@ export function porchFor(b: Building, p: FacadeParams, runs: readonly WallRun[],
     const door = placeDoor(r, uWant, p, false, () => deck - RISER);
     if (!door) continue;
     const full = style === 'craftsman' && rr(3) < 0.4 && len < 12;
-    const stoop = style === 'stucco';
+    const stoop = plaster;
     let w = stoop ? 2.2 : full ? len - 0.4 : Math.min(len - 0.4, 3.4 + 1.6 * rr(4));
     let d = stoop ? 1.3 : Math.min(room - 1.2, 2.0 + 0.6 * rr(5));
     if (d < 1.1) continue;
@@ -644,6 +735,47 @@ function addRoof(cb: ChunkBuilder, b: Building, plan: HousePlan, r: RoofRect): v
   }
 }
 
+/**
+ * A dormer on a main roof, on the slope that faces (fx, fz): a small window wall on the slope, its cheeks, and a gabled or
+ * hipped roof of its own running back into the main one.
+ */
+function addDormer(cb: ChunkBuilder, b: Building, plan: HousePlan, r: RoofRect, fx: number, fz: number): void {
+  const d = plan.dormer;
+  if (!d || r.hw < 3.3 || r.rise < 2.2 || r.hl < d.w * 0.9 || (r.hip && r.hl - r.hw * 0.5 < d.w * 0.6)) return;
+  const bx = -r.az, bz = r.ax, sg = bx * fx + bz * fz >= 0 ? 1 : -1;
+  const ye = b.eave, at = (a: number) => ye + r.rise * (1 - a / r.hw); // height of the slope `a` metres from the ridge
+  const face = r.hw * 0.66, y0 = at(face), hf = Math.min(1.25, (ye + r.rise - y0) * 0.62), hw = d.w / 2;
+  const pitch = d.hip ? 0.5 : 0.62, y1 = y0 + hf, yr = Math.min(y1 + hw * pitch, ye + r.rise - 0.08);
+  if (hf < 0.75) return;
+  const back1 = r.hw * (1 - (y1 - ye) / r.rise), backR = r.hw * (1 - (yr - ye) / r.rise), oh = 0.3;
+  const P = (along: number, across: number, y: number): V3 => [r.cx + r.ax * along + bx * sg * across, y, r.cz + r.az * along + bz * sg * across];
+  const out: V3 = [bx * sg, 0, bz * sg], m = plan.mat, id = b.index, trim = linearRGB(plan.trim), wall = linearRGB(plan.wall);
+  const z: [number, number] = [0, 100];
+  // Front wall, window and casing.
+  cb.quad(P(-hw, face, y0), P(hw, face, y0), P(hw, face, y1), P(-hw, face, y1), out, m, PART.trim, id, wall);
+  const rect = (w: number, v0: number, v1: number, o: number, c: RGB) => cb.quad(P(-w, face + o, v0), P(w, face + o, v0), P(w, face + o, v1), P(-w, face + o, v1), out, m, PART.trim, id, c);
+  rect(hw - 0.2, y0 + 0.16, y1 - 0.06, 0.02, trim);
+  const gw = hw - 0.3, mul = d.w > 2.6 ? 3 : 2;
+  for (let k = 0; k < mul; k++) {
+    const a = -gw + (2 * gw * k) / mul + 0.05, c = -gw + (2 * gw * (k + 1)) / mul - 0.05;
+    cb.quad(P(a, face + 0.035, y0 + 0.26), P(c, face + 0.035, y0 + 0.26), P(c, face + 0.035, y1 - 0.15), P(a, face + 0.035, y1 - 0.15), out, m, PART.trim, id, [0.06, 0.08, 0.1]);
+  }
+  for (const e of [-1, 1]) {
+    const side: V3 = [r.ax * e, 0, r.az * e];
+    cb.tri(P(e * hw, face, y0), P(e * hw, face, y1), P(e * hw, back1, y1), side, z, z, z, m, PART.trim, id, wall);
+    // Roof slope: eave (with a little overhang) up to the ridge.
+    const ev = hw + oh * 0.7, ey = y1 - (yr - y1) * ((oh * 0.7) / hw), front = face + oh, ridge = d.hip ? face - hw * 0.8 : front;
+    const hint: V3 = [r.ax * e * 0.5, 1, r.az * e * 0.5];
+    const p0 = P(e * ev, front, ey), p1 = P(e * ev, r.hw * (1 - (ey - ye) / r.rise), ey), p2 = P(0, backR, yr), p3 = P(0, Math.max(backR, ridge), yr);
+    cb.quad(p0, p1, p2, p3, hint, m, PART.roof, id, null);
+    cb.quad(p0, p1, [p1[0], p1[1] - 0.12, p1[2]], [p0[0], p0[1] - 0.12, p0[2]], side, m, PART.trim, id, trim);
+    if (d.hip) cb.quad(p0, P(0, front, ey), P(0, front, ey - 0.12), [p0[0], p0[1] - 0.12, p0[2]], out, m, PART.trim, id, trim);
+  }
+  const ev = hw + oh * 0.7, ey = y1 - (yr - y1) * ((oh * 0.7) / hw), front = face + oh;
+  if (d.hip) cb.tri(P(-ev, front, ey), P(ev, front, ey), P(0, Math.max(backR, face - hw * 0.8), yr), [out[0] * 0.5, 1, out[2] * 0.5], z, z, z, m, PART.roof, id, null);
+  else cb.tri(P(-hw, face, y1), P(hw, face, y1), P(0, face, yr), out, z, z, z, m, PART.trim, id, wall);
+}
+
 /** A flat cap over the whole footprint at the eave (under the pitched roofs; covers wings without one). */
 function addCap(cb: ChunkBuilder, b: Building, plan: HousePlan): void {
   const ring = b.footprint;
@@ -667,6 +799,7 @@ export function roofChunks(world: World, plans: ReadonlyMap<number, HousePlan>, 
     if (!cb) { cb = new ChunkBuilder(); cbs.set(k, cb); }
     addCap(cb, b, plan);
     for (const r of plan.roofs) addRoof(cb, b, plan, r);
+    if (plan.dormer) addDormer(cb, b, plan, plan.roofs[0], plan.porch?.nx ?? 0, plan.porch?.nz ?? 1);
   }
   return [...cbs.values()].map((cb) => cb.build()).filter((c): c is HouseChunk => !!c);
 }
@@ -674,14 +807,7 @@ export function roofChunks(world: World, plans: ReadonlyMap<number, HousePlan>, 
 // ------------------------------------------------------------------------------------------------
 // Close-up pieces (building detail calls this from buildingPieces).
 
-export interface HousePieceApi {
-  /** A box on a run: centred at u, v0..v1 above the base, o0..o1 out of the wall. */
-  box(band: number, r: WallRun, u: number, v0: number, v1: number, w: number, o0: number, o1: number, c: RGB, surf: number): void;
-  /** A box anywhere (world centre, yaw, size along the run / up / out). */
-  raw(band: number, x: number, y: number, z: number, yaw: number, sx: number, sy: number, sz: number, c: RGB, surf: number): void;
-  layers: PieceList[];
-  heightAt(x: number, z: number): number;
-}
+export type HousePieceApi = PieceApi;
 
 /** Bay glazing: a little sky in it, like the facade shader's panes by day. */
 const GLASS: RGB = [0.09, 0.12, 0.15];
@@ -720,7 +846,10 @@ export function housePieces(plan: HousePlan, s: BuildingStyle, runs: readonly Wa
   const front = pp ? runAt(runs, pp.x, pp.z) : null;
   const door = front ? doors.find((d) => d.run === front.run) ?? null : null;
 
-  if (plan.kind === 'apartment') { apartmentPieces(); return; }
+  if (plan.kind === 'apartment') {
+    if (plan.flats) flatsPieces(plan.flats, s, runs, doors, api); else apartmentPieces();
+    return;
+  }
 
   // ---- porch
   let porchU0 = Infinity, porchU1 = -Infinity;
@@ -730,7 +859,7 @@ export function housePieces(plan: HousePlan, s: BuildingStyle, runs: readonly Wa
     porchU0 = c - w / 2; porchU1 = c + w / 2;
     const g = pp.ground;
     const craftsman = plan.style === 'craftsman' || plan.style === 'shingle';
-    const stucco = plan.style === 'stucco';
+    const stucco = plan.style === 'stucco' || plan.style === 'tudor', revival = plan.style === 'revival';
     const deckC: RGB = stucco ? scale(wall, 0.95) : craftsman ? scale(wall, 0.9) : trim;
     // Deck (skirted down into the ground) and its floor edge.
     box(BAND.run, r, c, g - 0.5, deck, w, IN, d, deckC, SURF.paint);
@@ -744,7 +873,7 @@ export function housePieces(plan: HousePlan, s: BuildingStyle, runs: readonly Wa
     }
     if (pp.roofV > 0) {
       const rv = pp.roofV;
-      const postW = craftsman ? 0.3 : 0.16;
+      const postW = craftsman ? 0.3 : revival ? 0.26 : 0.16;
       const pierH = craftsman ? 0.95 : 0;
       const posts = [c - w / 2 + 0.25, c + w / 2 - 0.25];
       if (w > 6) posts.push(door.u + (door.u > c ? -1.3 : 1.3));
@@ -756,8 +885,9 @@ export function housePieces(plan: HousePlan, s: BuildingStyle, runs: readonly Wa
           box(BAND.trim, r, u, deck + pierH + (rv - deck - pierH) * 0.5, rv, postW * 0.72, d - 0.27 - postW * 0.36, d - 0.27 + postW * 0.36, trim, SURF.paint);
         } else {
           box(BAND.trim, r, u, deck, rv, postW, d - 0.25 - postW / 2, d - 0.25 + postW / 2, trim, SURF.paint);
-          // Brackets at the head of turned posts.
-          if (!stucco) box(BAND.frame, r, u, rv - 0.35, rv - 0.02, 0.5, d - 0.3, d - 0.2, trim, SURF.paint);
+          // Brackets at the head of turned posts; capital and base on the columns of a Colonial Revival porch.
+          if (revival) for (const v of [deck, rv - 0.14]) box(BAND.trim, r, u, v, v + 0.12, 0.36, d - 0.43, d - 0.07, trim, SURF.paint);
+          else if (!stucco) box(BAND.frame, r, u, rv - 0.35, rv - 0.02, 0.5, d - 0.3, d - 0.2, trim, SURF.paint);
         }
       }
       // Porch roof: beam, slab, fascia; ceiling lamp by the door.
@@ -883,35 +1013,92 @@ export function housePieces(plan: HousePlan, s: BuildingStyle, runs: readonly Wa
     }
   }
 
-  // ---- rafter tails along the eaves and outriggers under the gable rakes.
-  if (plan.tails && plan.roofs.length) {
-    const main = plan.roofs[0];
-    const oh = plan.overhang, sl = main.rise / Math.max(0.5, main.hw);
+  if (plan.style === 'revival') cornerBoards();
+  if (plan.style === 'tudor') halfTimber();
+
+  // ---- rafter tails along the eaves and outriggers under the gable rakes; blocks under the eaves of Colonial Revival boxes.
+  const blocks = plan.style === 'revival';
+  if ((plan.tails || blocks) && plan.roofs.length) {
+    const oh = plan.overhang;
     const tailC = plan.style === 'shingle' ? SOFFIT_WOOD : trim;
     for (const r of runs) {
       if (!r.level || r.u1 - r.u0 < 1.5) continue;
-      const along = Math.abs(r.nx * main.ax + r.nz * main.az);
-      if (along < 0.3 && !main.hip) {
+      const mid = (r.u0 + r.u1) / 2, [mx, mz] = runPoint(r, mid, 0);
+      // The roof whose edge runs over this wall, and how far the wall stands in front of that edge's own wall line
+      // (a bay under the gable): the timbers belong to the roof.
+      let roof: RoofRect | null = null, out = 1.6, end = false, s0 = 0;
+      for (const q of plan.roofs) {
+        const n = r.nx * q.ax + r.nz * q.az, gable = Math.abs(n) > 0.9;
+        if ((q.hip && !blocks) || (!gable && Math.abs(n) > 0.3) || (gable && (n > 0 ? q.extB : q.extA) > 0)) continue;
+        const d = (mx - q.cx) * r.nx + (mz - q.cz) * r.nz - (gable ? q.hl : q.hw);
+        const s = (mx - q.cx) * r.dx + (mz - q.cz) * r.dz;
+        if (Math.abs(d) >= Math.abs(out) || Math.abs(s) > (gable ? q.hw : q.hl)) continue;
+        roof = q; out = d; end = gable; s0 = s;
+      }
+      if (!roof) continue;
+      const sl = roof.rise / Math.max(0.5, roof.hw);
+      if (!end || (blocks && roof.hip)) {
         // Eave side: rafter tails every ~0.6 m.
         const len = r.u1 - r.u0, n = Math.max(2, Math.round(len / 0.6));
         for (let i = 0; i <= n; i++) {
           const u = r.u0 + 0.1 + ((len - 0.2) * i) / n;
+          if (Math.abs(s0 + u - mid) > (end ? roof.hw : roof.hl)) continue;
           // Under the soffit at the fascia (boxes cannot follow the pitch, so they stop short of the wall).
           const top = wh - oh * sl - 0.15;
-          box(BAND.frame, r, u, top - 0.13, top, 0.08, oh * 0.4, oh - 0.04, tailC, SURF.paint);
+          if (blocks) { box(BAND.frame, r, u, wh - 0.33 - 0.24 * sl, wh - 0.19 - 0.24 * sl, 0.13, IN, 0.24 - out, tailC, SURF.paint); continue; }
+          box(BAND.frame, r, u, top - 0.13, top, 0.08, oh * 0.4 - out, oh - 0.04 - out, tailC, SURF.paint);
         }
-      } else if (along > 0.9 && !main.hip) {
+      } else if (!blocks) {
         // Gable end: outriggers under the rake at the eaves, the quarter points and the ridge.
-        const [mx, mz] = runPoint(r, (r.u0 + r.u1) / 2, 0);
-        const c0 = (mx - main.cx) * -main.az + (mz - main.cz) * main.ax;
-        const dir = r.dx * -main.az + r.dz * main.ax;
         for (const a of [-0.92, -0.5, 0, 0.5, 0.92]) {
-          const across = a * main.hw;
-          const u = (r.u0 + r.u1) / 2 + (across - c0) * dir;
+          const u = mid + a * roof.hw - s0;
           if (u < r.u0 - 0.1 || u > r.u1 + 0.1) continue;
-          const v = wh + main.rise - sl * Math.abs(across) - 0.18 - 0.14;
-          box(BAND.trim, r, u, v - 0.18, v, 0.12, -0.05, oh * 0.85, tailC, SURF.paint);
+          const v = wh + roof.rise - sl * Math.abs(a * roof.hw) - 0.18 - 0.14;
+          box(BAND.trim, r, u, v - 0.18, v, 0.12, -0.05 - out, oh * 0.85 - out, tailC, SURF.paint);
         }
+      }
+    }
+  }
+
+  /** Corner boards and a frieze, as on the painted boxes of the 1900s. */
+  function cornerBoards() {
+    for (const r of runs) {
+      if (r.u1 - r.u0 < 2.4) continue;
+      for (const u of [r.u0 + 0.13, r.u1 - 0.13]) box(BAND.run, r, u, 0.2, wh - 0.02, 0.26, IN, 0.05, trim, SURF.paint);
+      if (r.level) box(BAND.run, r, (r.u0 + r.u1) / 2, wh - 0.42, wh - 0.02, r.u1 - r.u0, IN, 0.06, trim, SURF.paint);
+    }
+  }
+
+  /** Dark boards on the plaster of the upper floor and in the gables. */
+  function halfTimber() {
+    const lo = p.floors.length > 1 ? p.fh : wh; // one-storey houses have them in the gables only
+    for (const r of runs) {
+      const len = r.u1 - r.u0, mid = (r.u0 + r.u1) / 2;
+      if (len < 2 || lo >= wh - 1) continue;
+      const cs = runWindows(r, p, 0.1);
+      for (const v of [lo - 0.1, wh - 0.24]) box(BAND.run, r, mid, v, v + 0.2, len, IN, 0.04, trim, SURF.paint);
+      const n = Math.max(2, Math.round(len / 0.95));
+      for (let k = 0; k <= n; k++) {
+        const u = r.u0 + 0.08 + ((len - 0.16) * k) / n;
+        const over = cs.filter((c) => c.v1 > lo && Math.abs(c.uc - u) < c.w / 2 + 0.12);
+        if (!over.length) box(BAND.run, r, u, lo + 0.1, wh - 0.24, 0.15, IN, 0.035, trim, SURF.paint);
+        else for (const c of over) if (c.v0 - lo > 0.5) box(BAND.run, r, u, lo + 0.1, c.v0 - 0.12, 0.15, IN, 0.035, trim, SURF.paint);
+      }
+    }
+    for (const q of plan.roofs) {
+      if (q.hip) continue;
+      for (const [sg, ext] of [[-1, q.extA], [1, q.extB]]) {
+        if (ext > 0) continue;
+        const nx = q.ax * sg, nz = q.az * sg, yaw = Math.atan2(nx, nz), bx = -q.az, bz = q.ax;
+        const at = (a: number, v0: number, v1: number, w: number) => api.raw(BAND.run, q.cx + nx * (q.hl + 0.01) + bx * a, b.eave + (v0 + v1) / 2,
+          q.cz + nz * (q.hl + 0.01) + bz * a, yaw, w, v1 - v0, 0.06, trim, SURF.paint);
+        at(0, 0.02, 0.22, 2 * q.hw - 0.1);
+        const n = Math.max(2, Math.round(q.hw / 0.95));
+        for (let k = -n + 1; k < n; k++) {
+          const a = (q.hw * k) / n, h = q.rise * (1 - Math.abs(a) / q.hw) - 0.22;
+          if (h > 0.5) at(a, 0.2, h, 0.15);
+        }
+        if (q.rise > 2.6) at(0, q.rise * 0.45, q.rise * 0.45 + 0.17, 2 * q.hw * 0.5);
       }
     }
   }

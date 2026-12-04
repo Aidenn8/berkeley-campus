@@ -80,7 +80,7 @@ describe.skipIf(!hasReal)('Sather Tower on the real world data', async () => {
   built.obj.traverse((o) => {
     if ((o as THREE.Mesh).isMesh && !/plaza|steps/.test(o.name)) box.expandByObject(o, true);
   });
-  const whole = new THREE.Box3().setFromObject(built.obj);
+  const whole = new THREE.Box3().setFromObject(built.obj, true);
   const p = placement(b);
 
   it('replaces the OSM Campanile, which resolves', () => {
@@ -100,8 +100,12 @@ describe.skipIf(!hasReal)('Sather Tower on the real world data', async () => {
   it('sits on the footprint: centred on it, base on the ground, aligned with its edges', () => {
     const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
     expect(Math.hypot(cx - b.center[0], cz - b.center[1])).toBeLessThan(2);
-    const wx = (whole.min.x + whole.max.x) / 2, wz = (whole.min.z + whole.max.z) / 2;
-    expect(Math.hypot(wx - b.center[0], wz - b.center[1])).toBeLessThan(5);
+    // the terrace, the steps up to the lawns and the plaza across South Hall Road, and nothing beyond them
+    const drawn = [...ESPLANADE.edges, ...ESPLANADE.low].flat();
+    expect(whole.min.x).toBeGreaterThan(Math.min(...drawn.map((q) => q[0])) - 3);
+    expect(whole.max.x).toBeLessThan(Math.max(...drawn.map((q) => q[0])) + 3);
+    expect(whole.min.z).toBeGreaterThan(ESPLANADE.lawnSteps.top[1] - ESPLANADE.lawnSteps.width);
+    expect(whole.max.z).toBeLessThan(Math.max(...drawn.map((q) => q[1])) + 3);
     // footing hides below grade; the base moulding meets the ground within half a metre at every corner
     const g = Math.min(...b.footprint.map(([x, z]) => world.heightAt(x, z)));
     expect(Math.abs(p.base - g)).toBeLessThan(0.5);

@@ -26,7 +26,7 @@ export function splitShell(buildings: readonly Building[], chunk: MeshChunk, roo
     if (bld?.landmark) { dropped++; continue; }
     if (roofless && roofless[chunk.bid[a]] && chunk.part[a] !== PART.wall) { dropped++; continue; }
     keep[k++] = a; keep[k++] = b; keep[k++] = c;
-    if (chunk.part[a] === PART.roof && bld && bld.roof !== ROOF.flat) roofs.push(a, b, c);
+    if (chunk.part[a] === PART.roof && bld && (bld.zones?.[chunk.zone?.[a] ?? 0] ?? bld).roof !== ROOF.flat) roofs.push(a, b, c);
   }
   return { keep: keep.slice(0, k), roofs: Uint32Array.from(roofs), dropped };
 }
@@ -38,8 +38,10 @@ export function buildingSeed(b: Pick<Building, 'id' | 'index'>): number {
   return hash1(h ^ b.index);
 }
 
-/** Floor height used by the facade shader: wall height over levels, kept in a believable range. */
-export function floorHeight(b: Pick<Building, 'base' | 'eave' | 'levels'>): number {
+/** Floor height used by the facade shader: the storey height of a building of several masses, else wall height over
+ * levels, kept in a believable range. */
+export function floorHeight(b: Pick<Building, 'base' | 'eave' | 'levels' | 'floor'>): number {
+  if (b.floor) return Math.min(6.5, Math.max(2.6, b.floor));
   const wall = Math.max(0.5, b.eave - b.base);
   const levels = Math.max(1, Math.round(b.levels));
   let fh = wall / levels;

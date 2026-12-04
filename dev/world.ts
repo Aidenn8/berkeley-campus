@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { createEngine } from '../src/engine';
 import type { Quality } from '../src/engine/types';
+import { dataBase } from '../src/data/base';
 import { loadWorld } from '../src/data/load';
 import { buildWorld } from '../src/world';
 import { createSharedMaterials } from '../src/landmarks/materials';
@@ -40,7 +41,7 @@ async function character(): Promise<CharacterRig | null> {
 }
 
 async function main() {
-  const world = await loadWorld(new URL('/data/', location.href).href, (f) => { $('stats').textContent = `loading ${(f * 100) | 0}%`; });
+  const world = await loadWorld(dataBase('/data/'), (f) => { $('stats').textContent = `loading ${(f * 100) | 0}%`; });
   const registry = params.has('lm') ? await import('../src/landmarks/registry') : null;
   registry?.markReplaced(world);
   const q = params.get('q') as Quality | null;

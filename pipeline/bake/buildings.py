@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
 from shapely.geometry.polygon import orient
 
 from . import config
@@ -57,6 +57,11 @@ class Bldg:
     roof_color: int = 0x888888
     source: str = "lidar"  # lidar | osm | curated | default
     fit: dict = field(default_factory=dict)
+    zones: list = field(default_factory=list)  # zones.Zone; empty = one mass as described above
+    floor: float | None = None  # storey height for the window rows (massing.floor_height)
+    drop: float = 0.0  # ground on the uphill side above `base`
+    hidden: bool = False  # trees cover its roof: the lidar says nothing about its height
+    units: list = field(default_factory=list)  # plant on its roofs: (x, y, z, along, height, across, yaw)
 
 
 def _hash01(s: str, salt: str = "") -> float:
@@ -84,8 +89,17 @@ def clean_polygon(p: Polygon) -> Polygon | None:
     return p if p.area >= 4.0 else None
 
 
-def collect(osm: OSM, bounds) -> list[Bldg]:
+def belongs(p: Polygon, bounds, share: float = 0.2, least: float = 25.0, big: float = 150.0) -> bool:
+    """A building stands on the map when its middle does, or when a good part of it does: a fifth (and 25 m2), or 150 m2 of a
+    large one. Its whole outline is drawn, also past the edge."""
     minx, maxx, minz, maxz = bounds
+    if minx <= p.centroid.x <= maxx and minz <= p.centroid.y <= maxz:
+        return True
+    a = shapely.make_valid(p).intersection(box(minx, minz, maxx, maxz)).area
+    return a >= big or a >= max(least, share * p.area)
+
+
+def collect(osm: OSM, bounds) -> list[Bldg]:
     out = []
     for ft in osm.areas(lambda t: "building" in t):
         t = ft.tags
@@ -98,8 +112,7 @@ def collect(osm: OSM, bounds) -> list[Bldg]:
                 continue
         except ValueError:
             pass
-        c = ft.geom.centroid
-        if not (minx <= c.x <= maxx and minz <= c.y <= maxz):
+        if not belongs(ft.geom, bounds):
             continue
         p = clean_polygon(ft.geom)
         if p is None:
@@ -321,6 +334,10 @@ def measure(b: Bldg, dtm, g: Grid, dsm, fine: Grid, gcnt, override: dict | None 
             b.eave = b.base + 2.5
             b.top = max(b.top, b.eave)
         b.source = "lidar"
+        if olv and len(cells_in(b.poly, fine)[0]) * fine.cell**2 < 0.5 * b.poly.area and b.base + olv * storey(b) > b.top + 4:
+            # mostly past the edge of the survey, and the map counts more floors than the bit that was seen has
+            b.roof, b.eave, b.slope, b.source = "flat", b.base + olv * storey(b) + 0.5, 0.0, "osm"
+            b.top = b.eave
     else:
         # the lidar ground inside a newer footprint may be a construction pit: take the base from a ring
         # just outside the footprint instead

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { makeStubWorld } from '../../data/stub';
-import { VehicleSim, type PlayerInput } from './sim';
+import { carsTouch, VehicleSim, type PlayerInput } from './sim';
 import { busLevel, trafficLevel } from './specs';
-import { crossTraffic, dividedTraffic } from './testNets';
+import { crossTraffic, dividedTraffic, forkTraffic } from './testNets';
 import { makeRoadCyclists } from '../types';
 
 /** Bumper gaps on every lane and into the next lane of each lane's front vehicle. */
@@ -258,6 +258,26 @@ describe('junctions', () => {
     expect(minGap(sim)).toBeGreaterThan(0.3);
   });
 
+  it('bodies never cut into each other: where paths part, at a fork, during lane changes, where one appears', () => {
+    for (const [net, seeds] of [[crossTraffic({ lanes: 2, arm: 280 }), [1, 2, 3]], [forkTraffic(300), [4, 5, 6]]] as const) {
+      for (const seed of seeds) {
+        const sim = new VehicleSim(net, { seed, parkedShare: 0, radius: 400 });
+        const cut = new Set<string>();
+        let seen = 0;
+        run(sim, 180, {
+          hours: 17.5, dt: 1 / 30,
+          each: () => {
+            const V = sim.vehicles;
+            seen = Math.max(seen, V.length);
+            for (let i = 0; i < V.length; i++) for (let j = i + 1; j < V.length; j++) if (carsTouch(V[i], V[j], -0.1)) cut.add(`${V[i].id} ${V[j].id}`);
+          },
+        });
+        expect(seen).toBeGreaterThan(6);
+        expect([...cut]).toEqual([]);
+      }
+    }
+  });
+
   it('busy stub grid at rush hour: no overlaps, no crossing conflicts, traffic keeps moving', () => {
     const w = makeStubWorld();
     const sim = new VehicleSim(w.traffic!, { seed: 11, heightAt: w.heightAt });
@@ -313,6 +333,7 @@ describe('population', () => {
     const w = makeStubWorld();
     const sim = new VehicleSim(w.traffic!, { seed: 2, heightAt: w.heightAt });
     expect(sim.parked.length).toBeGreaterThan(30);
+    for (let i = 0; i < sim.parked.length; i++) for (let j = 0; j < i; j++) expect(carsTouch(sim.parked[i], sim.parked[j])).toBe(false);
     for (const p of sim.parked) expect(['sedan', 'suv', 'hatch', 'pickup', 'van']).toContain(p.kind);
   });
 });

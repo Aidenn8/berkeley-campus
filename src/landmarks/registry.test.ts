@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { makeStubWorld } from '../data/stub';
-import { findBuilding, markReplaced, buildLandmarks, clearTrees, clearProps } from './registry';
+import { findBuilding, markReplaced, buildLandmarks, clearTrees, clearProps, clearShops } from './registry';
 import type { Landmark, SharedMaterials } from './types';
 import type { Engine } from '../engine/types';
 
@@ -55,6 +55,20 @@ describe('landmark registry', () => {
     const lm: Landmark = { id: 'c', name: 'C', replaces: [], clearTrees: [{ x: w.trees.x[0], z: w.trees.z[0], r: 0.01 }], build: () => new THREE.Group() };
     markReplaced(w, [lm]);
     expect(w.trees.count).toBe(n - 2);
+  });
+
+  it('takes the shop fronts off a replaced building and keeps the others in step', () => {
+    const w = makeStubWorld(), front = (building: number) => ({ building, a: [0, 0], c: [1, 0], n: [0, 1], street: 'x' }) as never, shop = (name: string, f: number) => ({ name, front: f }) as never;
+    w.shops = { fronts: [front(0), front(1), front(0)], list: [shop('a', 0), shop('b', 1), shop('c', 2)] };
+    w.buildings[1].landmark = 'x';
+    expect(clearShops(w, new Set(['y']))).toBe(0);
+    expect(clearShops(w, new Set(['x']))).toBe(1);
+    expect(w.shops.fronts).toHaveLength(2);
+    expect(w.shops.list.map((s) => [s.name, s.front])).toEqual([['a', 0], ['c', 1]]);
+    // walls described from photos go with their building, the others stay
+    w.shops.facades = [front(0), front(1)];
+    clearShops(w, new Set(['x']));
+    expect(w.shops.facades).toHaveLength(1);
   });
 
   it('clears props inside circles', () => {

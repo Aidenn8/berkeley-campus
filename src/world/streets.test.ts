@@ -4,17 +4,18 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { Traffic } from '../data/types';
 import { decodeWorld, gunzip, type WorldFile } from '../data/load';
-import { buildLaneGraph } from '../traffic/lanes';
+import { makeStubWorld } from '../data/stub';
+import { buildLaneGraph, crossLines } from '../traffic/lanes';
 import { planSignals, Signals } from '../traffic/signals';
 import type { LightState, SignalState } from '../traffic/types';
 import { crossTraffic, dividedTraffic } from '../traffic/vehicles/testNets';
 import { makeRenderHeights } from './heights';
 import {
-  BLADE_H, buildGround, crosswalkStyle, dashes, faceDir, fastHeights, hasCentreLine, junctionShapes, KERB_H, kerbTopAt,
-  planStreets, pointInPoly, ROAD_LIFT, runStations, SegGrid, signalApproaches, straightExit, streetNames, walkHeight, yawFacing,
-  type StreetPlan,
+  BLADE_H, buildGround, crosswalkStyle, dashes, faceDir, fastHeights, hasCentreLine, JOINT, junctionShapes, KERB_H, kerbTopAt,
+  overGround, planStreets, pointInPoly, POST_OUT, roadDepth, ROAD_LIFT, runStations, sampleLine, SegGrid, signalApproaches, straightExit, streetNames, walkHeight, yawFacing,
+  SURF, type StreetPlan,
 } from './streetsPlan';
-import { buildProps, createSignAtlas, headLamp, LAMP, lampFor, pedLamp, plateShape } from './streets';
+import { bladeKey, buildProps, createSignAtlas, headLamp, LAMP, lampFor, pedLamp, plateShape } from './streets';
 
 const flat = () => 0;
 const plan = (t: Traffic, signs: Parameters<typeof planStreets>[2]['signs'] = []): StreetPlan => planStreets(t, buildLaneGraph(t), { heightAt: flat, signs });
@@ -71,12 +72,33 @@ describe('street plan: junctions and kerbs', () => {
     expect(ramps).toBe(2 * p.traffic.crossings.length);
   });
 
+  it('makes a sidewalk give way to the marked bays of a car park', () => {
+    const t = makeStubWorld().traffic!;
+    const g = buildLaneGraph(t);
+    const wide = planStreets(t, g, { heightAt: flat }).runs.find((r) => r.edge >= 0 && r.walk.some((w) => w > 2))!;
+    const k = wide.walk.findIndex((w) => w > 2), q = wide.pts[k], to = wide.pts[k + 1], l = Math.hypot(to[0] - q[0], to[1] - q[1]);
+    const nx = -(to[1] - q[1]) / l, nz = (to[0] - q[0]) / l; // the bay lies square to the street, its front 1.8 m from the kerb
+    const bay = [(q[0] + to[0]) / 2 + nx * (1.8 + 2.4), (q[1] + to[1]) / 2 + nz * (1.8 + 2.4), Math.atan2(-nx, -nz)];
+    const p = planStreets(t, g, { heightAt: flat, bays: bay });
+    const run = p.runs.find((r) => r.edge === wide.edge && r.side === wide.side)!;
+    expect(Math.max(run.walk[k], run.walk[k + 1])).toBeCloseTo(1.4);
+    expect(Math.max(...run.walk)).toBeCloseTo(Math.max(...wide.walk)); // as wide as before elsewhere
+  });
   it('keeps the kerb KERB_H above the gutter and lowers it on ramps; sidewalks never dip under the ground', () => {
     const H = (x: number, z: number) => 0.05 * x + 0.02 * z;
     const s = { x: 3, z: 4, dx: 1, dz: 0, ramp: 0 };
     expect(kerbTopAt(H, s) - H(3, 4)).toBeCloseTo(KERB_H, 6);
     expect(kerbTopAt(H, { ...s, ramp: 1 }) - H(3, 4)).toBeCloseTo(ROAD_LIFT, 6);
     for (const u of [0, 0.5, 1, 2, 3]) expect(walkHeight(H, s, u)).toBeGreaterThanOrEqual(H(3 - 0, 4 + u) + 0.02);
+  });
+
+  it('lifts a sidewalk over ground that bulges between its points', () => {
+    const bump = (x: number, z: number) => 0.06 * Math.exp(-((x - 1) ** 2 + (z - 0.7) ** 2) / 0.2);
+    const rows = [0, 1, 2, 3].map((i) => [0, 1, 2].map((j) => [i * 2, 0.025, j * 1.4] as [number, number, number]));
+    overGround(bump, rows);
+    const [a, b, c, d] = [rows[0][0], rows[0][1], rows[1][0], rows[1][1]];
+    expect((a[1] + b[1] + c[1] + d[1]) / 4).toBeGreaterThan(bump(1, 0.7));
+    expect(rows[3].map((p) => p[1])).toEqual([0.025, 0.025, 0.025]); // and only there
   });
 
   it('builds ground meshes without NaNs, in cells, with every index in range', () => {
@@ -141,32 +163,72 @@ describe('street plan: markings from the lane geometry', () => {
     expect(crosswalkStyle(false, 'major', true)).toBe('continental');
     expect(crosswalkStyle(false, 'road', false)).toBe('continental');
     expect(crosswalkStyle(false, 'road', true)).toBe('lines');
+    // ... where nobody knows: what the map says comes first
+    expect(crosswalkStyle(false, 'road', true, 0, 0, 'bars')).toBe('continental');
+    expect(crosswalkStyle(true, 'major', true, 0, 0, 'none')).toBe('none');
     const p = plan(crossTraffic());
     expect(p.crosswalks).toHaveLength(4);
     expect(p.crosswalks.every((c) => c.style === 'continental')).toBe(true);
+    const t = crossTraffic();
+    for (const c of t.crossings) c.paint = 'none';
+    const bare = plan(t);
+    expect(bare.crosswalks).toHaveLength(4);
+    expect(bare.polys.filter((q) => q.kind === 'white').length).toBeLessThan(p.polys.filter((q) => q.kind === 'white').length - 20);
+  });
+});
+
+describe('paint off the streets', () => {
+  it('knows what it lies on, to fade into that from afar', () => {
+    const p = plan(crossTraffic());
+    p.lines = [{ kind: 'white', width: 0.1, pts: [[60, 60], [80, 60]], on: 14 }, { kind: 'white', width: 0.1, pts: [[60, 70], [80, 70]] }];
+    const seen = new Set(buildGround(p, () => 0, 128).flatMap((m) => [...m.surf]));
+    expect(seen).toContain(SURF.paintOn + 14);
+    expect(seen).toContain(SURF.paint);
   });
 });
 
 describe('street plan: signal heads', () => {
-  it('hangs one head per approach lane over the far side, facing the approach, plus a pole head', () => {
+  it('puts a head on the far right and the far left corner, facing the approach', () => {
     const t = crossTraffic({ lanes: 2 });
     const g = buildLaneGraph(t);
     const sp = planSignals(t, g);
     const p = planStreets(t, g, { heightAt: flat, signalPlan: sp });
+    const depth = roadDepth(t, p.junctions);
     for (const id of signalApproaches(g, sp)) {
       const a = g.approaches[id];
       const hs = p.heads.filter((h) => h.approach === id);
-      expect(hs.length).toBe(a.lanes.length + 1);
+      expect(hs).toHaveLength(2);
+      const side = hs.map((h) => (h.x - a.x) * -a.dz + (h.z - a.z) * a.dx);
+      expect(Math.min(...side)).toBeLessThan(0);
+      expect(Math.max(...side)).toBeGreaterThan(0);
       for (const h of hs) {
         const [fx, fz] = faceDir(h.yaw);
         expect(fx * a.dx + fz * a.dz).toBeLessThan(-0.99);
         // Beyond the stop line, across the junction.
         expect((h.x - a.x) * a.dx + (h.z - a.z) * a.dz).toBeGreaterThan(5);
+        // Every head is held by a bracket that ends at it.
+        expect(p.poles.some((q) => q.arms.some((m) => Math.hypot(q.x + m.dx * m.length - h.x, q.z + m.dz * m.length - h.z) < 0.05))).toBe(true);
       }
-      expect(hs.filter((h) => h.y > 5).length).toBe(a.lanes.length);
     }
-    // Every mast arm reaches its farthest head.
-    for (const pole of p.poles.filter((q) => q.arm)) expect(pole.arm!.length).toBeGreaterThan(2);
+    for (const q of p.poles) expect(depth(q.x, q.z)).toBeLessThanOrEqual(-POST_OUT + 1e-6);
+  });
+
+  it('reaches over the road only where the survey shows a long arm', () => {
+    const t = crossTraffic({ lanes: 2 });
+    const g = buildLaneGraph(t);
+    const sp = planSignals(t, g);
+    expect(planStreets(t, g, { heightAt: flat, signalPlan: sp }).poles.some((q) => q.arms.some((m) => m.mast))).toBe(false);
+    // An arm from the corner right of the eastbound exit, out over its lanes. The survey lost its first 2 m.
+    const id = signalApproaches(g, sp).find((k) => g.approaches[k].dx > 0.9)!;
+    const exit = g.lanes[straightExit(g, id)![0]];
+    const [x, z] = [exit.pts[0] + 1.5, exit.pts[1]];
+    const p = planStreets(t, g, { heightAt: flat, signalPlan: sp, details: { arms: [[x, z + 1, x, z - 2]] } });
+    const masts = p.poles.filter((q) => q.arms.some((m) => m.mast));
+    expect(masts).toHaveLength(1);
+    const m = masts[0].arms.find((q) => q.mast)!;
+    expect(Math.hypot(masts[0].x + m.dx * m.length - x, masts[0].z + m.dz * m.length - (z - 2))).toBeLessThan(0.01);
+    expect(roadDepth(t, p.junctions)(masts[0].x, masts[0].z)).toBeLessThan(-0.5);
+    expect(p.heads.filter((h) => h.approach === id && h.y > 5).length).toBeGreaterThan(0);
   });
 
   it('gives the median link of a divided road no heads, and the far carriageway the through lanes', () => {
@@ -281,8 +343,8 @@ describe('street plan: signs', () => {
   it('builds plate shapes and atlas uvs inside the texture (no canvas needed)', () => {
     expect(plateShape('stop')).toHaveLength(8);
     expect(plateShape('yield')).toHaveLength(3);
-    const atlas = createSignAtlas(['Bancroft Way', 'Telegraph Avenue'], ['Morse Block']);
-    for (const k of ['stop', 'yield', 'no-entry', 'speed:25', 'one-way:left', 'hand', 'walk', 'name:Bancroft Way', 'info:Morse Block']) {
+    const atlas = createSignAtlas(['brown:Bancroft Way', 'blue:Telegraph Avenue'], ['Morse Block']);
+    for (const k of ['stop', 'yield', 'no-entry', 'speed:25', 'one-way:left', 'hand', 'walk', 'name:brown:Bancroft Way', 'info:Morse Block']) {
       const r = atlas.rect(k);
       for (const [fx, fy] of [[0, 0], [1, 1]]) {
         const [u, v] = atlas.uv(r, fx, fy);
@@ -292,7 +354,7 @@ describe('street plan: signs', () => {
         expect(v).toBeLessThanOrEqual(1);
       }
     }
-    expect(atlas.bladeLength('Telegraph Avenue')).toBeGreaterThan(atlas.bladeLength('Bancroft Way'));
+    expect(atlas.bladeLength('blue:Telegraph Avenue')).toBeGreaterThan(atlas.bladeLength('brown:Bancroft Way'));
     const t = crossTraffic();
     const p = plan(t, [{ x: 9, z: -9, yaw: 0, kind: 'stop' }]);
     const cells = buildProps(p, atlas);
@@ -328,13 +390,73 @@ describe.skipIf(!hasReal)('streets on the shipped data', async () => {
   const H = fastHeights(w.terrain, makeRenderHeights(w).at);
   const g = buildLaneGraph(t);
   const sp = planSignals(t, g);
-  const p = planStreets(t, g, { heightAt: H, signs: w.details?.signs, signalPlan: sp });
+  const p = planStreets(t, g, { heightAt: H, signs: w.details?.signs, details: w.details, signalPlan: sp });
 
   it('lights every signalised approach and every walk-controlled crossing', () => {
     for (const id of signalApproaches(g, sp)) expect(p.heads.some((h) => h.approach === id), `approach ${id}`).toBe(true);
+    const cross = crossLines(t);
     t.crossings.forEach((_, ci) => {
-      if (sp.crossingSignal[ci] >= 0) expect(p.heads.filter((h) => h.crossing === ci)).toHaveLength(2);
+      if (sp.crossingSignal[ci] >= 0 && cross[ci].same < 0) expect(p.heads.filter((h) => h.crossing === ci)).toHaveLength(2);
     });
+  });
+
+  // Bakes with `medians` have the kerbs measured by lidar; older ones guess the widths, so carriageways overlap here and there.
+  const kerbsMeasured = !!w.details?.medians;
+  const depth = roadDepth(t, p.junctions);
+
+  it('stands every signal post on a sidewalk or a median', () => {
+    const inside = p.poles.filter((q) => depth(q.x, q.z) > 0).map((q) => `${q.x.toFixed(1)}, ${q.z.toFixed(1)}`);
+    expect(p.poles.length).toBeGreaterThan(300);
+    if (kerbsMeasured) expect(inside).toEqual([]);
+    else expect(inside.length / p.poles.length).toBeLessThan(0.06);
+  });
+
+  it.runIf(kerbsMeasured)('has no tree, street lamp or wooden pole in the roadway', () => {
+    const deep = (xz: readonly (readonly number[])[]) => xz.filter(([x, z]) => depth(x, z) > 0.3).map(([x, z]) => `${x.toFixed(1)}, ${z.toFixed(1)}`);
+    expect(deep(Array.from({ length: w.trees.x.length }, (_, i) => [w.trees.x[i], w.trees.z[i]]))).toEqual([]);
+    expect(deep(w.points.lamps.map((l) => [l[0], l[1]]))).toEqual([]);
+    expect(deep(p.utility.map((u) => [u.x, u.z]))).toEqual([]);
+  });
+
+  it('has whole bus lines (in pieces each would get its own buses, and they fill the streets)', () => {
+    const lines = new Set(t.busRoutes.map((r) => r.ref)).size;
+    expect(t.busRoutes.length).toBeLessThan(lines * 2.5); // one each way, and a few that leave the map and come back
+  });
+
+  it('draws no kerb inside the roadway, and no scraps of one', () => {
+    const isles = (w.details?.medians ?? []).filter((m) => m.isle);
+    const depth = roadDepth(t, p.junctions), street = p.runs.filter((r) => r.edge >= 0 || r.node >= 0);
+    // (Where a street goes on at another width its kerb jogs across, and `depth` takes the ends of streets for round.)
+    const joints = p.junctions.filter((j) => j.ends.length === 2).map((j) => t.nodes[j.node]);
+    let length = 0;
+    for (const r of street) for (let i = 1; i < r.pts.length; i++) {
+      if (!r.kerb[i] || !r.kerb[i - 1]) continue;
+      length += r.cum[i] - r.cum[i - 1];
+      if ((i === r.pts.length - 1 || r.edge < 0) && joints.some((n) => Math.hypot(n.x - r.pts[i][0], n.z - r.pts[i][1]) < 13)) continue;
+      const q = sampleLine(r.pts, r.cum, r.cum[i]);
+      expect(depth(r.pts[i][0] - q.dz * 0.8, r.pts[i][1] + q.dx * 0.8), `${r.pts[i]}`).toBeLessThan(0.06);
+    }
+    expect(length).toBeGreaterThan(70_000);
+    expect(p.runs.filter((r) => r.isle).length).toBe(isles.length);
+  });
+
+  it('paints no crosswalk bar over a median or a corner', () => {
+    const bars = p.polys.filter((q) => q.kind === 'white' && q.half === 0.3);
+    expect(bars.length).toBeGreaterThan(1000);
+    const off = bars.filter((q) => q.pts.some(([x, z]) => depth(x, z) < -0.25));
+    expect(off.length / bars.length).toBeLessThan(0.002);
+  });
+
+  it('has room on the sign atlas for every street name and board', () => {
+    const plates = p.posts.flatMap((q) => q.plates).filter((q) => q.text);
+    const names = [...new Set(plates.filter((q) => q.kind === 'street-name').map((q) => bladeKey(q.text, q.tone)))];
+    const infos = [...new Set(plates.filter((q) => q.kind === 'info').map((q) => q.text!))];
+    const atlas = createSignAtlas(names, infos);
+    const rects = [...names.map((n) => atlas.rect(`name:${n}`)), ...infos.map((n) => atlas.rect(`info:${n}`)), atlas.rect('white'), atlas.rect('hand'), atlas.rect('info:')];
+    expect(new Set(rects).size).toBe(rects.length);
+    rects.forEach((a, i) => rects.slice(i + 1).forEach((b) => {
+      expect(a.x + a.w + 12 <= b.x || b.x + b.w + 12 <= a.x || a.y + a.h + 8 <= b.y || b.y + b.h + 8 <= a.y, JSON.stringify([a, b])).toBe(true);
+    }));
   });
 
   it('keeps sign posts out of the travel lanes, and nearly all of them out of the carriageways', () => {
@@ -343,6 +465,7 @@ describe.skipIf(!hasReal)('streets on the shipped data', async () => {
     g.lanes.forEach((l) => { for (let i = 0; i + 3 < l.pts.length; i += 2) grid.add(l.pts[i], l.pts[i + 1], l.pts[i + 2], l.pts[i + 3], l.id); });
     let inLane = 0;
     for (const post of p.posts) {
+      if (!post.height) continue; // a name sign that hangs from a signal arm
       let hit = false;
       grid.near(post.x, post.z, 4, (id) => { if (grid.dist(id, post.x, post.z).d < g.lanes[grid.tag[id]].width / 2 + 0.25) hit = true; });
       if (hit) inLane++;
@@ -357,6 +480,21 @@ describe.skipIf(!hasReal)('streets on the shipped data', async () => {
   it('fast heights match the render heights', () => {
     const R = makeRenderHeights(w).at;
     for (const [x, z] of [[0, 0], [-116.2, 373.2], [500.5, -300.25], [-1000, 900]]) expect(H(x, z)).toBeCloseTo(R(x, z), 4);
+  });
+
+  it('spaces the joints of the sidewalks evenly round bends', () => {
+    // panels per metre along the edges of the sidewalk's triangles: the count of joints never runs ahead of the metres
+    let bent = 0, n = 0;
+    for (const m of buildGround(p, H, 128)) for (let t = 0; t < m.index.length; t += 3) for (let k = 0; k < 3; k++) {
+      const a = m.index[t + k], b = m.index[t + ((k + 1) % 3)];
+      if (m.surf[a] !== 1 || m.surf[b] !== 1 || !(m.thin[a * 4 + 2] > 0 && m.thin[a * 4 + 2] < 63) || !(m.thin[b * 4 + 2] > 0 && m.thin[b * 4 + 2] < 63)) continue;
+      const along = (i: number) => (m.thin[i * 4 + 2] + m.thin[i * 4 + 3] / 127) * JOINT;
+      const far = Math.hypot(m.pos[a * 3] - m.pos[b * 3], m.pos[a * 3 + 2] - m.pos[b * 3 + 2]);
+      n++;
+      if (Math.abs(along(a) - along(b)) > far * 1.6 + 0.8) bent++;
+    }
+    expect(n).toBeGreaterThan(20_000);
+    expect(bent / n).toBeLessThan(0.002);
   });
 
   it('stays within a sane size for the whole map', () => {

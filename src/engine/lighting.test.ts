@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { FAR_SHADOW_FROM, FOG_POWER, farShadowStale, fogFactor, makePalette, paletteAt, patchFarShadowChunk, patchShadowTaps } from './env';
-import { AO_RADIUS, AO_THICK_FAR, AO_THICK_NEAR, aoPixelRadius, aoThicknessWeight } from './ao';
+import { AO_RADIUS, AO_THICK_FAR, AO_THICK_NEAR, aoPixelRadius, aoReach, aoThicknessWeight } from './ao';
 import { nightRim } from '../character/nightLight';
 import { TIERS } from './quality';
 import { BLOOM_SCRUB_TO } from './post';
@@ -71,6 +71,21 @@ describe('ambient occlusion', () => {
     expect(aoPixelRadius(60, p11, 600)).toBeCloseTo(atMid / 2, 5);
     expect(aoPixelRadius(0.3, p11, 600)).toBe(40);
     expect(aoPixelRadius(5000, p11, 600)).toBe(1.5);
+  });
+
+  it('darkens the foot of a wall no more from close by than from across the street', () => {
+    const p11 = 1.73, h = 450;
+    for (const z of [15, 40, 90]) expect(aoReach(z, p11, h)).toBeCloseTo(AO_RADIUS, 6);
+    for (const z of [1.5, 3, 8, 14]) expect((aoReach(z, p11, h) * p11 * 0.5 * h) / z).toBeCloseTo(aoPixelRadius(z, p11, h), 6); // falls to nothing at the last pixel searched
+    // a floor point in the same place of the search radius beside a wall, samples spread over the radius: the same shade at any distance
+    const shade = (z: number) => {
+      const r = aoReach(z, p11, h), x = 0.3 * r;
+      let o = 0;
+      for (let i = 1; i <= 50; i++) { const y = (r * i) / 50, vv = x * x + y * y; o += (Math.max(0, 1 - vv / (r * r)) * y) / (vv + 1e-6); }
+      return (r * o) / 50;
+    };
+    expect(shade(3)).toBeCloseTo(shade(30), 3);
+    for (const z of [1.5, 8, 40]) expect(aoReach(z, p11, h, 1)).toBeCloseTo(AO_RADIUS, 6); // nights as they were
   });
 
   it('treats occluders far in front of a close point as thin (no halo behind a person), not far ones', () => {

@@ -55,7 +55,7 @@ const F0 = new Frame(46.5786, -266.4375, (-16.733 * Math.PI) / 180, 103.99);
 const at = (u: number, h: number, v: number): [number, number, number] => [F0.x(u, v), F0.base + h, F0.z(u, v)];
 
 const views: LandmarkView[] = [
-  { name: 'Hearst Mining from Mining Circle', pos: at(2, 3.4, 78), target: at(0, 10.5, 30) },
+  { name: 'Hearst Mining from Mining Circle', pos: at(-7, 3.4, 63), target: at(0, 10.5, 30) },
   { name: 'the three arches', pos: at(-9, 3.6, 52), target: at(1, 9.5, 33) },
   { name: 'golden hour from the southwest', pos: at(-26, 1.95, 74), target: at(2, 11, 26) },
 ];

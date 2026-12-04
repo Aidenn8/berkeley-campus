@@ -25,7 +25,7 @@ export function trs(x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx 
 }
 
 export class Kit {
-  private parts = new Map<string, THREE.BufferGeometry[]>();
+  protected parts = new Map<string, THREE.BufferGeometry[]>();
   private frameM: THREE.Matrix4;
   tris = 0;
 

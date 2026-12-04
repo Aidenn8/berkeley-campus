@@ -33,6 +33,17 @@ export function aoPixelRadius(z: number, p11: number, h: number, maxPx = 40): nu
 }
 
 /**
+ * World radius (metres) those pixels cover: AO_RADIUS far off, less within about 15 m where the pixels are capped. The
+ * falloff and the strength go by this one: with the full radius in its place the band along a wall's foot got darker
+ * the nearer one stood (five times too dark from 3 m) and ended in a hard edge at the last pixel searched.
+ * At `night` (1) it is the full radius all the same: the nights were balanced with that, and are to stay as dark as they are.
+ */
+export function aoReach(z: number, p11: number, h: number, night = 0): number {
+  const r = Math.min(AO_RADIUS, (aoPixelRadius(z, p11, h) * z) / (p11 * 0.5 * h));
+  return r + (AO_RADIUS - r) * night;
+}
+
+/**
  * Weight of a sample `dz` metres in front of a point `z` metres from the camera (mirrors the shader): 1 for near
  * contact, 0 beyond the allowance, which is AO_THICK_FAR close up and grows with distance.
  */
@@ -70,6 +81,7 @@ const AO_FRAG = /* glsl */ `
 ${COMMON}
 uniform float uHalfH;    // AO target height in pixels
 uniform float uIntensity;
+uniform float uNight;
 in vec2 vUv;
 out vec4 outColor;
 const int N = ${AO_SAMPLES};
@@ -92,6 +104,7 @@ void main() {
   if (dot(n, P) > 0.0) n = -n;
 
   float rPx = clamp(R * uProj.y * 0.5 * uHalfH / -z, 1.5, 40.0);
+  float reach = mix(min(R, rPx * -z / (uProj.y * 0.5 * uHalfH)), R, uNight); // what those pixels cover (aoReach)
   // Interleaved 4x4 rotation, removed again by the 4x4 blur.
   vec2 cell = mod(floor(gl_FragCoord.xy), 4.0);
   float jit = (cell.x * 4.0 + cell.y) * 0.0625 + 0.03;
@@ -115,12 +128,12 @@ void main() {
     vec3 v = Q - P;
     float vv = dot(v, v);
     float vn = dot(v, n);
-    float fall = max(0.0, 1.0 - vv / (R * R));
+    float fall = max(0.0, 1.0 - vv / (reach * reach));
     // Thickness guess: occluders far in front of the point are probably thin (people, posts, table edges).
     float thick = 1.0 - smoothstep(${AO_THICK_NEAR.toFixed(2)}, thickFar, Q.z - P.z);
     occ += fall * thick * max(0.0, vn - bias) / (vv + 0.03);
   }
-  float ao = max(0.0, 1.0 - uIntensity * R * occ / float(N));
+  float ao = max(0.0, 1.0 - uIntensity * reach * occ / float(N));
   // Fade out with distance: far away the fog and the haze carry the picture.
   ao = mix(ao, 1.0, smoothstep(90.0, 220.0, -z));
   outColor = vec4(ao, -z, 0.0, 1.0);
@@ -165,6 +178,8 @@ export interface AOPass {
   /** The blurred occlusion (R: 1 open .. 0 occluded). */
   readonly texture: THREE.Texture;
   render(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): void;
+  /** 0 by day .. 1 at night. */
+  setNight(n: number): void;
   setSize(w: number, h: number): void;
   dispose(): void;
 }
@@ -188,6 +203,7 @@ export function createAOPass(depth: THREE.DepthTexture, w: number, h: number): A
       uTexel: { value: new THREE.Vector2(1 / w, 1 / h) },
       uHalfH: { value: hh() },
       uIntensity: { value: 1.9 },
+      uNight: { value: 0 },
     },
     depthTest: false,
     depthWrite: false,
@@ -220,6 +236,7 @@ export function createAOPass(depth: THREE.DepthTexture, w: number, h: number): A
       blurQuad.render(renderer);
       renderer.setClearColor(oldClear, oldAlpha);
     },
+    setNight(n) { aoMat.uniforms.uNight.value = n; },
     setSize(nw, nh) {
       w = nw; h = nh;
       raw.setSize(hw(), hh());
