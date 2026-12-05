@@ -38,6 +38,8 @@ describe('adaptive resolution', () => {
     const clock = { t: 0 };
     run(c, 18.5, 5, clock); // ~54 fps: a near miss
     expect(c.strugglingAtMin).toBe(0);
+    run(c, 20, 5, clock); // 50 fps: a hot laptop in the heaviest views keeps its tier
+    expect(c.strugglingAtMin).toBe(0);
     run(c, 25, 5, clock); // 40 fps
     expect(c.strugglingAtMin).toBeGreaterThan(2);
     run(c, 16.7, 1, clock);

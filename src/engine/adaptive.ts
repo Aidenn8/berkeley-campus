@@ -111,8 +111,9 @@ export class ResolutionController {
     if (slow) {
       this.steadySince = -1;
       if (this.ratio <= this.min + 1e-6) {
-        // Only a clear miss (under ~52 fps at 60) counts toward a tier drop; a near miss resets the count.
-        this.slowAtMin = med > t * 1.15 ? this.slowAtMin + 1 : 0;
+        // Only a clear miss (under ~43 fps at 60) counts toward a tier drop; anything closer resets the count. A hot
+        // laptop at 50 fps in the heaviest views is better off keeping its tier than losing shadows and light.
+        this.slowAtMin = med > t * 1.4 ? this.slowAtMin + 1 : 0;
         return null;
       }
       // A step up that didn't hold: wait longer before the next try.

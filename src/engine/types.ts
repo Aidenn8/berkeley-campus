@@ -132,6 +132,11 @@ export interface Engine {
   readonly input: Input;
   readonly quality: Quality;
   setQuality(q: Quality): void;
+  /**
+   * While on, auto quality never steps down a tier (the title flyover and photo mode: looks matter more than a
+   * few frames there); it is judged during play only. Adaptive resolution still works.
+   */
+  keepQuality?(on: boolean): void;
   /** Mouse/touch look sensitivity multiplier, 1 = default. */
   setSensitivity(s: number): void;
   setInvertY(on: boolean): void;

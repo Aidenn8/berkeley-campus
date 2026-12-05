@@ -43,8 +43,13 @@ export interface EngineInternals {
 }
 
 const LOWER: Record<Quality, Quality> = { high: 'medium', medium: 'low', low: 'low' };
-/** Decision windows in a row stuck below the target at the lowest pixel ratio before auto quality steps down. */
-const TIER_DROP_WINDOWS = 5;
+/**
+ * Decision windows in a row clearly too slow (under ~43 fps) at the lowest pixel ratio before auto quality steps
+ * down: about seven seconds of it. A hot laptop at 50 fps in the heaviest views keeps its tier.
+ */
+const TIER_DROP_WINDOWS = 6;
+/** Longest a quality switch holds the picture while its shaders are built. */
+const HOLD_MAX_MS = 4000;
 
 export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, world: World, opts: EngineOptions = {}): Promise<Engine> => {
   const win = canvas.ownerDocument?.defaultView ?? window;
@@ -54,6 +59,12 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
   // Auto quality (nothing chosen in settings) may step down a tier if even the lowest resolution can't hold
   // the frame rate; a quality the player picks is kept.
   let autoQuality = opts.quality === undefined;
+  // Set by the UI while nobody is playing (title flyover, photo mode): auto quality is judged during play only.
+  let qualityKept = false;
+  // A quality switch waiting for its shaders: the switch's number (0: none) and the picture held meanwhile.
+  let holding = 0;
+  let holdGen = 0;
+  let holdEl: HTMLCanvasElement | null = null;
 
   const gl = requireWebGL2(canvas, {
     antialias: quality === 'low', // medium/high use MSAA in the post target instead
@@ -235,7 +246,7 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
     if (!adaptiveOn) return;
     const next = res.update(frameMs, nowMs);
     if (next !== null) { applyDpr(next); return; }
-    if (autoQuality && quality !== 'low' && res.strugglingAtMin >= TIER_DROP_WINDOWS) changeQuality(LOWER[quality]);
+    if (autoQuality && !qualityKept && quality !== 'low' && res.strugglingAtMin >= TIER_DROP_WINDOWS) changeQuality(LOWER[quality]);
   }
 
   /**
@@ -267,10 +278,63 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
     renderer.setRenderTarget(prev);
   }
 
+  /** Draws the scene as it stands (no simulation). */
+  function draw(dt: number) {
+    uploadBones();
+    if (!firstFrameDone) warmShaders(true);
+    renderer.info.reset();
+    if (post) post.render(dt, engineTime);
+    else renderer.render(scene, camera);
+  }
+
+  /**
+   * Keeps the picture on screen while a quality switch's shaders are built: draws the current view once more (its
+   * programs exist) and copies it into a plain canvas laid over the view. The copy has to happen in the same task
+   * as the draw: once the frame is shown the WebGL drawing buffer is gone.
+   */
+  function holdPicture() {
+    if (holdEl) return; // a second quick switch: the picture from before the first is still up
+    draw(0);
+    const el = canvas.ownerDocument.createElement('canvas');
+    el.width = canvas.width;
+    el.height = canvas.height;
+    el.setAttribute('aria-hidden', 'true');
+    el.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;display:block;pointer-events:none';
+    const ctx = el.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(canvas, 0, 0);
+    canvas.after(el);
+    holdEl = el;
+  }
+
+  /**
+   * After a quality switch: asks for every shader the new tier needs (hidden things included) and waits for the
+   * driver to build them side by side, without drawing. Built on first draw instead, they froze the page for most
+   * of a second and then stuttered at every new sight until all were built.
+   */
+  function waitForShaders() {
+    const gen = ++holdGen;
+    holding = gen;
+    const release = () => {
+      if (holding !== gen || disposed) return;
+      holding = 0;
+      lastMs = -1;
+      res.reset();
+    };
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(post?.target ?? null);
+    let ready: Promise<unknown> = Promise.resolve();
+    try { ready = renderer.compileAsync(scene, camera, scene); } catch (err) { console.warn('shaders are built on first use', err); }
+    renderer.setRenderTarget(prev);
+    ready.then(release, release);
+    // Whatever the driver does, the picture never stays still for long.
+    setTimeout(release, HOLD_MAX_MS);
+  }
+
   function frame(nowMs: number) {
     if (disposed) return;
     const realDt = lastMs < 0 ? 1 / 60 : clampDt((nowMs - lastMs) / 1000);
-    if (lastMs >= 0) adapt(nowMs - lastMs, nowMs);
+    if (lastMs >= 0 && !holding) adapt(nowMs - lastMs, nowMs);
     lastMs = nowMs;
     // A hit-stop slows the world to a crawl for a few frames (never to zero: physics divides by dt).
     const dt = stopLeft > 0 && !paused ? realDt * 0.04 : realDt;
@@ -293,11 +357,10 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
     if (updateDirty) { updateList = [...updateFns]; updateDirty = false; }
     for (const fn of updateList) fn(dt, engineTime);
 
-    uploadBones();
-    if (!firstFrameDone) warmShaders(true);
-    renderer.info.reset();
-    if (post) post.render(dt, engineTime);
-    else renderer.render(scene, camera);
+    // Still building a quality switch's shaders: the held picture stays up and nothing is drawn.
+    if (holding) return;
+    draw(dt);
+    if (holdEl) { holdEl.remove(); holdEl = null; }
     stats.drawCalls = renderer.info.render.calls;
     stats.triangles = renderer.info.render.triangles;
 
@@ -332,6 +395,9 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
 
   function changeQuality(q: Quality) {
     if (q === quality) return;
+    // Before the first frame there is nothing to hold, and the first frame builds the shaders anyway.
+    const live = running && firstFrameDone && !disposed;
+    if (live) holdPicture();
     const hadShadows = tier.shadows;
     quality = q;
     tier = TIERS[q];
@@ -347,6 +413,7 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
     res = makeRes();
     resize();
     rebuildPost();
+    if (live) waitForShaders();
   }
 
   const engine: Engine & EngineInternals = {
@@ -362,6 +429,11 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
     input,
     get quality() { return quality; },
     setQuality,
+    keepQuality(on: boolean) {
+      qualityKept = on;
+      // Frames from before (the flyover's aerials) say nothing about play.
+      if (!on) res.reset();
+    },
     setSensitivity(s: number) { if (Number.isFinite(s) && s > 0) sensitivity = s; },
     setInvertY(on: boolean) { invertY = on; },
     onUpdate(fn) {
@@ -436,6 +508,8 @@ export const createEngine: CreateEngine = async (canvas: HTMLCanvasElement, worl
       if (disposed) return;
       disposed = true;
       renderer.setAnimationLoop(null);
+      holdEl?.remove();
+      holdEl = null;
       ro?.disconnect();
       win.removeEventListener('resize', onWinResize);
       canvas.removeEventListener('webglcontextlost', onLost);

@@ -180,6 +180,7 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
 
   function toTitle(fadeIn: boolean) {
     mode = 'title';
+    engine.keepQuality?.(true); // the flyover keeps the picked quality; it is judged during play
     hud.show(false);
     engine.input.showTouchControls(false);
     engine.input.enabled = false;
@@ -191,6 +192,7 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
 
   function enterPlay() {
     mode = 'play';
+    engine.keepQuality?.(false);
     hud.show(true);
     engine.input.enabled = true;
     engine.player.enabled = true;
@@ -295,6 +297,7 @@ export function mountUI(engine: Engine, world: World, opts: UIOptions): UI {
     panel.close();
     dim(false);
     mode = 'photo';
+    engine.keepQuality?.(true);
     hud.show(false);
     engine.input.showTouchControls(false);
     unlock();
